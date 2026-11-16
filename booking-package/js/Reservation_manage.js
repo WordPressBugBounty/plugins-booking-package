@@ -2903,6 +2903,8 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                                     var response = object._hotel.updateSelectedOptions(key, index, roomKey, true);
                                     var feeList = object._hotel.getSubtotals();
                                     var verifyGuests = object._hotel.verifyGuestsInRooms(response.rooms);
+                                    object._hotel.showSummary(document.getElementById("summaryListPanel"), object._calendar.getExpressionsCheck(calendarData.account, false));
+                                    document.getElementById("totalPrice").textContent = object._format.formatCost(object._hotel.getTotalAmount(), object._currency);
                                     object._console.log(verifyGuests);
                                     if (verifyGuests.booking == false || response.nights == 0 || verifyGuests.requiredGuests == false || verifyGuests.requiredOptions == false) {
                                         
@@ -2999,6 +3001,8 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                                 //var response = object._hotel.setGuests(key, index, list[index].number, parseInt(roomKey));
                                 var feeList = object._hotel.getSubtotals();
                                 var verifyGuests = object._hotel.verifyGuestsInRooms(response.rooms);
+                                object._hotel.showSummary(document.getElementById("summaryListPanel"), object._calendar.getExpressionsCheck(calendarData.account, false));
+                                document.getElementById("totalPrice").textContent = object._format.formatCost(object._hotel.getTotalAmount(), object._currency);
                                 object._console.log(verifyGuests);
                                 var person = 0;
                                 for (var key in verifyGuests.rooms) {
@@ -5591,7 +5595,7 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                         if (options.length > 0) {
                             
                             object._console.log(options);
-                            object.createOptionsPanel(mainPanel, courseMainPanel, scheduleMainPanel, formMainPanel, coursePanel, month, day, year, calendarData, firstService, course, accountKey, function(response){
+                            object.createOptionsPanel(mainPanel, courseMainPanel, scheduleMainPanel, formMainPanel, coursePanel, month, day, year, calendarData, i, course, accountKey, function(response) {
                                 
                                 object._console.log(firstService);
                                 object._console.log(course);
@@ -5736,17 +5740,59 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                         } else {
                             
                             object._console.log(checkBox);
-                            if(checkBox.checked == true){
+                            if (checkBox.checked == true) {
                                 
                                 checkBox.checked = false;
                                 this.setAttribute("class", "courseAndScheduleRow");
                                 courseList[parseInt(key)].selected = 0;
+                                courseList[parseInt(key)].selectedOptionsList = [];
                                 
-                            }else{
+                            } else {
                                 
                                 checkBox.checked = true;
                                 this.setAttribute("class", "courseAndScheduleRow courseAndScheduleRowActive");
                                 courseList[parseInt(key)].selected = 1;
+                                
+                            }
+                            
+                            for (var i in courseList) {
+                                
+                                if (parseInt(i) != parseInt(key) && courseList[i].selected == 1 && courseList[i].options != null) {
+                                    
+                                    var otherOptions = JSON.parse(courseList[i].options);
+                                    if (otherOptions.length > 0) {
+                                        
+                                        var hasSelectedOption = false;
+                                        if (Array.isArray(courseList[i].selectedOptionsList)) {
+                                            
+                                            for (var j = 0; j < courseList[i].selectedOptionsList.length; j++) {
+                                                
+                                                if (parseInt(courseList[i].selectedOptionsList[j].selected) == 1) {
+                                                    
+                                                    hasSelectedOption = true;
+                                                    break;
+                                                    
+                                                }
+                                                
+                                            }
+                                            
+                                        }
+                                        
+                                        if (hasSelectedOption === false) {
+                                            
+                                            courseList[i].selected = 0;
+                                            courseList[i].selectedOptionsList = [];
+                                            if (checkBoxList[i] != null) {
+                                                
+                                                checkBoxList[i].checked = false;
+                                                
+                                            }
+                                            
+                                        }
+                                        
+                                    }
+                                    
+                                }
                                 
                             }
                             
@@ -5764,9 +5810,16 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                             
                             if (selected === false) {
                                 
-                                var key = parseInt(firstCheckBox.getAttribute("data-key"));
+                                key = parseInt(firstCheckBox.getAttribute("data-key"));
                                 courseList[key].selected = 1;
                                 firstCheckBox.checked = true;
+                                course = object._courseList[key];
+                                options = [];
+                                if (course.options != null) {
+                                    
+                                    options = JSON.parse(course.options);
+                                    
+                                }
                                 
                             }
                             
@@ -5794,6 +5847,14 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                                         callback(response);
                                         
                                     });
+                                    
+                                });
+                                
+                            } else {
+                                
+                                object.createSchedule(mainPanel, courseMainPanel, scheduleMainPanel, formMainPanel, month, day, year, calendarData, courseList, null, accountKey, function(response){
+                                    
+                                    callback(response);
                                     
                                 });
                                 
@@ -6802,11 +6863,11 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                 addRoomButton.textContent = object._i18n.get('Add a new room');
                 addRoomButton.onclick = function(event) {
                     
-                    bookingButton.disabled = true;
                     var visitorDetails = object._hotel.getDetails();
                     object._console.log(visitorDetails);
                     if (visitorDetails.applicantCount < visitorDetails.vacancy) {
                         
+                        bookingButton.disabled = true;
                         var roomNumber = object._hotel.getNewRoomNumber();
                         object._console.log('roomNumber = ' + roomNumber);
                         var roomPanel = object.addGuestsForRoom(guestsList, hotelOptions, input, totalNumberOfGuests, roomNumber, parseInt(object._calendarAccount.multipleRooms), true, bookingButton);
@@ -6955,7 +7016,7 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                 document.getElementById("totalPrice").textContent = object._format.formatCost(totalPrice, object._currency);
                 var verifyGuests = object._hotel.verifyGuestsInRooms(response.rooms);
                 object._console.log(verifyGuests)
-                if (verifyGuests.booking == false || response.nights == 0 || verifyGuests.requiredGuests == false || verifyGuests.requiredOptions == false) {
+                if (verifyGuests.booking == false || response.nights == 0 || verifyGuests.requiredGuests == false || verifyGuests.requiredOptions == false || response.applicantCount > response.vacancy) {
                     
                     bookingButton.disabled = true;
                     
@@ -7471,12 +7532,12 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                 var deleteRoomButton = this;
                 var roomNo = parseInt(deleteRoomButton.getAttribute('data-room'));
                 object._console.log('roomNo = ' + roomNo);
-                var rooms = object._hotel.deleteRoom(roomNo);
+                var response = object._hotel.deleteRoom(roomNo);
                 var roomPanel = deleteRoomButton.parentElement;
                 document.getElementById('roomListPanel').removeChild(roomPanel);
                 object.updateRoomNumber();
                 var verifyGuests = object._hotel.verifyGuestsInRooms(response.rooms);
-                if (verifyGuests.booking == false || response.nights == 0 || verifyGuests.requiredGuests == false) {
+                if (verifyGuests.booking == false || response.nights == 0 || verifyGuests.requiredGuests == false || verifyGuests.requiredOptions == false || response.applicantCount > response.vacancy) {
                     
                     bookingButton.disabled = true;
                     

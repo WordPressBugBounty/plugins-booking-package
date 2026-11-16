@@ -3765,12 +3765,12 @@
             addRoomButton.textContent = object._i18n.get('Add a new room');
             addRoomButton.onclick = function(event) {
                 
-                bookingNowButton.disabled = true;
-                bookingNowButton.classList.add("hidden_panel");
                 var visitorDetails = object._hotel.getDetails();
                 object._console.log(visitorDetails);
                 if (visitorDetails.applicantCount < visitorDetails.vacancy) {
                     
+                    bookingNowButton.disabled = true;
+                    bookingNowButton.classList.add("hidden_panel");
                     var roomNumber = object._hotel.getNewRoomNumber();
                     object._console.log('roomNumber = ' + roomNumber);
                     var roomPanel = object.addGuestsForRoom(guestsList, hotelOptions, bookingNowButton, totalNumberOfGuestsPanel, roomNumber, parseInt(object._calendarAccount.multipleRooms), true);
@@ -4379,7 +4379,7 @@
                 var deleteRoomButton = this;
                 var roomNo = parseInt(deleteRoomButton.getAttribute('data-room'));
                 object._console.log('roomNo = ' + roomNo);
-                var rooms = object._hotel.deleteRoom(roomNo);
+                var response = object._hotel.deleteRoom(roomNo);
                 var roomPanel = deleteRoomButton.parentElement;
                 document.getElementById('roomListPanel').removeChild(roomPanel);
                 object.updateRoomNumber();
@@ -7209,6 +7209,7 @@
         if (calendarAccount.type == 'day') {
             
             formPanel.classList.remove("hidden_panel");
+            object._servicesControl.setExpirationDate(parseInt(object._calendar.getDateKey(schedule.month, schedule.day, schedule.year)));
             var date = object._calendar.formatBookingDate(schedule.month, schedule.day, schedule.year, schedule.hour, schedule.min, schedule.title, schedule.weekKey, 'elements');
             var rowPanel = object.createRowPanel(object._i18n.get("Booking Date"), date.dateAndTime, null, null, null, null);
             formPanel.appendChild(rowPanel);
@@ -10415,11 +10416,24 @@
             
             new Booking_App_XMLHttp(object._url, post, false, function(response){
                 
+                /**
                 object._console.log(response);
                 object.setNewNonce(response);
                 object._clientForStripe = response;
                 //var client_secret = response.client_secret;
                 //callback(client_secret);
+                callback(response);
+                */
+                object._console.log(response);
+                object.setNewNonce(response);
+                if (response.status === false) {
+                    
+                    bookingBlockPanel.classList.add("hidden_panel");
+                    callback(false);
+                    return;
+                    
+                }
+                object._clientForStripe = response;
                 callback(response);
                 
             });

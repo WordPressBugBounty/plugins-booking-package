@@ -1610,7 +1610,7 @@
                 'formatNightDay' => array('key' => 'formatNightDay', 'name' => __('Total Stay Display Format', 'booking-package'), 'target' => 'hotel', 'disabled' => 0, 'value' => 0, 'inputLimit' => 1, 'inputType' => 'RADIO', 'isExtensionsValid' => 0, 'option' => 0, 'valueList' => array(0 => 2 . ' ' . __('nights', 'booking-package'), 1 => sprintf(__('%s nights %s days', 'booking-package'), '2', '3'))),
                 
                 'expressionsCheck' => array('key' => 'expressionsCheck', 'name' => __('Arrival/Departure Display Format', 'booking-package'), 'target' => 'hotel', 'disabled' => 0, 'value' => 0, 'inputLimit' => 1, 'inputType' => 'RADIO', 'isExtensionsValid' => 0, 'option' => 0, 'valueList' => array(0 => __('Arrival (Check-in) & Departure (Check-out)', 'booking-package'), 1 => __('Arrival & Departure', 'booking-package'), 2 => __('Check-in & Check-out', 'booking-package'))),
-                'multipleRooms' => array('key' => 'multipleRooms', 'name' => __('Allow Booking of Multiple Rooms', 'booking-package'), 'target' => 'hotel', 'disabled' => 0, 'value' => 0, 'inputLimit' => 1, 'inputType' => 'RADIO', 'isExtensionsValid' => 0, 'option' => 0, 'valueList' => array(1 => 'Enabled', 0 => 'Disabled')),
+                'multipleRooms' => array('key' => 'multipleRooms', 'name' => __('Allow Booking of Multiple Rooms', 'booking-package'), 'target' => 'hotel', 'disabled' => 0, 'value' => 0, 'inputLimit' => 1, 'inputType' => 'RADIO', 'isExtensionsValid' => 1, 'option' => 0, 'valueList' => array(1 => 'Enabled', 0 => 'Disabled')),
                 
                 'preparationTimeSetting' => array(
                     'key' => 'preparationTimeSetting', 
@@ -3279,11 +3279,11 @@
                 $service['options'] = "[]";
                 $service['timeToProvide'] = array();
                 $service['stopServiceUnderFollowingConditions'] = 'doNotStop';
-                $service['cost_2'] = $service['cost_1'];
-                $service['cost_3'] = $service['cost_1'];
-                $service['cost_4'] = $service['cost_1'];
-                $service['cost_5'] = $service['cost_1'];
-                $service['cost_6'] = $service['cost_1'];
+                $service['cost_2'] = 0;
+                $service['cost_3'] = 0;
+                $service['cost_4'] = 0;
+                $service['cost_5'] = 0;
+                $service['cost_6'] = 0;
                 
                 if ($isArray === 1) {
                     

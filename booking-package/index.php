@@ -3,7 +3,7 @@
 Plugin Name: Booking Package
 Plugin URI:  https://saasproject.net/plans/
 Description: Booking Package is a high-performance booking calendar system that anyone can easily use.
-Version:     1.7.47
+Version:     1.7.48
 Author:      SAASPROJECT Booking Package
 Author URI:  https://saasproject.net/
 License:     GPL2
@@ -5639,7 +5639,7 @@ Domain Path: /languages
             $siteToken = get_option('_' . $this->prefix . 'siteToken', false);
             if ($siteToken === false) {
 				
-				$siteToken = hash('ripemd160', date('U'));
+				$siteToken = wp_generate_password(40, false);
 				add_option('_' . $this->prefix . 'siteToken', $siteToken);
 				
 			}

@@ -239,6 +239,7 @@
     
     Booking_Package_Hotel.prototype.deleteRoom = function(roomNo) {
         
+        /** 
         var object = this;
         delete(object._rooms[roomNo]);
         delete(object._responseGuests.rooms[roomNo]);
@@ -248,6 +249,21 @@
         object._console.log(object._responseGuests);
         object._callback(object._responseGuests);
         return object._rooms;
+         */
+        
+        var object = this;
+        delete object._rooms[roomNo];
+        delete object._responseGuests.rooms[roomNo];
+        var applicantCount = Object.keys(this._rooms).length;
+        this._responseGuests.applicantCount = applicantCount;
+        this.verifyGuestsInRooms(this._responseGuests.rooms);
+        this._subtotals = object.updateSubTotals(this._responseGuests);
+        if (object._callback != null) {
+            
+            object._callback(this._responseGuests);
+            
+        }
+        return this._responseGuests;
         
     }
     
@@ -337,6 +353,7 @@
             response.rooms[parseInt(roomKey)] = roomStatus;
             
         }
+        /** 
         object._responseGuests.requiredGuests = response.requiredGuests;
         object._responseGuests.booking = response.booking;
         
@@ -344,6 +361,34 @@
         
         object._console.log(response);
         object._console.log(object._responseGuests);
+        return response;
+        */
+        var adult = 0;
+        var children = 0;
+        var person = 0;
+        var additionalFee = 0;
+        var personAmount = 0;
+        var optionsAmount = 0;
+        for (var roomKey in rooms) {
+            
+            adult += rooms[roomKey].adult;
+            children += rooms[roomKey].children;
+            person += rooms[roomKey].person;
+            additionalFee += rooms[roomKey].additionalFee;
+            personAmount += rooms[roomKey].personAmount;
+            optionsAmount += rooms[roomKey].optionsAmount;
+            
+        }
+        object._responseGuests.adult = adult;
+        object._responseGuests.children = children;
+        object._responseGuests.person = person;
+        object._responseGuests.additionalFee = additionalFee;
+        object._responseGuests.personAmount = personAmount;
+        object._responseGuests.optionsAmount = optionsAmount;
+        object._responseGuests.requiredGuests = response.requiredGuests;
+        object._responseGuests.requiredOptions = response.requiredOptions;
+        object._responseGuests.booking = response.booking;
+        
         return response;
         
     };
@@ -820,25 +865,25 @@
         var numberKeys = object.resetNumberKeysForGuest();
         numberKeys = object.updateNumberKeysForGuest(visitorsDetails.list);
         object._console.log(numberKeys);
-        
+        /**
         var details = {booking: true, requiredGuests: true, requiredOptions: true, guests: {}, options: {}, adult: 0, children: 0, personAmount: 0, optionsAmount: 0, amount: 0, additionalFee: 0, person: 0};
         var applicantCount = 1;
         var nights = parseInt(this._responseGuests.nights);
         
         this._responseGuests.status = true;
         this._responseGuests.applicantCount = applicantCount;
-        /**
-        this._responseGuests.requiredGuests = requiredGuests;
-        this._responseGuests.additionalFee = amount;
-        this._responseGuests.person = person;
-        this._responseGuests.guestsList = guests;
-        **/
         this._responseGuests.rooms[room] = details;
-        /**
-        this._responseGuests.adult = adult;
-        this._responseGuests.children = children;
-        **/
+         */
+        var details = {booking: true, requiredGuests: true, requiredOptions: true, guests: {}, options: {}, adult: 0, children: 0, personAmount: 0, optionsAmount: 0, amount: 0, additionalFee: 0, person: 0};
+        var applicantCount = Object.keys(this._rooms).length;
+        var nights = parseInt(this._responseGuests.nights);
+        
+        this._responseGuests.status = true;
+        this._responseGuests.applicantCount = applicantCount;
+        this._responseGuests.rooms[room] = details;
+        this._subtotals = object.updateSubTotals(this._responseGuests);
         return this._responseGuests;
+        
     };
     
     Booking_Package_Hotel.prototype.checkGuestsAndOptions = function(room) {
@@ -1780,7 +1825,7 @@
         
         var object = this;
         var isBookingButton = true;
-        if (verifyBooking.booking === false || verifyBooking.requiredGuests === false || verifyBooking.requiredOptions === false || parseInt(nights) === 0) {
+        if ( verifyBooking.booking === false || verifyBooking.requiredGuests === false || verifyBooking.requiredOptions === false || parseInt(nights) === 0 || this._responseGuests.applicantCount > this._responseGuests.vacancy ) {
             
             isBookingButton = false;
             

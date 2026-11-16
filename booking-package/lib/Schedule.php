@@ -898,7 +898,7 @@
 			if ($check_email_for_member === 1 && $administrator === 0) {
 				
 				$token = isset($_POST['verificationToken']) ? sanitize_text_field($_POST['verificationToken']) : '';
-				$verified_data = !empty($token) ? get_transient('bp_verified_' . $token) : false;
+				$verified_data = !empty($token) ? get_transient('booking_package_verified_' . $token) : false;
 				$current_user_email = isset($currentUser->user_email) ? strtolower(sanitize_email(trim($currentUser->user_email))) : '';
 				$verified_destinations = (is_array($verified_data) && isset($verified_data['destinations']) && is_array($verified_data['destinations'])) ? array_map('strtolower', $verified_data['destinations']) : array();
 				
@@ -913,7 +913,7 @@
 					
 				}
 				
-				delete_transient('bp_verified_' . $token);
+				delete_transient('booking_package_verified_' . $token);
 				
 			}
 			
@@ -1716,6 +1716,26 @@
 				
 			}
 			
+			$user_login = is_string($user_login) ? trim(wp_unslash($user_login)) : '';
+			$user_password = is_string($user_password) ? wp_unslash($user_password) : '';
+			
+			$ip_address = isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'])) : 'unknown';
+			$ip_rate_key = 'booking_package_login_ip_' . md5($ip_address);
+			$user_rate_key = 'booking_package_login_usr_' . md5($ip_address . '_' . strtolower($user_login));
+			
+			$ip_attempts = intval(get_transient($ip_rate_key));
+			$user_attempts = intval(get_transient($user_rate_key));
+			
+			if ($ip_attempts >= 10 || $user_attempts >= 5) {
+				
+				return array(
+					'status' => 'error',
+					'code' => 'too_many_requests',
+					'message' => __('Too many requests. Please try again later.', 'booking-package')
+				);
+				
+			}
+			
 			if (!isset($_POST['googleReCaptchaToken'])) {
 				
 				$_POST['googleReCaptchaToken'] = '';
@@ -1755,12 +1775,33 @@
 			$user = wp_signon($creds, true);
 			if (is_wp_error($user)) {
 				
-				$response['status'] = 'error';
-				$response['code'] = $user->get_error_code();
-				$response['message'] = $user->get_error_message();
-				#$response['user'] = $user;
+				set_transient($ip_rate_key, $ip_attempts + 1, 15 * MINUTE_IN_SECONDS);
+				if ($user_login !== '') {
+					
+					set_transient($user_rate_key, $user_attempts + 1, 15 * MINUTE_IN_SECONDS);
+					
+				}
+				
+				$error_code = $user->get_error_code();
+				$generic_error_codes = array('invalid_username', 'invalid_email', 'incorrect_password', 'authentication_failed');
+				if (in_array($error_code, $generic_error_codes, true)) {
+					
+					$response['status'] = 'error';
+					$response['code'] = 'authentication_failed';
+					$response['message'] = __('Invalid username, email address, or incorrect password.', 'booking-package');
+					
+				} else {
+					
+					$response['status'] = 'error';
+					$response['code'] = $error_code;
+					$response['message'] = $user->get_error_message();
+					
+				}
 				
 			} else {
+				
+				delete_transient($ip_rate_key);
+				delete_transient($user_rate_key);
 				
 				$responseUser = $this->get_user($user->ID, true);
 				if ($responseUser['status'] == 0) {
@@ -2350,7 +2391,7 @@
 								'displayRemainingCapacityHasLessThenThreshold' => '{"symbol":"change_history","color":"#f4e800"}',
 								'displayRemainingCapacityHas0' => '{"symbol":"close","color":"#e24b00"}',
 								'startOfWeek' => $startOfWeek,
-								'icalToken' => hash('ripemd160', date('U')),
+								'icalToken' => wp_generate_password(40, false),
 								'email_to' => sanitize_text_field($email),
 								'email_from' => sanitize_text_field($email),
 								'email_from_title' => sanitize_text_field('First Calendar'),
@@ -2377,7 +2418,7 @@
 								'status' => sanitize_text_field('open'), 
 								'created' => sanitize_text_field($date), 
 								'startOfWeek' => $startOfWeek,
-								'icalToken' => hash('ripemd160', date('U')),
+								'icalToken' => wp_generate_password(40, false),
 								'uploadDate' => sanitize_text_field($date),
 								'email_to' => sanitize_text_field($email),
 								'email_from' => sanitize_text_field($email),
@@ -2435,7 +2476,7 @@
 							'numberOfRoomsAvailable' => 5,
 							'includeChildrenInRoom' => 1,
 							'startOfWeek' => $startOfWeek,
-							'icalToken' => hash('ripemd160', date('U')),
+							'icalToken' => wp_generate_password(40, false),
 							'email_to' => sanitize_text_field($email),
 							'email_from' => sanitize_text_field($email),
 							'email_from_title' => sanitize_text_field('First Calendar for hotel'),
@@ -2852,10 +2893,15 @@
 					
 				}
 				**/
-				if (isset($row['icalToken']) && intval($row['icalToken']) == 0) {
-					
-					$this->refreshIcalToken($row['key']);
-					
+				if (isset($row['icalToken']) && ($row['icalToken'] === '' || $row['icalToken'] === '0')) {
+
+					$result = $this->refreshIcalToken($row['key']);
+					if (!empty($result['token'])) {
+						
+						$rows[$key]['icalToken'] = $result['token'];
+						
+					}
+
 				}
 				
 				if (isset($row['minimumGuests'])) {
@@ -2965,7 +3011,7 @@
 				
 			} else if ($apply === 0) {
 				
-				$values = array('hasMultipleServices' => 0, 'preparationTime' => 0, 'displayRemainingCapacity' => '0', 'blockSameTimeBookingByUser' => '0',  'insertConfirmedPage' => '0', 'bookingVerificationCode' => 'false', 'bookingVerificationCodeToUser' => 'false', 'bookingReminder' => 60, 'cancellationOfBooking' => '0', 'cancellation_of_booking' => '0', 'refuseCancellationOfBooking' => 'not_refuse', 'maximumNights' => 0, 'minimumNights' => 0, 'hotelChargeOnDayBeforeNationalHoliday' => 0, 'hotelChargeOnNationalHoliday' => 0, 'targetSchedules' => 0, 'autoPublish' => 0, 'isExtensionsValid' => 0, 'paymentMethod' => 'locally', 'schedulesSharing' => 0, 'allowCancellationVisitor' => 0, 'allowCancellationUser' => 0);
+				$values = array('hasMultipleServices' => 0, 'preparationTime' => 0, 'displayRemainingCapacity' => '0', 'blockSameTimeBookingByUser' => '0',  'insertConfirmedPage' => '0', 'bookingVerificationCode' => 'false', 'bookingVerificationCodeToUser' => 'false', 'bookingReminder' => 60, 'cancellationOfBooking' => '0', 'cancellation_of_booking' => '0', 'refuseCancellationOfBooking' => 'not_refuse', 'maximumNights' => 0, 'minimumNights' => 0, 'hotelChargeOnDayBeforeNationalHoliday' => 0, 'hotelChargeOnNationalHoliday' => 0, 'targetSchedules' => 0, 'autoPublish' => 0, 'isExtensionsValid' => 0, 'paymentMethod' => 'locally', 'schedulesSharing' => 0, 'allowCancellationVisitor' => 0, 'allowCancellationUser' => 0, 'multipleRooms' => 0);
 				
 				$calendarAccount['isExtensionsValid'] = 0;
 				foreach ($values as $key => $value) {
@@ -3382,7 +3428,7 @@
 					'displayRemainingCapacityHasLessThenThreshold' => sanitize_text_field($_POST['displayRemainingCapacityHasLessThenThreshold']),
 					'displayRemainingCapacityHas0' => sanitize_text_field($_POST['displayRemainingCapacityHas0']),
 					'startOfWeek' => isset($_POST['startOfWeek']) ? intval($_POST['startOfWeek']) : 0,
-					'icalToken' => hash('ripemd160', date('U')),
+					'icalToken' => wp_generate_password(40, false),
 					'cancellationOfBooking' => intval($_POST['cancellationOfBooking']),
 					'allowCancellationVisitor' => intval($_POST['allowCancellationVisitor']),
 					'allowCancellationUser' => intval($_POST['allowCancellationUser']),
@@ -3557,7 +3603,7 @@
         public function refreshIcalToken($key, $home = false){
             
             $key = intval($key);
-            $token = hash('ripemd160', date('U').$key);
+            $token = wp_generate_password(40, false);
             global $wpdb;
 			$table_name = $wpdb->prefix . "booking_package_calendar_accounts";
             try {
@@ -4242,6 +4288,8 @@
 				$dateFormat = intval(get_option($this->prefix . "dateFormat", 0));
 				$positionOfWeek = get_option($this->prefix . "positionOfWeek", "before");
 				$account = $this->getCalendarAccount($accountKey);
+				$original_timezone = date_default_timezone_get();
+				date_default_timezone_set($account['timezone']);
 				$table_name = $wpdb->prefix . "booking_package_schedules";
 				$scheduleList = array();
 				$start_unixTime = strtotime($_POST['start']);
@@ -4251,6 +4299,18 @@
 				$datetime2 = new DateTime(intval($_POST['end']));
 				$interval = $datetime1->diff($datetime2);
 				$days_difference = $interval->days;
+				
+				$nationalHolidays = array();
+				$holiday_table = $wpdb->prefix . 'booking_package_regular_holidays';
+				$holiday_rows = $wpdb->get_results(
+					$wpdb->prepare("SELECT `month`, `day`, `year`, `status` FROM `" . $holiday_table . "` WHERE `accountKey` = 'national' AND `status` = 1 AND `unixTime` >= %d;", array(intval($start_unixTime))),
+					ARRAY_A
+				);
+				foreach ((array) $holiday_rows as $holiday_row) {
+					
+					$nationalHolidays[$holiday_row['year'] . sprintf('%02d', $holiday_row['month']) . sprintf('%02d', $holiday_row['day'])] = $holiday_row;
+					
+				}
 				
 				#for ($i = intval($start_unixTime); $i <= intval($end_unixTime); $i += (1440 * 60)) {
 				for ($i = 0; $i <= $days_difference; $i++) {
@@ -4291,6 +4351,7 @@
 								$defaultCost = intval($account[$chargeKey]);
 								
 							}
+							/**
 							$nextDayUnixTime = $unixTime + 1440 * 60;
 							if (isset($nationalHoliday[$nextDayUnixTime]) && intval($nationalHoliday[$nextDayUnixTime]['status']) == 1) {
 								
@@ -4298,6 +4359,19 @@
 								
 							}
 							if (isset($nationalHoliday[$unixTime]) && intval($nationalHoliday[$unixTime]['status']) == 1) {
+								
+								$defaultCost = intval($account['hotelChargeOnNationalHoliday']);
+								
+							}
+							*/
+							
+							$nextDayKey = date('Ymd', strtotime('+1 day', $unixTime));
+							if (isset($nationalHolidays[$nextDayKey]) && intval($account['hotelChargeOnDayBeforeNationalHoliday']) > 0) {
+								
+								$defaultCost = intval($account['hotelChargeOnDayBeforeNationalHoliday']);
+								
+							}
+							if (isset($nationalHolidays[$key]) && intval($account['hotelChargeOnNationalHoliday']) > 0) {
 								
 								$defaultCost = intval($account['hotelChargeOnNationalHoliday']);
 								
@@ -4356,6 +4430,7 @@
 					
 				}
 				
+				date_default_timezone_set($original_timezone);
 				return $scheduleList;
 				
 			}
@@ -7272,7 +7347,7 @@
 			$response = array('status' => 0, 'coupon' => array(), 'currentDate' => $currentDate, 'message' => '');
 			
 			$ip_address = isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'])) : 'unknown';
-			$rate_key = 'bp_coupon_rate_' . md5($ip_address);
+			$rate_key = 'booking_package_coupon_rate_' . md5($ip_address);
 			$attempt_count = intval(get_transient($rate_key));
 			
 			if ($attempt_count >= 20) {$response['message'] = __('Too many requests. Please try again later.', 'booking-package');
@@ -8130,7 +8205,7 @@
 						array_push($accommodationDetails['scheduleList'], $row['key']);
 						$accommodationDetails['scheduleDetails'][$row['unixTime']] = $row;
 						$date = $this->dateFormat($dateFormat, $positionOfWeek, $row['unixTime'], $row['title'], false, false, 'text');
-						if ($type == 'book' && $row['remainder'] <= 0) {
+						if ( $type == 'book' && intval($row['remainder']) < intval($applicantCount) ) {
 							
 							return array("status" => "error", "message" => sprintf(__("There is no vacancy in the room on %s", 'booking-package'), $date));
 							
@@ -8279,7 +8354,7 @@
 				
 			}
 			
-			if ($type == 'book' && intval($calendarAccount['guestsBool']) == 1 && count($jsonList['rooms']) !== intval($applicantCount)) {
+			if ( $type == 'book' && intval($calendarAccount['guestsBool']) == 1 && count($jsonList['rooms']) !== intval($applicantCount) || ($type == 'book' && intval($calendarAccount['multipleRooms']) === 0 && intval($applicantCount) > 1) ) {
 				
 				return array("status" => "error", "message" => __("Invalid number of rooms.", 'booking-package'));
 				
@@ -8487,7 +8562,7 @@
 							
 						}
 						
-						for ($i = 0; $i < count($optionsArray); $i++) {$optionsArray[$i]['index'] =$i;
+						for ($i = 0; $i < count($optionsArray); $i++) {$optionsArray[$i]['index'] = $i;
 							if (isset($optionsArray[$i]['selected']) === false) {
 								
 								$optionsArray[$i]['selected'] = 0;
@@ -8496,13 +8571,16 @@
 							
 						}
 						
-						$options['json'] =$optionsArray;
-						$room['optionsList'][$key] =$options;
-						$room['totalNumberOfOptions'] =$totalNumberOfOptions;
+						$options['json'] = $optionsArray;
+						$room['optionsList'][$key] = $options;
+						$room['totalNumberOfOptions'] = $totalNumberOfOptions;
 					}
 					
-					$room['optionsAmount'] =$roomOptionsAmount;
-					$optionsAmount +=$roomOptionsAmount;
+					$room['optionsAmount'] = $roomOptionsAmount;
+					$room['adult'] = $adultInRoom;
+					$room['children'] = $childrenInRoom;
+					$room['person'] = $adultInRoom + $childrenInRoom;
+					$optionsAmount += $roomOptionsAmount;
 					
 					if (isset($room['optionsList']) === false) {$room['optionsList'] = array();
 						
@@ -9139,6 +9217,16 @@
                 return apply_filters('booking_package_schedule_get_verify_amount_stripe_payments', $amount);
                 
             }
+			
+			$ip_address = isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'])) : 'unknown';
+			$intent_rate_key = 'booking_package_intent_rate_' . md5($ip_address);
+			$intent_attempts = intval(get_transient($intent_rate_key));
+			if ($intent_attempts >= 15) {
+				
+				return false;
+				
+			}
+			set_transient($intent_rate_key, $intent_attempts + 1, 5 * MINUTE_IN_SECONDS);
 			
 			global $wpdb;
 			$verifyAmount = 0;
@@ -9804,7 +9892,7 @@
 				$rate_keys = array();
 				foreach ($all_destinations as $dest) {
 					
-					$limit_key = 'bp_code_limit_' . md5($dest);
+					$limit_key = 'booking_package_code_limit_' . md5($dest);
 					if (get_transient($limit_key)) {
 						
 						return array(
@@ -9814,7 +9902,7 @@
 						
 					}
 					
-					$rate_key = 'bp_rate_' . md5($ip_address . '_' . $dest);
+					$rate_key = 'booking_package_rate_' . md5($ip_address . '_' . $dest);
 					$send_count = intval(get_transient($rate_key));
 					if ($send_count >= 5) {
 						
@@ -9831,7 +9919,7 @@
 				
 				foreach ($all_destinations as $dest) {
 					
-					set_transient('bp_code_limit_' . md5($dest), true, 60);
+					set_transient('booking_package_code_limit_' . md5($dest), true, 60);
 					
 				}
 				
@@ -9885,8 +9973,8 @@
 					
 					$verificationToken = wp_generate_password(32, false);
 					
-					set_transient('bp_verify_' . $verificationToken, wp_hash($verificationCode), 15 * MINUTE_IN_SECONDS);
-					set_transient('bp_verify_data_' . $verificationToken, array(
+					set_transient('booking_package_verify_' . $verificationToken, wp_hash($verificationCode), 15 * MINUTE_IN_SECONDS);
+					set_transient('booking_package_verify_data_' . $verificationToken, array(
 						'accountKey'   => intval($accountKey),
 						'mode'         => $bookingVerificationCode,
 						'destinations' => $all_destinations,
@@ -9894,7 +9982,7 @@
 					
 					if (!empty($rate_key_names)) {
 						
-						set_transient('bp_rate_keys_' . $verificationToken, $rate_key_names, 15 * MINUTE_IN_SECONDS);
+						set_transient('booking_package_rate_keys_' . $verificationToken, $rate_key_names, 15 * MINUTE_IN_SECONDS);
 						
 					}
 					
@@ -9932,12 +10020,12 @@
 				'error_message' => __('The verification code is incorrect.', 'booking-package')
 			);
 			
-			$attempt_key = 'bp_verify_attempts_' . $token;
+			$attempt_key = 'booking_package_verify_attempts_' . $token;
 			$attempts = intval(get_transient($attempt_key));
 			if ($attempts >= 5) {
 				
-				delete_transient('bp_verify_' . $token);
-				delete_transient('bp_verify_data_' . $token);
+				delete_transient('booking_package_verify_' . $token);
+				delete_transient('booking_package_verify_data_' . $token);
 				delete_transient($attempt_key);
 				$response['error_message'] = __('Too many failed attempts. Please request a new verification code.', 'booking-package');
 				return $response;
@@ -9950,17 +10038,17 @@
 				
 			}
 			
-			$expectedHash = get_transient('bp_verify_' . $token);
+			$expectedHash = get_transient('booking_package_verify_' . $token);
 			
 			if ($expectedHash && hash_equals($expectedHash, wp_hash($inputCode))) {
 				
 				delete_transient($attempt_key);
-				delete_transient('bp_verify_' . $token);
-				$verify_data = get_transient('bp_verify_data_' . $token);
-				delete_transient('bp_verify_data_' . $token);
-				set_transient('bp_verified_' . $token, is_array($verify_data) ? $verify_data : true, 10 * MINUTE_IN_SECONDS);
+				delete_transient('booking_package_verify_' . $token);
+				$verify_data = get_transient('booking_package_verify_data_' . $token);
+				delete_transient('booking_package_verify_data_' . $token);
+				set_transient('booking_package_verified_' . $token, is_array($verify_data) ? $verify_data : true, 10 * MINUTE_IN_SECONDS);
 				
-				$rate_keys = get_transient('bp_rate_keys_' . $token);
+				$rate_keys = get_transient('booking_package_rate_keys_' . $token);
 				if (is_array($rate_keys)) {
 					
 					foreach ($rate_keys as $rk) {
@@ -9968,7 +10056,7 @@
 						delete_transient($rk);
 						
 					}
-					delete_transient('bp_rate_keys_' . $token);
+					delete_transient('booking_package_rate_keys_' . $token);
 					
 				}
 
@@ -10011,6 +10099,19 @@
 			}
 			
 			if ($administrator === false) {
+
+				$ip_address = isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'])) : 'unknown';
+				$booking_rate_key = 'booking_package_booking_rate_' . md5($ip_address);
+				$booking_attempts = intval(get_transient($booking_rate_key));
+				if ($booking_attempts >= 20) {
+					
+					$this->cancelPayment();
+					return array(
+						'status' => 'error',
+						'message' => __('Too many requests. Please try again later.', 'booking-package')
+					);
+					
+				}
 				
 				if (!isset($_POST['googleReCaptchaToken'])) {
 					
@@ -10039,6 +10140,8 @@
 					return $result;
 					
 				}
+				
+				set_transient($booking_rate_key, $booking_attempts + 1, 5 * MINUTE_IN_SECONDS);
 				
 			}
 			
@@ -10102,7 +10205,7 @@
 				
 			}
 			
-			$function_for_member = intval(get_option($this->prefix . 'function_for_member', 0));
+			$function_for_member = (intval($calendarAccount['isExtensionsValid']) === 1) ? intval(get_option($this->prefix . 'function_for_member', 0)) : 0;
 			$reject_non_member = intval(get_option($this->prefix . 'reject_non_membder', 0));
 			$current_user_info = $this->get_user();
 			if ($administrator === false && $function_for_member === 1 && $reject_non_member === 1 && intval($current_user_info['status']) !== 1) {
@@ -10122,7 +10225,7 @@
 			if ($required_verification != 'false' && $administrator === false) {
 				
 				$token = isset($_POST['verificationToken']) ? sanitize_text_field($_POST['verificationToken']) : '';
-				$verified_data = !empty($token) ? get_transient('bp_verified_' . $token) : false;
+				$verified_data = !empty($token) ? get_transient('booking_package_verified_' . $token) : false;
 				if (empty($token) || empty($verified_data)) {
 					
 					$this->cancelPayment();
@@ -10133,7 +10236,7 @@
 					
 				}
 				
-				delete_transient('bp_verified_' . $token);
+				delete_transient('booking_package_verified_' . $token);
 				
 			}
 			
@@ -10400,9 +10503,10 @@
 							}
 							
 							$postedCourseList = isset($_POST['selectedCourseList']) ? $_POST['selectedCourseList'] : null;
-							$servicesDetails = $this->getSelectedServices($calendarAccount, $postedCourseList, $guests, "selectedOptionsList", array(), $applicantCount, $verifyServices);
+							$servicesDetails = $this->getSelectedServices($calendarAccount, $postedCourseList, $guests, "selectedOptionsList", array(), $applicantCount, $verifyServices, $administrator);
 							if ($servicesDetails['status'] === false) {
 								
+								$this->cancelPayment();
 								return array('status' => 'error', 'message' => $servicesDetails['message']);
 								
 							}
@@ -11259,9 +11363,10 @@
 			
 		}
     	
-    	public function getSelectedServices($calendarAccount, $selectedServices, $guests, $targetOptions, $coupon = array(), $applicantCount = 1, $verifyServices = false) {
+    	public function getSelectedServices($calendarAccount, $selectedServices, $guests, $targetOptions, $coupon = array(), $applicantCount = 1, $verifyServices = false, $administrator = false) {
     		
     		global $wpdb;
+			$setting = new booking_package_setting($this->prefix, $this->pluginName);
     		$time = 0;
     		$cost = 0;
     		$hasKeys = array(
@@ -11287,6 +11392,7 @@
     			"stopServiceForSpecifiedNumberOfTimes" => "int", 
     		);
 			
+			$serviceKeys = array( 'time' => 'int', 'cost' => 'int', 'cost_1' => 'int', 'cost_2' => 'int', 'cost_3' => 'int', 'cost_4' => 'int', 'cost_5' => 'int', 'cost_6' => 'int', 'selectOptions' => 'int', 'timeToProvide' => 'object', 'target' => 'string', 'expirationDateTrigger' => 'string', 'expirationDateStatus' => 'int', 'expirationDateFrom' => 'int', 'expirationDateTo' => 'int' );
 			$services = array();
     		if (isset($selectedServices)) {
     			
@@ -11311,7 +11417,7 @@
 				$processed_service_keys = array();
 				$current_user_check = $this->get_user();
 				$is_logged_in_member = (intval($current_user_check['status']) === 1);
-                
+				$is_admin_request = ($administrator === true && (current_user_can('manage_options') || current_user_can('edit_others_posts') || current_user_can($this->prefix . 'manager') || current_user_can($this->prefix . 'editor')));
                 if (is_array($jsonList) && !empty($jsonList)) {
 					
 					$table_name = $wpdb->prefix . "booking_package_services";
@@ -11343,17 +11449,42 @@
 
 							}
 							$processed_service_keys[] = $service_key_int;
-
+							/**
 							if (($verify_service['target'] === 'users' && !$is_logged_in_member) || ($verify_service['target'] === 'visitors' && $is_logged_in_member)) {
 
 								return array('status' => false, 'message' => 'Invalid service target.');
 
 							}
+							 */
 							
-							$setting = new booking_package_setting($this->prefix, $this->pluginName);
+							if ($is_admin_request === false && (($verify_service['target'] === 'users' && $is_logged_in_member === false) || ($verify_service['target'] === 'visitors' && $is_logged_in_member === true))) {
+
+								return array('status' => false, 'message' => 'Invalid service target.');
+
+							}
+							
+							$verify_service['timeToProvide'] = json_decode($verify_service['timeToProvide'], true);
 							$verify_service = $setting->verifyService($verify_service, $calendarAccount['isExtensionsValid']);
 							$verify_service = $setting->getTranslateService($verify_service, $calendarAccount['key']);
-							
+							/**
+							foreach ($serviceKeys as $key => $type) {
+								
+								if ($type === 'int') {
+									
+									$jsonList[$i][$key] = intval($verify_service[$key]);
+									
+								} else if ($type === 'object') {
+									
+									$jsonList[$i][$key] = json_encode($verify_service[$key]);
+								
+								} else {
+									
+									$jsonList[$i][$key] = $verify_service[$key];
+									
+								}
+								
+							}
+							*/
 							$jsonList[$i]['time'] = intval($verify_service['time']);
 							$jsonList[$i]['cost'] = intval($verify_service['cost']);
 							$jsonList[$i]['cost_1'] = intval($verify_service['cost_1']);
@@ -11362,6 +11493,15 @@
 							$jsonList[$i]['cost_4'] = intval($verify_service['cost_4']);
 							$jsonList[$i]['cost_5'] = intval($verify_service['cost_5']);
 							$jsonList[$i]['cost_6'] = intval($verify_service['cost_6']);
+							/**
+							$jsonList[$i]['selectOptions'] = intval($verify_service['selectOptions']);
+							$jsonList[$i]['timeToProvide'] = $verify_service['timeToProvide'];
+							$jsonList[$i]['target'] = $verify_service['target'];
+							$jsonList[$i]['expirationDateTrigger'] = $verify_service['expirationDateTrigger'];
+							$jsonList[$i]['expirationDateStatus'] = intval($verify_service['expirationDateStatus']);
+							$jsonList[$i]['expirationDateFrom'] = intval($verify_service['expirationDateFrom']);
+							$jsonList[$i]['expirationDateTo'] = intval($verify_service['expirationDateTo']);
+							*/
 							
 							$verify_options = json_decode($verify_service['options'], true);
 							if (!is_array($verify_options)) {
@@ -11439,7 +11579,7 @@
 										$is_opt_selected = (isset($selectedOptionsList[$j]['selected']) && intval($selectedOptionsList[$j]['selected']) === 1);
 										if (isset($verify_options[$j]['required']) && intval($verify_options[$j]['required']) === 1 && !$is_opt_selected) {
 											
-											return false;
+											return array('status' => false, 'message' => 'Invalid options.');
 											
 										}
 										
@@ -11694,7 +11834,7 @@
 					$option = $guest['json'][$index];
 					$number = intval($option['number']);
 					$costKey = $guest['costInServices'];
-					
+					/**
 					if ($number > 0 && intval($guest['reflectService']) == 1) {
 						
 						array_push($hasSelectedReflectServices, 1);
@@ -11713,6 +11853,37 @@
 					} else if ($number >= 0 && intval($guest['reflectService']) == 0) {
 						
 						array_push($hasSelectedReflectServices, 0);
+						if ($totalCost2 == 0) {
+							
+							$totalCost2 = $costsWithKey['cost_1'];
+							
+						}
+						
+					}
+					*/
+					if ($number > 0 && intval($guest['reflectService']) == 1) {
+						
+						array_push($hasSelectedReflectServices, 1);
+						$hasSelectedReflectService = true;
+						if (intval($costsWithKey[$costKey]) != 0) {
+							
+							$guests[$key]['content'] = $guest['name'] . ': ' . $option['name'] . ' * ' . $this->formatCost($costsWithKey[$costKey], $currency);
+							$totalCost1 += $costsWithKey[$costKey] * $number;
+							
+						} else {
+							
+							$guests[$key]['content'] = $guest['name'] . ': ' . $option['name'];
+							
+						}
+						
+					} else if ($number >= 0 && intval($guest['reflectService']) == 0) {
+						
+						array_push($hasSelectedReflectServices, 0);
+						if ($number > 0) {
+							
+							$guests[$key]['content'] = $guest['name'] . ': ' . $option['name'];
+							
+						}
 						if ($totalCost2 == 0) {
 							
 							$totalCost2 = $costsWithKey['cost_1'];
@@ -11966,7 +12137,7 @@
 			$lastID = $wpdb->insert_id;
 			
 			$user = $this->get_user();
-			if (intval($user['status']) == 1) {
+			if ($administrator === false && intval($user['status']) == 1) {
 				
 				$user = $user['user'];
 				$table_name = $wpdb->prefix . "booking_package_booked_customers";
@@ -11990,6 +12161,22 @@
     	
     	public function getBookingDetailsOnVisitor($key, $token) {
     		
+			$token = is_string($token) ? trim($token) : '';
+			if (empty($token) || $token === '0') {
+
+				return array("status" => "error", "details" => null);
+
+			}
+
+			$ip_address = isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'])) : 'unknown';
+			$cancel_rate_key = 'booking_package_cancel_rate_' . md5($ip_address);
+			$cancel_attempts = intval(get_transient($cancel_rate_key));
+			if ($cancel_attempts >= 10) {
+
+				return array("status" => "error", "details" => null);
+
+			}
+			
     		global $wpdb;
     		$table_name = $wpdb->prefix . "booking_package_booked_customers";
 			$sql = "SELECT * FROM `" . $table_name . "` WHERE `key` = %d;";
@@ -12040,6 +12227,7 @@
         		
         	} else {
         		
+				set_transient($cancel_rate_key, $cancel_attempts + 1, 15 * MINUTE_IN_SECONDS);
         		return array("status" => "error", "details" => null);
         		
         	}
