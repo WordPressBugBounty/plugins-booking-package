@@ -10132,6 +10132,8 @@
 					
 				}
 				
+				
+				$twilio = null;
 				if ($bookingVerificationCode == 'emailAndSms' || $bookingVerificationCode == 'sms') {
 					
 					$twilio = $this->twilioSMS($sms, $body);
@@ -10528,7 +10530,7 @@
 				
 				$this->cancelPayment();
 				
-				if ($administrator === true && $has_permission) {
+				if ($administrator === true) {
 					
 					$response = $this->getReservationData(intval($_POST['month']), intval($_POST['day']), intval($_POST['year']), false, $public);
 					$response['status'] = 'error';
@@ -10885,7 +10887,7 @@
 						
 						$selected_pay_type = isset($_POST['payType']) ? strtolower(sanitize_text_field($_POST['payType'])) : 'locally';
 						$amount = $this->getAmount(null, $calendarAccount, $accommodationDetails, $services, $responseGuests, $taxes, $coupon);
-						$is_admin_booking = ($administrator === true && $has_permission);
+						$is_admin_booking = ($administrator === true);
 						$requires_online = false;
 						
 						if (!$is_admin_booking && $has_online_method) {
@@ -12690,7 +12692,8 @@
 							
 						} else {
 							
-							$accommodationDetails['taxes'] = json_decode($row['taxes'], true);
+							$decodedTaxes = json_decode($row['taxes'], true);
+							$accommodationDetails['taxes'] = is_array($decodedTaxes) ? $decodedTaxes : array();
 							$startTime = $row['scheduleUnixTime'];
 							$unixTimeStart = $row['scheduleUnixTime'];
 							$timestampForUnixTime = $row['reserveTime'];
@@ -12954,7 +12957,8 @@
 				$status = $row['status'];
 				$applicantCount = $row['applicantCount'];
 				$preparation = json_decode($row['preparation'], true);
-				$taxes = json_decode($row['taxes'], true);
+				$decodedTaxes = json_decode($row['taxes'], true);
+				$taxes = is_array($decodedTaxes) ? $decodedTaxes : array();
 				$iCalIDforGoogleCalendar = $row['iCalIDforGoogleCalendar'];
 				$startTime = $row['scheduleUnixTime'];
 				$unixTimeStart = $row['scheduleUnixTime'];
@@ -15075,10 +15079,21 @@
 			if ($calendarAccount['type'] == 'hotel') {
 				
 				$accommodationDetails = json_decode($customer['accommodationDetails'], true);
+				if (!is_array($accommodationDetails)) {
+					
+					$accommodationDetails = array();
+					
+				}
+				if (!isset($accommodationDetails['taxes']) || !is_array($accommodationDetails['taxes'])) {
+					
+					$accommodationDetails['taxes'] = array();
+					
+				}
 				
 			} else {
 				
-				$accommodationDetails['taxes'] = json_decode($customer['taxes'], true);
+				$decodedTaxes = json_decode($customer['taxes'], true);
+				$accommodationDetails['taxes'] = is_array($decodedTaxes) ? $decodedTaxes : array();
 				
 			}
 			
@@ -15383,7 +15398,7 @@
 				$contents = str_replace('[guests]', $guestsDetails, $contents);
 				
 				$surchargesDetails = array();
-				$surcharges = $accommodationDetails['taxes'];
+				$surcharges = (isset($accommodationDetails['taxes']) && is_array($accommodationDetails['taxes'])) ? $accommodationDetails['taxes'] : array();
 				for ($i = 0; $i < count($surcharges); $i++) {
 					
 					$tax = $surcharges[$i];
@@ -15411,7 +15426,7 @@
 				$contents = str_replace('[surcharges]', $surchargesDetails, $contents);
 				
 				$taxesDetails = array();
-				$taxes = $accommodationDetails['taxes'];
+				$taxes = (isset($accommodationDetails['taxes']) && is_array($accommodationDetails['taxes'])) ? $accommodationDetails['taxes'] : array();
 				for ($i = 0; $i < count($taxes); $i++) {
 					
 					$tax = $taxes[$i];
@@ -16174,8 +16189,13 @@
 					array(intval($calendarAccount['key']), 'booking_reminder_notification')
 				);
 				$row = $wpdb->get_row($sql, ARRAY_A);
-				if (!empty($row) && intval($row['enable']) == 0 && intval($row['enableSMS']) == 0) {
+				if (empty($row) || (intval($row['enable']) == 0 && intval($row['enableSMS']) == 0)) {
 					
+					if (empty($row)) {
+						
+						error_log('[Booking Package] Reminder email settings not found for accountKey=' . intval($calendarAccount['key']));
+						
+					}
 					continue;
 					
 				}
@@ -16194,44 +16214,60 @@
 					
 					foreach ((array) $rows as $row) {
 						
-						$coupon = null;
-						if (isset($row['coupon']) && !empty($row['coupon'])) {
+						$bookingKey = intval($row['key']);
+						$reminderLockName = 'bp_reminder_' . $bookingKey;
+						$lockAcquired = intval($wpdb->get_var($wpdb->prepare("SELECT GET_LOCK(%s, 0);", array($reminderLockName))));
+						if ($lockAcquired !== 1) {
 							
-							$coupon = json_decode($row['coupon'], true);
+							continue;
 							
 						}
 						
-						$responseGuests = $this->jsonDecodeForGuests($row['guests']);
-						$servicesDetails = $this->getSelectedServices($calendarAccount, json_decode($row['options'], true), $responseGuests['guests'], "options", $coupon, $row['applicantCount'], false);
-						$services = $servicesDetails['object'];
-						
-						$email = $this->createEmailMessage($calendarAccount['key'], 'booking_reminder_notification', intval($row['key']));
-						
-						$wpdb->query("START TRANSACTION");
-						#$wpdb->query("LOCK TABLES `" . $table_name . "` WRITE");
 						try {
 							
-							$bool = $wpdb->update(
+							$currentFlag = $wpdb->get_var($wpdb->prepare(
+								"SELECT `bookingReminder` FROM `" . $table_name . "` WHERE `key` = %d;",
+								array($bookingKey)
+							));
+							if (intval($currentFlag) !== 0) {
+								
+								continue;
+								
+							}
+							
+							$email = $this->createEmailMessage($calendarAccount['key'], 'booking_reminder_notification', $bookingKey);
+							$mailFailed = (is_array($email) && array_key_exists('sendVisitor', $email) && $email['sendVisitor'] === false);
+							if ($mailFailed) {
+								
+								error_log('[Booking Package] Reminder email delivery failed for key=' . $bookingKey);
+								continue;
+								
+							}
+							if (is_array($email) && empty($email['visitorEmail']) && empty($email['enabledSMS'])) {
+								
+								error_log('[Booking Package] Reminder skipped: no visitor email for key=' . $bookingKey);
+								
+							}
+							
+							$updated = $wpdb->update(
 								$table_name,
 								array('bookingReminder' => 1),
-								array('key' => intval($row['key'])),
+								array('key' => $bookingKey),
 								array('%d'),
 								array('%d')
 							);
-							$wpdb->query('COMMIT');
-							#$wpdb->query('UNLOCK TABLES');
+							if ($updated === false) {
+								
+								error_log('[Booking Package] Failed to update bookingReminder for key=' . $bookingKey . ': ' . $wpdb->last_error);
+								
+							}
 							
-						} catch (Exception $e) {
+						} finally {
 							
-							$wpdb->query('ROLLBACK');
-							#$wpdb->query('UNLOCK TABLES');
+							$wpdb->get_var($wpdb->prepare("SELECT RELEASE_LOCK(%s);", array($reminderLockName)));
 							
-						}/** finally {
-							
-							$wpdb->query('UNLOCK TABLES');
-							
-						}**/
-							
+						}
+						
 					}
 					
 				}

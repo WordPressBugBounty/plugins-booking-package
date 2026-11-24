@@ -1307,7 +1307,7 @@
                 post.mode = object._prefix + 'sendVerificationCode';
                 post.booking_package_user_action = 1;
                 object._servicesControl.sendbookingVerificationCode(object._url, object._action, object._nonce, object._wp_rest_nonce, object._plugin_name, object._prefix, post, object._bookingVerificationCode, function(verificationResponse){
-                    console.log(verificationResponse);
+                    
                     if (verificationResponse.status === true) {
                         
                         delete post.booking_package_user_action;

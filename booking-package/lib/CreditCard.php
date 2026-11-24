@@ -614,7 +614,6 @@
                 )
             );
             
-            // 1. キャプチャ前に注文詳細を取得し、金額・通貨を検証
             if ($expectedAmount !== null && $expectedCurrency !== null) {
                 
                 $preRaw = wp_remote_request($url, $args);
