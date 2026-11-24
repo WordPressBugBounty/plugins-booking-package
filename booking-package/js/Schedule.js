@@ -7352,6 +7352,13 @@ document.addEventListener('DOMContentLoaded', function() {
                         object._console.log(json);
                         if (json.error == null) {
                             
+                            if (json.status === 'error') {
+                                
+                                object.loadingPanel.setAttribute("class", "hidden_panel", 'getTemplateSchedule');
+                                window.alert(json.message);
+                                return;
+                                
+                            }
                             calendarNamePanel.classList.add("hidden_panel");
                             calendarNamePanel.textContent = null;
                             if (object._htmlTitle != null) {

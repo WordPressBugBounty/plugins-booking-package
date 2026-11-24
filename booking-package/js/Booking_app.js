@@ -1385,6 +1385,11 @@
                             //window.location.href = object._permalink;
                             location.reload();
                             
+                        }else {
+                            
+                            var errorMessage = (response && response.message) ? response.message : object._i18n.get('An unknown cause of error occurred');
+                            window.alert(errorMessage);
+                            
                         }
                         
                     }, function(responseText){
@@ -8861,6 +8866,151 @@
                     
                 }
                 
+                object.isReCAPTCHA_v3(function () {
+                    
+                    if (object._googleReCAPTCHA.status === true && object._googleReCAPTCHA.v == 'v3') {
+                        
+                        post_data.googleReCaptchaToken = object._googleReCAPTCHA_token;
+                        
+                    }
+                    const durationStay_panel = document.getElementById('booking-package_durationStay');
+                    const bookingBlockPanel = document.getElementById("bookingBlockPanel");
+                    bookingBlockPanel.classList.remove("hidden_panel");
+                    object.submitBookingData(post_data, null, null, function(response) {
+                        
+                        console.log(response);
+                        object._console.log(response);
+                        if (response === false) {
+                            
+                            const errorPanel = document.createElement('div');
+                            errorPanel.classList.add('bookingErrorMessage');
+                            errorPanel.textContent = object._i18n.get('Booking failed. Please try again.');
+                            inputFormPanel.textContent = null;
+                            inputFormPanel.appendChild(errorPanel);
+                            
+                        } else {
+                            
+                            bookingBlockPanel.classList.add("hidden_panel");
+                            inputFormPanel.replaceChildren(...saved_booking_completed_panel.childNodes);
+                            const topBarPanel = document.getElementById('reservationHeader');
+                            topBarPanel.textContent = object.i18n("Booking Completed");
+                            topBarPanel.classList.remove("booking_confirmed");
+                            topBarPanel.classList.add("booking_completed");
+                            
+                            if (response.status === 'error') {
+                                
+                                const titleLabel = document.getElementById('reservationHeader');
+                                titleLabel.textContent = object._i18n.get('Error');
+                                titleLabel.setAttribute('style', 'color: #ff1c1c;');
+                                
+                            } else {
+                                
+                                if (typeof object._redirectPage == 'string') {
+                                    
+                                    inputFormPanel.classList.add('hidden_panel');
+                                    var redirectForm = document.createElement('form');
+                                    redirectForm.method = 'post';
+                                    redirectForm.action = object._redirectPage;
+                                    //formPanel.textContent = null;
+                                    inputFormPanel.appendChild(redirectForm);
+                                    redirectForm.submit();
+                                    return null;
+                                    
+                                }
+                                
+                            }
+                            
+                            if (calendarAccount.type === 'hotel') {
+                                
+                                inputFormPanel.classList.add('nextPageVisitorDetails');
+                                durationStay_panel.setAttribute('class', 'nextPageBookingDetails position_sticky');
+                                //durationStay_panel.classList.remove('hidden_panel');
+                                durationStay_panel.replaceChildren(...saved_durationStay_panel.childNodes);
+                                
+                            }
+                            
+                            object.setScrollY(inputFormPanel);
+                            document.getElementById('returnToSchedules').onclick = function() {
+                                
+                                window.location.reload();
+                                
+                            };
+                            
+                            const guest_details_label = document.getElementById(object._prefix + 'guest_details_label');
+                            if (guest_details_label !== null) {
+                                
+                                let details = guest_details_label.nextElementSibling;
+                                console.log(guest_details_label);
+                                console.log(details);
+                                guest_details_label.onclick = function(event) {
+                                    
+                                    if (details.classList.contains('hidden_panel') === true) {
+                                        
+                                        details.classList.remove('hidden_panel');
+                                        
+                                    } else {
+                                        
+                                        details.classList.add('hidden_panel');
+                                        
+                                    }
+                                    
+                                };
+                                
+                            }
+                            
+                            const service_details_label = document.getElementById(object._prefix + 'service_details_label');
+                            if (service_details_label !== null) {
+                                
+                                let details = service_details_label.nextElementSibling;
+                                console.log(service_details_label);
+                                console.log(details);
+                                service_details_label.onclick = function(event) {
+                                    
+                                    if (details.classList.contains('hidden_panel') === true) {
+                                        
+                                        details.classList.remove('hidden_panel');
+                                        
+                                    } else {
+                                        
+                                        details.classList.add('hidden_panel');
+                                        
+                                    }
+                                    
+                                };
+                                
+                            }
+                            
+                            const extra_charge_details_label = document.getElementById(object._prefix + 'extra_charge_details_label');
+                            if (extra_charge_details_label !== null) {
+                                
+                                let details = extra_charge_details_label.nextElementSibling;
+                                console.log(extra_charge_details_label);
+                                console.log(details);
+                                extra_charge_details_label.onclick = function(event) {
+                                    
+                                    if (details.classList.contains('hidden_panel') === true) {
+                                        
+                                        details.classList.remove('hidden_panel');
+                                        
+                                    } else {
+                                        
+                                        details.classList.add('hidden_panel');
+                                        
+                                    }
+                                    
+                                };
+                                
+                            }
+                            
+                            
+                            object.sendBookingPackageUserFunction('displayed_booking_complete', null);
+                            
+                        }
+                        
+                    });
+                    
+                });
+                /**
                 const durationStay_panel = document.getElementById('booking-package_durationStay');
                 const bookingBlockPanel = document.getElementById("bookingBlockPanel");
                 bookingBlockPanel.classList.remove("hidden_panel");
@@ -8995,7 +9145,7 @@
                     }
                     
                 });
-                
+                 */
             }
             
         });

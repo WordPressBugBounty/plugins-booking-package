@@ -2233,7 +2233,7 @@
         var object = this;
         var callbackResponse = {status: false, verificationCode: null, verificationToken: null};
         if (bookingVerificationCode === true) {
-            
+            /**
             post.mode = prefix + 'sendVerificationCode';
             if (wp_rest_nonce != null) {
                 
@@ -2246,7 +2246,6 @@
             new Booking_App_XMLHttp(url, post, false, function(response){
                 
                 object._console.log(response);
-                //const verificationHashCode = response.verificationHashCode;
                 const verificationToken = response.verificationToken;
                 if (verificationToken == null) {
                     
@@ -2304,22 +2303,8 @@
                                     bookingBlockPanel.classList.add("hidden_panel");
                                     
                                 }
-                                /**
-                                if (verificationHashCode == response.verificationHashCode) {
-                                    
-                                    verificationCodePanel.classList.add('hidden_panel');
-                                    callbackResponse.status = true;
-                                    callback(callbackResponse);
-                                    
-                                } else {
-                                    
-                                    window.alert(response.error_message);
-                                    bookingBlockPanel.classList.add("hidden_panel");
-                                    
-                                }
-                                 */
+                                
                                 sendButton.disabled = false;
-                                //bookingBlockPanel.classList.add("hidden_panel");
                                 
                             });
                             
@@ -2340,6 +2325,121 @@
                 
                 
             });
+             */
+            
+            var sendRequest = function() {
+                post.mode = prefix + 'sendVerificationCode';
+                if (wp_rest_nonce != null) {
+                
+                    post.booking_package_wp_rest_nonce = wp_rest_nonce;
+                    
+                }
+                object._console.log(post);
+                var bookingBlockPanel = document.getElementById("bookingBlockPanel");
+                bookingBlockPanel.classList.remove("hidden_panel");
+                new Booking_App_XMLHttp(url, post, false, function(response){
+                    
+                    object._console.log(response);
+                    const verificationToken = response.verificationToken;
+                    if (verificationToken == null) {
+                        
+                        response.status = false;
+                        
+                    }
+                    //object._console.log('verificationHashCode = ' + verificationHashCode);
+                    bookingBlockPanel.classList.add("hidden_panel");
+                    if (response.status === true) {
+                        
+                        var verificationCodePanel = document.getElementById(prefix + 'verificationCodePanel');
+                        verificationCodePanel.classList.remove('hidden_panel');
+                        
+                        var verificationCodeContent = document.getElementById(prefix + 'verificationCodeContent');
+                        var inputCode = verificationCodeContent.getElementsByTagName('input')[0];
+                        inputCode.value = null;
+                        var sendButton = verificationCodeContent.getElementsByTagName('button')[0];
+                        var address = verificationCodeContent.getElementsByClassName('address')[0];
+                        address.textContent = response.notifications;
+                        
+                        sendButton.onclick = function() {
+                            
+                            var sendButton = this;
+                            sendButton.disabled = true;
+                            var verificationCode = inputCode.value;
+                            object._console.log('onclick');
+                            object._console.log(typeof verificationCode);
+                            object._console.log(Number(verificationCode));
+                            object._console.log(isNaN(Number(verificationCode)));
+                            if (verificationCode.length == 6 && isNaN(Number(verificationCode)) === false) {
+                                
+                                var checkVerificationCodePost = {booking_package_nonce: nonce, plugin_name: plugin_name, action: action, mode: prefix + 'checkVerificationCode', verificationCode: verificationCode, verificationToken: verificationToken};
+                                if (wp_rest_nonce != null) {
+                                    
+                                    checkVerificationCodePost.booking_package_wp_rest_nonce = wp_rest_nonce;
+                                    
+                                }
+                                object._console.log(checkVerificationCodePost);
+                                var bookingBlockPanel = document.getElementById("bookingBlockPanel");
+                                bookingBlockPanel.classList.remove("hidden_panel");
+                                new Booking_App_XMLHttp(url, checkVerificationCodePost, false, function(response) {
+                                    
+                                    object._console.log(response);
+                                    if (response.status === true) {
+                                        
+                                        verificationCodePanel.classList.add('hidden_panel');
+                                        callbackResponse.status = true;
+                                        callbackResponse.verificationCode = response.verificationCode;
+                                        callbackResponse.verificationToken = response.verificationToken;
+                                        callback(callbackResponse);
+                                        
+                                    } else {
+                                        
+                                        window.alert(response.error_message);
+                                        bookingBlockPanel.classList.add("hidden_panel");
+                                        
+                                    }
+                                    
+                                    sendButton.disabled = false;
+                                    
+                                });
+                                
+                            } else {
+                                
+                                sendButton.disabled = false;
+                                
+                            }
+                            
+                        };
+                        
+                    } else {
+                        
+                        callback(callbackResponse);
+                        window.alert(response.message);
+                        
+                    }
+                    
+                });
+                
+            };
+
+            if (object._data.googleReCAPTCHA != null && object._data.googleReCAPTCHA.key != null && object._data.googleReCAPTCHA.key.length > 0 && object._data.googleReCAPTCHA.v == 'v3' && typeof grecaptcha !== 'undefined') {
+                
+                grecaptcha.ready(function () {
+                    
+                    grecaptcha.execute(object._data.googleReCAPTCHA.key, { action: 'reCAPTCHA_v3' }).then(function (token) {
+                        
+                        post.googleReCaptchaToken = token;
+                        sendRequest();
+                        
+                    });
+                    
+                });
+                
+            } else {
+                
+                sendRequest();
+                
+            }
+            
             
         } else {
             

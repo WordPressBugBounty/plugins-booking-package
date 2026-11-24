@@ -431,7 +431,6 @@
                 var post = {mode: 'user_login_for_frontend', booking_package_nonce: object._nonce, booking_package_wp_rest_nonce: object._wp_rest_nonce, plugin_name: object._plugin_name, action: object._action, user_login: user_login, user_password: user_password, remember: remember, plugin: 'booking-package'};
                 var sendToServer = function() {
                     
-                    object._console.log(post);
                     var bookingBlockPanel = document.getElementById("bookingBlockPanel");
                     bookingBlockPanel.classList.remove("hidden_panel");
                     new Booking_App_XMLHttp(object._url, post, false, function(response) {
@@ -1272,7 +1271,6 @@
                 user_email: document.getElementById("booking_package_edit_forminput_user_email").value,
                 user_pass: document.getElementById("booking_package_edit_forminput_user_pass").value,
             };
-            object._console.log(user_data);
             
             if (!user_data.user_email.match(/.+@.+\..+/)) {
                 
@@ -1306,7 +1304,6 @@
                     
                 }
                 
-                object._console.log(post);
                 post.mode = object._prefix + 'sendVerificationCode';
                 post.booking_package_user_action = 1;
                 object._servicesControl.sendbookingVerificationCode(object._url, object._action, object._nonce, object._wp_rest_nonce, object._plugin_name, object._prefix, post, object._bookingVerificationCode, function(verificationResponse){
@@ -1473,7 +1470,6 @@
                 
                 let errorPanel = null;
                 var value = user_data[key];
-                object._console.log(key + " = " + value);
                 
                 if (key == 'user_login' && (value.length < 4 || !value.match(/^[A-Za-z0-9]*$/))) {
                     
@@ -1500,7 +1496,6 @@
                     //panel.classList.add("errorPanel");
                     errorPanel = document.getElementById('tr_input_field_user_pass');
                     registeringErrorMessage = object._i18n.get('Please enter a valid password.');
-                    console.error("error key = " + key + " value = " + value);
                     
                 }
                 
@@ -1590,7 +1585,6 @@
             
             if (registering == true) {
                 
-                object._console.log(post);
                 user_regist_error_message.textContent = null;
                 
                 if (object._googleReCAPTCHA.key != null && object._googleReCAPTCHA.key.length > 0) {

@@ -39,13 +39,33 @@
 		    if ($payId == 'stripe') {
                 
                 $capture_method = get_option($this->prefix . 'stripe_capture_method', 'automatic');
-                if ($capture_method == 'automatic' && $stripe_konbini === 0 && $stripe_paypay === 0) {
+                
+                $response = $this->commitStripe($payId, $stripe_konbini, $stripe_paypay, $secret, $token, $amont, $currency, $key, $name, $email, $bookingDate, $capture_method);
+                
+                if (!isset($response['error']) && !empty($response['cardToken']) && $capture_method == 'automatic' && intval($stripe_konbini) === 0 && intval($stripe_paypay) === 0) {
                     
-                    $this->captureStripe($payId, $secret, $token);
+                    $intent_status = isset($response['status']) ? $response['status'] : '';
+                    if ($intent_status === 'requires_capture') {
+                        
+                        $captureResult = $this->captureStripe($payId, $secret, $response['cardToken']);
+                        $capHttpCode = isset($captureResult['httpCode']) ? intval($captureResult['httpCode']) : 500;
+                        $capBody = isset($captureResult['response']) && is_array($captureResult['response']) ? $captureResult['response'] : array();
+                        $capStatus = isset($capBody['status']) ? $capBody['status'] : '';
+                        
+                        if ($capHttpCode >= 400 || $capStatus !== 'succeeded') {
+                            
+                            $errMsg = isset($capBody['error']['message']) ? $capBody['error']['message'] : __('Payment capture failed. Please try again.', 'booking-package');
+                            $response = array('error' => $errMsg . ' (' . $capHttpCode . ')');
+                            
+                        }
+                        
+                    } else if ($intent_status !== 'succeeded') {
+                        
+                        $response = array('error' => __('Payment processing failed. Please try again.', 'booking-package'));
+                        
+                    }
                     
                 }
-                
-			    $response = $this->commitStripe($payId, $stripe_konbini, $stripe_paypay, $secret, $token, $amont, $currency, $key, $name, $email, $bookingDate);
                 
 		    } else if ($payId == 'paypal') {
 		        
@@ -238,34 +258,20 @@
                 return apply_filters('booking_package_creditcard_capture_stripe', $payId, $secret, $token);
             }
 
-            $params = array();
             $args = array(
                 'method' => 'POST',
                 'timeout' => $this->request_timeout, 
-                /**'body' => $params, **/
                 'headers' => array(
                     'Authorization' => 'Basic ' . base64_encode($secret . ':')
                 )
             );
-            $response = wp_remote_request('https://api.stripe.com/v1/payment_intents/' . $token . '/capture', $args);
-            $httpCode = wp_remote_retrieve_response_code($response);
-            $response = json_decode(wp_remote_retrieve_body($response), true);
-            
-            /**
-            $ch = curl_init();
-			curl_setopt($ch, CURLOPT_URL, "https://api.stripe.com/v1/payment_intents/" . $token . '/capture');
-			curl_setopt($ch, CURLOPT_USERPWD, $secret.":");
-			#curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($params));
-			curl_setopt($ch, CURLOPT_POST, 1);
-			
-			ob_start();
-			$response = curl_exec($ch);
-			$response = ob_get_contents();
-			ob_end_clean();
-			$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-			curl_close ($ch);
-            $response = json_decode($response, true);
-            **/
+            $raw = wp_remote_request('https://api.stripe.com/v1/payment_intents/' . $token . '/capture', $args);
+            if (is_wp_error($raw)) {
+                return array('httpCode' => 500, 'response' => array('error' => array('message' => $raw->get_error_message())));
+            }
+            $httpCode = wp_remote_retrieve_response_code($raw);
+            $response = json_decode(wp_remote_retrieve_body($raw), true);
+            return array('httpCode' => intval($httpCode), 'response' => $response);
             
         }
         
@@ -316,12 +322,16 @@
                 
                 $status = isset($response['status']) ? $response['status'] : '';
                 $stripe_amount = isset($response['amount']) ? intval($response['amount']) : 0;
+                $stripe_currency = isset($response['currency']) ? strtolower(trim((string)$response['currency'])) : '';
+                $expected_currency = strtolower(trim((string)$currency));
                 $payment_method_types = (isset($response['payment_method_types']) && is_array($response['payment_method_types'])) ? $response['payment_method_types'] : array();
                 $is_konbini_intent = (intval($stripe_konbini) === 1 && in_array('konbini', $payment_method_types, true));
                 $is_paypay_intent = (intval($stripe_paypay) === 1 && in_array('paypay', $payment_method_types, true) && ($status === 'succeeded' || $status === 'requires_capture'));
-                if (!empty($id) && $stripe_amount > 0 && $stripe_amount === intval($amont) && ($status === 'succeeded' || $status === 'requires_capture' || $is_konbini_intent || $is_paypay_intent)) {
+                
+                if ( !empty($id) && $stripe_amount > 0 && $stripe_amount === intval($amont) && !empty($expected_currency) && $stripe_currency === $expected_currency && ($status === 'succeeded' || $status === 'requires_capture' || $is_konbini_intent || $is_paypay_intent) ) {
                     
                     $message['cardToken'] = $id;
+                    $message['status'] = $status;
                     
                 } else {
                     
@@ -338,9 +348,9 @@
                         $message['error'] = __('Payment processing failed. Please try again.', 'booking-package') . " (" . $httpCode . ")";
                         
                     }
-                
+                    
                 }
-            
+                
             } else {
                 
                 $message = $this->httpCodeError($httpCode, $payId);
@@ -499,7 +509,9 @@
             $response = wp_remote_request($url, $args);
             $httpCode = wp_remote_retrieve_response_code($response);
             $response = json_decode(wp_remote_retrieve_body($response), true);
-            
+            if ($httpCode >= 400 || !is_array($response)) {
+                return array('error' => 'PayPal capture failed.', 'httpCode' => $httpCode, 'response' => $response);
+            }
             /**
             $response = null;
             $ch = curl_init();
@@ -591,19 +603,8 @@
                 
             }
             
-            $this->addBookingIdOnPayPal($id, 'Booking ID: ' . $bookingId . ', Name: ' . $name, $token, $payment_live);
-            $this->capturePayPal($id, $token, $payment_live);
-            $sandbox = '';
-            if (intval($payment_live) == 0) {
-                
-                $sandbox = 'sandbox.';
-                
-            }
-            
-            $url = "https://api.". $sandbox ."paypal.com/v1/payments/payment/".$id;
+            $sandbox = (intval($payment_live) == 0) ? 'sandbox.' : '';
             $url = "https://api." . $sandbox . "paypal.com/v2/checkout/orders/" . $id;
-            $headers = array('content-type: application/json', 'Authorization: Bearer '.$token);
-            
             $args = array(
                 'method' => 'GET',
                 'timeout' => $this->request_timeout, 
@@ -612,20 +613,63 @@
                     'Authorization' => 'Bearer ' . $token
                 )
             );
+            
+            // 1. キャプチャ前に注文詳細を取得し、金額・通貨を検証
+            if ($expectedAmount !== null && $expectedCurrency !== null) {
+                
+                $preRaw = wp_remote_request($url, $args);
+                $preHttpCode = wp_remote_retrieve_response_code($preRaw);
+                $preResponse = json_decode(wp_remote_retrieve_body($preRaw), true);
+                if ($preHttpCode >= 400 || !is_array($preResponse)) {
+                    $message['error'] = 'Payment through PayPal failed.';
+                    return $message;
+                }
+                
+                $orderAmount = isset($preResponse['purchase_units'][0]['amount']['value']) ? floatval($preResponse['purchase_units'][0]['amount']['value']) : -1;
+                $orderCurrency = isset($preResponse['purchase_units'][0]['amount']['currency_code']) ? strtoupper($preResponse['purchase_units'][0]['amount']['currency_code']) : '';
+                
+                $zeroDecimalCurrencies = array('JPY', 'KRW', 'HUF', 'TWD', 'TRY', 'THB', 'COP', 'ARS', 'IDR');
+                $digits = in_array(strtoupper($expectedCurrency), $zeroDecimalCurrencies, true) ? 0 : 2;
+                if (class_exists('booking_package_setting')) {
+                    $setting = new booking_package_setting($this->prefix, $this->pluginName);
+                    $currencies = $setting->getCurrencies();
+                    $currencyKey = strtolower($expectedCurrency);
+                    if (isset($currencies[$currencyKey]['ISOdigits'])) {
+                        $digits = intval($currencies[$currencyKey]['ISOdigits']);
+                    }
+                }
+                $normalizedOrderAmount = ($digits > 0 && $orderAmount >= 0) ? $orderAmount * pow(10, $digits) : $orderAmount;
+                if (intval(round($normalizedOrderAmount)) !== intval($expectedAmount) || $orderCurrency !== strtoupper($expectedCurrency)) {
+                    $message['error'] = 'Payment amount or currency mismatch.';
+                    return $message;
+                }
+                
+            }
+            
+            $this->addBookingIdOnPayPal($id, 'Booking ID: ' . $bookingId . ', Name: ' . $name, $token, $payment_live);
+            $captureResult = $this->capturePayPal($id, $token, $payment_live);
+            if (!is_array($captureResult) || isset($captureResult['error'])) {
+                
+                $message['error'] = 'Payment through PayPal failed.';
+                $message['response'] = $captureResult;
+                return $message;
+                
+            }
+            
             $response = wp_remote_request($url, $args);
             $httpCode = wp_remote_retrieve_response_code($response);
             $response = json_decode(wp_remote_retrieve_body($response), true);
             
-            if ($httpCode < 400 && isset($response['status']) && $response['status'] == 'COMPLETED') {
+            $captureRecord = (isset($response['purchase_units'][0]['payments']['captures'][0]) && is_array($response['purchase_units'][0]['payments']['captures'][0])) ? $response['purchase_units'][0]['payments']['captures'][0] : null;
+            $captureId = (is_array($captureRecord) && !empty($captureRecord['id'])) ? $captureRecord['id'] : '';
+            $captureStatus = (is_array($captureRecord) && isset($captureRecord['status'])) ? strtoupper((string)$captureRecord['status']) : '';
+            
+            if ($httpCode < 400 && isset($response['status']) && $response['status'] == 'COMPLETED' && !empty($captureId) && $captureStatus === 'COMPLETED') {
                 
                 if ($expectedAmount !== null && $expectedCurrency !== null) {
                     
-                    $paidAmount = isset($response['purchase_units'][0]['payments']['captures'][0]['amount']['value'])
-                        ? floatval($response['purchase_units'][0]['payments']['captures'][0]['amount']['value'])
-                        : (isset($response['purchase_units'][0]['amount']['value']) ? floatval($response['purchase_units'][0]['amount']['value']) : -1);
-                    $paidCurrency = isset($response['purchase_units'][0]['payments']['captures'][0]['amount']['currency_code'])
-                        ? strtoupper($response['purchase_units'][0]['payments']['captures'][0]['amount']['currency_code'])
-                        : (isset($response['purchase_units'][0]['amount']['currency_code']) ? strtoupper($response['purchase_units'][0]['amount']['currency_code']) : '');
+                    $paidAmount = isset($captureRecord['amount']['value']) ? floatval($captureRecord['amount']['value']) : -1;
+                    $paidCurrency = isset($captureRecord['amount']['currency_code']) ? strtoupper((string)$captureRecord['amount']['currency_code']) : '';
                     
                     $zeroDecimalCurrencies = array('JPY', 'KRW', 'HUF', 'TWD', 'TRY', 'THB', 'COP', 'ARS', 'IDR');
                     if (class_exists('booking_package_setting')) {

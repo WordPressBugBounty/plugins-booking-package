@@ -75,6 +75,80 @@
             
         }
         
+        public function verifyPermissionRules($mode = null) {
+			
+			$mode = sanitize_text_field($mode);
+			if (is_user_logged_in() === false || empty($mode) === true) {
+				
+				return false;
+				
+			}
+            
+            if (current_user_can('manage_options') === true) {
+                
+                return true;
+                
+            }
+			
+			$modes = array(
+                
+                'admin_bar_menu'                        => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
+                'add_dashboard_widget'                  => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ),
+                'admin_bar_menu_general'                => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ),
+                'booking_package_front_end'             => array( 'edit_others_posts' => true, $this->prefix . 'manager' => false, $this->prefix . 'editor' => false ),
+                
+				$this->prefix . 'getReservationData'    => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
+                'getSelectedServices'                   => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
+				'sendBooking'                           => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
+				'updateBooking'                         => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
+				'updateStatus'                          => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
+				'deleteBookingData'                     => array( 'edit_others_posts' => false, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
+				'getMembers'                            => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
+				$this->prefix . 'getDownloadCSV'        => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
+				'getUsersBookedList'                    => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
+				'createUser'                            => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
+				'updateUser'                            => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
+				'deleteUser'                            => array( 'edit_others_posts' => false, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
+				'getUserInputFields'                    => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
+				'addUserInput'                          => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
+				'editUserInput'                         => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
+				'deleteUserInput'                       => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
+				'changedOrderUserInput'                 => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
+				'getEmailForUser'                       => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
+				'updataEmailMessageForUser'             => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
+				
+                'activatePaidSubscription'              => array( 'edit_others_posts' => false, $this->prefix . 'manager' => false, $this->prefix . 'editor' => false ),
+				'getUpgradeSubscriptionDetails'         => array( 'edit_others_posts' => false, $this->prefix . 'manager' => false, $this->prefix . 'editor' => false ), 
+				'deletePaidSubscription'                => array( 'edit_others_posts' => false, $this->prefix . 'manager' => false, $this->prefix . 'editor' => false ), 
+				'resetSubscription'                     => array( 'edit_others_posts' => false, $this->prefix . 'manager' => false, $this->prefix . 'editor' => false ), 
+				'lookingForSubscription'                => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
+				'getSubscriptionData'                   => array( 'edit_others_posts' => false, $this->prefix . 'manager' => false, $this->prefix . 'editor' => false ), 
+                'updatePaidSubscription'                => array( 'edit_others_posts' => false, $this->prefix . 'manager' => false, $this->prefix . 'editor' => false ), 
+				
+				'setting'                               => array( 'edit_others_posts' => false, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
+				'updateMemberSetting'                   => array( 'edit_others_posts' => false, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
+				'deleteCalendarAccount'                 => array( 'edit_others_posts' => false, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
+				'updateCss'                             => array( 'edit_others_posts' => false, $this->prefix . 'manager' => false, $this->prefix . 'editor' => false ), 
+				'updateJavaScript'                      => array( 'edit_others_posts' => false, $this->prefix . 'manager' => false, $this->prefix . 'editor' => false ), 
+                
+			);
+			
+			$default_permissions = array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false, );
+			$permissions = isset($modes[$mode]) ? $modes[$mode] : $default_permissions;
+			foreach ($permissions as $capability => $allowed) {
+				
+				if ($allowed === true && current_user_can($capability) === true) {
+					
+					return true;
+					
+				}
+				
+			}
+			
+			return false;
+			
+		}
+        
         public function userFunctions() {
             
             $userFunctions = array(
@@ -6181,7 +6255,7 @@
         
         public function getUpgradeSubscriptionDetails($plugin_headers) {
             
-            if (!current_user_can('manage_options')) {
+            if ($this->verifyPermissionRules('getUpgradeSubscriptionDetails') === false) {
                 
                 return array(
                     'status'  => false,
@@ -6627,7 +6701,7 @@
         
 		public function updatePaidSubscription($unique) {
             
-            if (is_user_logged_in() === false || (current_user_can('manage_options') === false )) {
+            if (is_user_logged_in() === false || $this->verifyPermissionRules('updatePaidSubscription') === false ) {
                 
                 wp_die(__('Permission denied.', 'booking-package'), '', array('response' => 403));
                 

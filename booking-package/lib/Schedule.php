@@ -572,9 +572,10 @@
         
         public function createUser($administrator = 0, $accountKey = null) {
         	
+			$setting = new booking_package_setting($this->prefix, $this->pluginName);
         	if (intval($administrator) === 1) {
 				
-				if (is_user_logged_in() === false || ( current_user_can('edit_users') === false && current_user_can('booking_package_manager') === false && current_user_can('booking_package_editor') === false) ) {
+				if ($setting->verifyPermissionRules('createUser') === false) {
 					
 					return array(
 						'status' => 'error',
@@ -731,7 +732,7 @@
 					
 				} else {
 					
-					$raw_permalink = isset($_POST['permalink']) ? esc_url_raw(wp_unslash($_POST['permalink'])) : home_url('/');
+					$raw_permalink = (isset($_POST['permalink']) && is_string($_POST['permalink'])) ? esc_url_raw(wp_unslash($_POST['permalink'])) : home_url('/');
 					$safe_permalink = wp_validate_redirect($raw_permalink, home_url('/'));
 					$uri = add_query_arg(
 						array(
@@ -936,15 +937,14 @@
 
 			if (intval($administrator) === 1) {
 				
-				$can_manage_members = current_user_can('manage_options') || current_user_can('edit_users') || current_user_can($this->prefix . 'manager') || current_user_can($this->prefix . 'editor');
-				if ($can_manage_members === false) {
+				if ($setting->verifyPermissionRules('updateUser') === false) {
 					
 					$response['error_messages'] = 'Permission denied: You cannot edit this user.';
 					return $response;
 					
 				}
 				
-				if ($currentUser->ID !== $userId && !current_user_can('manage_options') && $this->isManageableMemberUser($userId) === false) {
+				if ($currentUser->ID !== $userId && current_user_can('manage_options') ===false && $this->isManageableMemberUser($userId) === false) {
 					
 					$response['error_messages'] = 'Permission denied: You can only edit Booking Package member accounts.';
 					return $response;
@@ -1007,6 +1007,7 @@
 
 				}
 				
+				$previousUser = get_userdata($userId);
 				$user = wp_update_user($userdata);
 				if (is_wp_error($user)) {
 					
@@ -1023,11 +1024,27 @@
 					} else {
 						
 						$existingStatus = $wpdb->get_var( $wpdb->prepare("SELECT `status` FROM `" . $table_name . "` WHERE `key` = %d;", intval($userId)) );
-    					$status = (!is_null($existingStatus)) ? intval($existingStatus) : 1;
+						$status = (!is_null($existingStatus)) ? intval($existingStatus) : 1;
 						
 					}
 					
 					$bool = $this->update_profile($userId, $user_email, $status, $customUserFields, $hash);
+					if ($bool === false) {
+
+						if ($previousUser instanceof WP_User) {
+							$rollbackData = array('ID' => $userId, 'user_email' => $previousUser->user_email);
+							wp_update_user($rollbackData);
+							if ($login == 1) {
+								$wpdb->update($wpdb->users, array('user_pass' => $previousUser->user_pass), array('ID' => $userId), array('%s'), array('%d'));
+								clean_user_cache($userId);
+							}
+						}
+						error_log('[Booking Package] update_profile failed: ' . $wpdb->last_error);
+						$response['status'] = 'error';
+						$response['error_messages'] = __('Update error.', 'booking-package');
+						return $response;
+
+					}
 					
 					if ($login == 1) {
 						
@@ -1701,18 +1718,64 @@
         	return $response;
         	
         }
+		
+		/**
+		 * Verify same-origin requests to the front-end login endpoint.
+		 */
+		private function isSameOriginFrontendLoginRequest() {
+
+			$origin = (isset($_SERVER['HTTP_ORIGIN']) && is_string($_SERVER['HTTP_ORIGIN'])) ? trim($_SERVER['HTTP_ORIGIN']) : '';
+			$referer = (isset($_SERVER['HTTP_REFERER']) && is_string($_SERVER['HTTP_REFERER'])) ? trim($_SERVER['HTTP_REFERER']) : '';
+
+			// If Origin exists, do not fall back to Referer.
+			$source = $origin !== '' ? $origin : $referer;
+
+			if ($source === '' || strlen($source) > 2048) {
+				return false;
+			}
+
+			$actual = wp_parse_url($source);
+			$expected = wp_parse_url(home_url('/'));
+
+			if (
+				!is_array($actual) ||
+				!is_array($expected) ||
+				!isset($actual['scheme'], $actual['host']) ||
+				!isset($expected['scheme'], $expected['host']) ||
+				isset($actual['user']) ||
+				isset($actual['pass'])
+			) {
+				return false;
+			}
+
+			$actual_scheme = strtolower($actual['scheme']);
+			$expected_scheme = strtolower($expected['scheme']);
+
+			if ( !in_array($actual_scheme, array('http', 'https'), true) || !in_array($expected_scheme, array('http', 'https'), true ) ) {
+				return false;
+			}
+
+			$actual_port = isset($actual['port']) ? intval($actual['port']) : ($actual_scheme === 'https' ? 443 : 80);
+
+			$expected_port = isset($expected['port']) ? intval($expected['port']) : ($expected_scheme === 'https' ? 443 : 80);
+
+			return $actual_scheme === $expected_scheme && strtolower($actual['host']) === strtolower($expected['host']) && $actual_port === $expected_port;
+
+		}
         
 		public function user_login_for_frontend($user_login, $user_password, $remember) {
+			
+			if (!$this->isSameOriginFrontendLoginRequest()) {
+
+				return array( 'status' => 'error', 'code' => 'invalid_origin', 'message' => __('Invalid request origin. Please reload the page.', 'booking-package') );
+
+			}
 			
 			$setting = new booking_package_setting($this->prefix, $this->pluginName);
 			$member_settings = $setting->getMemberSettingValues();
 			if (intval($member_settings['function_for_member']) === 0) {
 				
-				return array(
-					'status' => 'error',
-					'code' => 'login_disabled',
-					'message' => __('User login is currently disabled.', 'booking-package')
-				);
+				return array( 'status' => 'error', 'code' => 'login_disabled', 'message' => __('User login is currently disabled.', 'booking-package') );
 				
 			}
 			
@@ -1885,15 +1948,15 @@
 
 			if (intval($administrator) === 1) {
 				
-				$can_delete_members = current_user_can('manage_options') || current_user_can('delete_users') || current_user_can($this->prefix . 'manager');
-				if ($can_delete_members === false) {
+				$setting = new booking_package_setting($this->prefix, $this->pluginName);
+				if ($setting->verifyPermissionRules('deleteUser') === false) {
 					
 					$response['error_messages'] = 'Permission denied: You cannot delete this user.';
 					return $response;
 					
 				}
 				
-				if ($currentUser->ID !== $userId && !current_user_can('manage_options') && $this->isManageableMemberUser($userId) === false) {
+				if ($currentUser->ID !== $userId && current_user_can('manage_options') === false && $this->isManageableMemberUser($userId) === false) {
 					
 					$response['error_messages'] = 'Permission denied: You can only delete Booking Package member accounts.';
 					return $response;
@@ -3053,58 +3116,113 @@
 			
 			global $wpdb;
 			$response = array('status' => true, 'message' => null);
+			$applicantCount = intval($applicantCount);
+			
+			$weekKey = intval($schedule['weekKey']);
+			$publicHoliday = $this->confirmPublicHolidays($schedule['month'], $schedule['day'], $schedule['year']);
+			if ($publicHoliday === true) {
+				
+				$weekKey = 7;
+				
+			}
+			
+			$getWeekdayLimit = function($maxSettings) use ($weekKey) {
+				$limits = array(
+					intval($maxSettings['maxBookingSlotsOnSunday']),
+					intval($maxSettings['maxBookingSlotsOnMonday']),
+					intval($maxSettings['maxBookingSlotsOnTuesday']),
+					intval($maxSettings['maxBookingSlotsOnWednesday']),
+					intval($maxSettings['maxBookingSlotsOnThursday']),
+					intval($maxSettings['maxBookingSlotsOnFriday']),
+					intval($maxSettings['maxBookingSlotsOnSaturday']),
+					intval($maxSettings['maxBookingSlotsOnNationalHoliday']),
+				);
+				return $limits[$weekKey];
+			};
+			
+			$buildLimitError = function() use ($schedule) {
+				$dateFormat = intval(get_option($this->prefix . "dateFormat", 0));
+				$positionOfWeek = get_option($this->prefix . "positionOfWeek", "before");
+				return array(
+					'status' => false,
+					'message' => sprintf(
+						__('Based on the "%s" settings, all remaining booking slots for %s have been filled.', 'booking-package'),
+						__('Max booking slots per weekday', 'booking-package'),
+						$this->dateFormat($dateFormat, $positionOfWeek, intval($schedule['unixTime']), null, true, false, 'text')
+					),
+				);
+			};
+			
+			$schedules_table = $wpdb->prefix . "booking_package_schedules";
+			$booked_table = $wpdb->prefix . "booking_package_booked_customers";
+			$isSharing = (intval($calendarAccount['schedulesSharing']) === 1 && intval($calendarAccount['targetSchedules']) > 0);
 			$maxBookingSlotsPerDay = $calendarAccount['maxBookingSlotsPerDay'];
+			
 			if (intval($maxBookingSlotsPerDay['maxBookingSlotsPerDayStatus']) === 1) {
 				
-				$maxBookingSlotsWeekday = array(
-					intval($maxBookingSlotsPerDay['maxBookingSlotsOnSunday']), 
-					intval($maxBookingSlotsPerDay['maxBookingSlotsOnMonday']), 
-					intval($maxBookingSlotsPerDay['maxBookingSlotsOnTuesday']), 
-					intval($maxBookingSlotsPerDay['maxBookingSlotsOnWednesday']), 
-					intval($maxBookingSlotsPerDay['maxBookingSlotsOnThursday']), 
-					intval($maxBookingSlotsPerDay['maxBookingSlotsOnFriday']), 
-					intval($maxBookingSlotsPerDay['maxBookingSlotsOnSaturday']), 
-					intval($maxBookingSlotsPerDay['maxBookingSlotsOnNationalHoliday']), 
-				);
-				
-				$weekKey = intval($schedule['weekKey']);
-				$publicHoliday = $this->confirmPublicHolidays($schedule['month'], $schedule['day'], $schedule['year']);
-				if ($publicHoliday === true) {
-					
-					$weekKey = 7;
-					
-				}
-				
 				$bookingCount = 0;
-				$table_name = $wpdb->prefix . "booking_package_schedules";
-				$sql = $wpdb->prepare("SELECT * FROM `" . $table_name . "` WHERE `accountKey` = %d AND `month` = %d AND `day` = %d AND `year` = %d AND `status` = 'open';", array(intval($calendarAccount['key']), intval($schedule['month']), intval($schedule['day']), intval($schedule['year'])));
-				$rows = $wpdb->get_results($sql, ARRAY_A);
-				foreach ((array) $rows as $row) {
+				if ($isSharing) {
 					
-					$unixTime = date('U', mktime($row['hour'], $row['min'], 0, $row['month'], $row['day'], $row['year']));
-					$bookingCount += intval($row['bookingCount']);
+					$sql = $wpdb->prepare(
+						"SELECT COALESCE(SUM(CASE WHEN COALESCE(b.`applicantCount`, 0) > 0 THEN b.`applicantCount` ELSE 1 END), 0) AS `totalCount` FROM `{$booked_table}` b INNER JOIN `{$schedules_table}` s ON s.`key` = b.`scheduleKey` WHERE b.`accountKey` = %d AND b.`status` != 'canceled' AND s.`accountKey` = %d AND s.`year` = %d AND s.`month` = %d AND s.`day` = %d AND s.`status` = 'open';",
+						array( intval($calendarAccount['key']), intval($calendarAccount['targetSchedules']), intval($schedule['year']), intval($schedule['month']), intval($schedule['day']), )
+					);
+					$bookingCount = intval($wpdb->get_var($sql));
+					
+				} else {
+					
+					$sql = $wpdb->prepare(
+						"SELECT * FROM `" . $schedules_table . "` WHERE `accountKey` = %d AND `month` = %d AND `day` = %d AND `year` = %d AND `status` = 'open';",
+						array(intval($calendarAccount['key']), intval($schedule['month']), intval($schedule['day']), intval($schedule['year']))
+					);
+					$rows = $wpdb->get_results($sql, ARRAY_A);
+					foreach ((array) $rows as $row) {
+						
+						$bookingCount += intval($row['bookingCount']);
+						
+					}
 					
 				}
-				#var_dump($bookingCount + $applicantCount);
-				#var_dump($maxBookingSlotsWeekday[$weekKey]);
-				if ($maxBookingSlotsWeekday[$weekKey] < ($bookingCount + intval($applicantCount))) {
+				
+				if ($getWeekdayLimit($maxBookingSlotsPerDay) < ($bookingCount + $applicantCount)) {
 					
-					$response['status'] = false;
-					$dateFormat = intval(get_option($this->prefix . "dateFormat", 0));
-					$positionOfWeek = get_option($this->prefix . "positionOfWeek", "before");
-					$response['message'] = sprintf(
-						__('Based on the "%s" settings, all remaining booking slots for %s have been filled.', 'booking-package'), 
-						__('Max booking slots per weekday', 'booking-package'), 
-						$this->dateFormat($dateFormat, $positionOfWeek, intval($schedule['unixTime']), null, true, false, 'text')
+					return $buildLimitError();
+					
+				}
+				
+			}
+			
+			if ($isSharing) {
+				
+				$targetAccountKey = intval($calendarAccount['targetSchedules']);
+				$targetCalendar = $this->getCalendarAccount($targetAccountKey);
+				if (is_array($targetCalendar) && isset($targetCalendar['maxBookingSlotsPerDay']) && intval($targetCalendar['maxBookingSlotsPerDay']['maxBookingSlotsPerDayStatus']) === 1) {
+					
+					$targetBookingCount = 0;
+					$sql = $wpdb->prepare(
+						"SELECT * FROM `" . $schedules_table . "` WHERE `accountKey` = %d AND `month` = %d AND `day` = %d AND `year` = %d AND `status` = 'open';",
+						array($targetAccountKey, intval($schedule['month']), intval($schedule['day']), intval($schedule['year']))
 					);
+					$rows = $wpdb->get_results($sql, ARRAY_A);
+					foreach ((array) $rows as $row) {
+						
+						$targetBookingCount += intval($row['bookingCount']);
+						
+					}
+					
+					if ($getWeekdayLimit($targetCalendar['maxBookingSlotsPerDay']) < ($targetBookingCount + $applicantCount)) {
+						
+						return $buildLimitError();
+						
+					}
 					
 				}
 				
 			}
 			
 			return $response;
-
-        }
+			
+		}
 		
 		public function updateLimitNumberOfGuests($mode, $limitNumberOfGuests) {
 			
@@ -6090,6 +6208,12 @@
 			
 			global $wpdb;
 			$account = $this->getCalendarAccount($accountKey);
+			if ($account === false) {
+				
+				return array( 'status' => 'error', 'code' => 'invalid_account_key', 'message' => __('Calendar not found.', 'booking-package') );
+				
+			}
+			
 			date_default_timezone_set($account['timezone']);
 			if (intval($account['schedulesSharing']) == 1) {
 				
@@ -8233,30 +8357,46 @@
 					
 					ksort($accommodationDetails['scheduleDetails']);
 					
+					$checkInKey = isset($jsonList['checkInKey']) ? intval($jsonList['checkInKey']) : 0;
+					$checkOutKey = isset($jsonList['checkOutKey']) ? intval($jsonList['checkOutKey']) : 0;
+					if ($checkInKey <= 0 || $checkOutKey <= 0) {
+						
+						return array("status" => "error", "message" => __("Invalid booking data.", 'booking-package'));
+						
+					}
+					
 					$table_name = $wpdb->prefix . "booking_package_schedules";
 					$sql = $wpdb->prepare(
-						"SELECT `key`,`month`,`day`,`year`,`weekKey`,`unixTime` FROM `".$table_name."` WHERE `key` = %d AND `status` = 'open';", 
-						array(intval($jsonList['checkInKey']))
+						"SELECT `key`,`accountKey`,`month`,`day`,`year`,`weekKey`,`unixTime` FROM `" . $table_name . "` WHERE `key` = %d AND `accountKey` = %d AND `status` = 'open';",
+						array($checkInKey, intval($accountKey))
 					);
-					$row = $wpdb->get_row($sql, ARRAY_A);
-					$checkInUnixTime = $row['unixTime'];
-					$accommodationDetails['checkInSchedule'] = $row;
+					$checkInRow = $wpdb->get_row($sql, ARRAY_A);
 					
 					$sql = $wpdb->prepare(
-						"SELECT `key`,`month`,`day`,`year`,`weekKey`,`unixTime` FROM `".$table_name."` WHERE `key` = %d AND `status` = 'open';", 
-						array(intval($jsonList['checkOutKey']))
+						"SELECT `key`,`accountKey`,`month`,`day`,`year`,`weekKey`,`unixTime` FROM `" . $table_name . "` WHERE `key` = %d AND `accountKey` = %d AND `status` = 'open';",
+						array($checkOutKey, intval($accountKey))
 					);
-					$row = $wpdb->get_row($sql, ARRAY_A);
-					$checkOutUnixTime = $row['unixTime'];
-					$accommodationDetails['checkOutSchedule'] = $row;
+					$checkOutRow = $wpdb->get_row($sql, ARRAY_A);
+					
+					$stayUnixTimes = array_keys($accommodationDetails['scheduleDetails']);
+					$firstStayUnixTime = !empty($stayUnixTimes) ? intval($stayUnixTimes[0]) : 0;
+					$expectedCheckOutUnixTime = strtotime("+" . $nights . " days", $firstStayUnixTime);
+					
+					if ( !is_array($checkInRow) || !is_array($checkOutRow) || intval($checkInRow['unixTime']) !== $firstStayUnixTime || intval($checkOutRow['unixTime']) !== intval($expectedCheckOutUnixTime) ) {
+						
+						return array("status" => "error", "message" => __("Invalid booking data.", 'booking-package'));
+						
+					}
+					
+					$checkInUnixTime = $checkInRow['unixTime'];
+					$accommodationDetails['checkInSchedule'] = $checkInRow;
+					$checkOutUnixTime = $checkOutRow['unixTime'];
+					$accommodationDetails['checkOutSchedule'] = $checkOutRow;
 					
 					$table_name = $wpdb->prefix . "booking_package_regular_holidays";
 					$sql = $wpdb->prepare(
 						"SELECT `month`,`day`,`year`,`unixTime`,`status` FROM `" . $table_name . "` WHERE `accountKey` = 'national' AND `status` = 1 AND `unixTime` >= %d AND `unixTime` < %d ORDER BY `unixTime` ASC;", 
-						array(
-							intval($checkInUnixTime), 
-							intval($checkOutUnixTime), 
-						)
+						array( intval($checkInUnixTime), intval($checkOutUnixTime) )
 					);
 					
 					$rows = $wpdb->get_results($sql, ARRAY_A);
@@ -9393,7 +9533,7 @@
 				if (!is_null($endUnix)) {
 					
 					$sql = $wpdb->prepare(
-						"SELECT * FROM `".$table_name."` WHERE (`status` = 'pending' OR `status` = 'approved') AND  `user_id` = %d AND `accountKey` = %d AND `scheduleUnixTime` < %d ORDER BY `scheduleUnixTime` DESC;", 
+						"SELECT * FROM `".$table_name."` WHERE (`status` = 'pending' OR `status` = 'approved') AND `user_id` = %d AND `accountKey` = %d AND `scheduleUnixTime` < %d ORDER BY `scheduleUnixTime` DESC;", 
 						array(
 							intval($user_id),
 							intval($accountKey),
@@ -9461,12 +9601,13 @@
 				for ($i = 0; $i < count($emails); $i++) {
 					
 					$email = $emails[$i];
+					$escaped_email = $wpdb->esc_like($email);
 					if (!is_null($endUnix)) {
 						
 						$sql = $wpdb->prepare(
 							"SELECT * FROM `".$table_name."` WHERE (`status` = 'pending' OR `status` = 'approved') AND `emails` LIKE %s AND `accountKey` = %d AND `scheduleUnixTime` < %d ORDER BY `scheduleUnixTime` DESC;", 
 							array(
-								'%"' . $email . '"%',
+								'%"' . $escaped_email . '"%', 
 								intval($accountKey),
 								intval($startUnix),
 							)
@@ -9496,7 +9637,7 @@
 						$sql = $wpdb->prepare(
 							"SELECT * FROM `".$table_name."` WHERE (`status` = 'pending' OR `status` = 'approved') AND `emails` LIKE %s AND `accountKey` = %d AND `scheduleUnixTime` >= %d AND `scheduleUnixTime` < %d;", 
 							array(
-								'%"' . $email . '"%',
+								'%"' . $escaped_email . '"%', 
 								intval($accountKey),
 								intval($startUnix),
 								intval($endUnix),
@@ -9509,7 +9650,7 @@
 						$sql = $wpdb->prepare(
 							"SELECT * FROM `".$table_name."` WHERE (`status` = 'pending' OR `status` = 'approved') AND `emails` LIKE %s AND `accountKey` = %d AND `scheduleUnixTime` = %d;", 
 							array(
-								'%"' . $email . '"%',
+								'%"' . $escaped_email . '"%', 
 								intval($accountKey),
 								intval($startUnix),
 							)
@@ -9766,6 +9907,27 @@
                 
             }
 			
+			if ($administrator === false) {
+				
+				$googleReCAPTCHA_active = intval(get_option($this->prefix . "googleReCAPTCHA_active", "0"));
+				$googleReCAPTCHA_v = get_option($this->prefix . "googleReCAPTCHA_version", "v2");
+				if ($googleReCAPTCHA_active === 1 && $googleReCAPTCHA_v === 'v3') {
+					
+					$reCaptchaToken = isset($_POST['googleReCaptchaToken']) ? sanitize_text_field(wp_unslash($_POST['googleReCaptchaToken'])) : '';
+					$captchaResult = $this->verifyGoogleReCaptchaToken($reCaptchaToken);
+					if ($captchaResult['status'] === false) {
+						
+						return array(
+							'status'  => false,
+							'message' => $captchaResult['message']
+						);
+						
+					}
+					
+				}
+				
+			}
+			
 			$bookingVerificationCode = 'false';
 			$from = null;
 			$user = null;
@@ -9888,7 +10050,18 @@
 			
 			if ($bookingVerificationCode != 'false') {
 				
-				$ip_address = isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field($_SERVER['REMOTE_ADDR']) : 'unknown';
+				$ip_address = isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'])) : 'unknown';
+				$ip_total_key = 'booking_package_code_ip_' . md5($ip_address);
+				$ip_total_count = intval(get_transient($ip_total_key));
+				if ($ip_total_count >= 15) {
+
+					return array(
+						'status'  => false,
+						'message' => __('Too many requests. Please try again later.', 'booking-package')
+					);
+
+				}
+				
 				$rate_keys = array();
 				foreach ($all_destinations as $dest) {
 					
@@ -9931,7 +10104,8 @@
 					
 				}
 				
-				$verificationCode = rand(100000, 999999);
+				set_transient($ip_total_key, $ip_total_count + 1, HOUR_IN_SECONDS);
+				$verificationCode = random_int(100000, 999999);
 				$from = $calendarAccount['email_from'];
 				if (empty($from)) {
 					
@@ -9947,8 +10121,12 @@
 					
 					for ($i = 0; $i < count($email); $i++) {
 						
-						$this->sendMail($email[$i], $subject, $body, 'text');
-						array_push($notifications, $email[$i]);
+						$mailResult = $this->sendMail($email[$i], $subject, $body, 'text');
+						if (is_array($mailResult) && !empty($mailResult['sendVisitor'])) {
+							
+							array_push($notifications, $email[$i]);
+							
+						}
 						
 					}
 					
@@ -10045,6 +10223,11 @@
 				delete_transient($attempt_key);
 				delete_transient('booking_package_verify_' . $token);
 				$verify_data = get_transient('booking_package_verify_data_' . $token);
+				if (!is_array($verify_data)) {
+
+					return $response;
+
+				}
 				delete_transient('booking_package_verify_data_' . $token);
 				set_transient('booking_package_verified_' . $token, is_array($verify_data) ? $verify_data : true, 10 * MINUTE_IN_SECONDS);
 				
@@ -10057,6 +10240,19 @@
 						
 					}
 					delete_transient('booking_package_rate_keys_' . $token);
+					
+				}
+				
+				$ip_address = isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'])) : 'unknown';
+				$ip_total_key = 'booking_package_code_ip_' . md5($ip_address);
+				$ip_total_count = intval(get_transient($ip_total_key));
+				if ($ip_total_count > 1) {
+					
+					set_transient($ip_total_key, $ip_total_count - 1, HOUR_IN_SECONDS);
+					
+				} else {
+					
+					delete_transient($ip_total_key);
 					
 				}
 
@@ -10091,10 +10287,11 @@
 				
 			}
 			
-			$permalink = "";
-			if (isset($_POST['permalink'])) {
+			$permalink = home_url('/');
+			if (isset($_POST['permalink']) && is_string($_POST['permalink']) && !empty($_POST['permalink'])) {
 				
-				$permalink = $_POST['permalink'];
+				$raw_permalink = esc_url_raw(wp_unslash($_POST['permalink']));
+				$permalink = wp_validate_redirect($raw_permalink, home_url('/'));
 				
 			}
 			
@@ -10177,8 +10374,8 @@
 			
 			global $wpdb;
 			
-			$has_permission = current_user_can('manage_options') || current_user_can('edit_others_posts') || current_user_can($this->prefix . 'manager') || current_user_can($this->prefix . 'editor');
-			if ($administrator === true && $has_permission) {
+			$setting = new booking_package_setting($this->prefix, $this->pluginName);
+			if ($administrator === true && $setting->verifyPermissionRules('sendBooking') === true) {
 				
 				$public = false;
 				if (isset($_POST['public']) && intval($_POST['public']) === 1) {
@@ -10226,7 +10423,7 @@
 				
 				$token = isset($_POST['verificationToken']) ? sanitize_text_field($_POST['verificationToken']) : '';
 				$verified_data = !empty($token) ? get_transient('booking_package_verified_' . $token) : false;
-				if (empty($token) || empty($verified_data)) {
+				if (empty($token) || empty($verified_data) || !is_array($verified_data)) {
 					
 					$this->cancelPayment();
 					return array(
@@ -10419,407 +10616,468 @@
 				$scheduleCost = intval($row['cost']);
 				$totalCost += intval($row['cost']) * $applicantCount;
 				$bookingYMD = intval($row['year'] . sprintf('%02d%02d', $row['month'], $row['day']));
-				if ( $row['unixTime'] == $scheduleUnixTime ) {
+				
+				$dailyCapLockName = '';
+				if ($calendarAccount['type'] != "hotel") {
 					
-					if ( $calendarAccount['type'] == "hotel" ) {
+					$needsDailyCapLock = (isset($calendarAccount['maxBookingSlotsPerDay']['maxBookingSlotsPerDayStatus']) && intval($calendarAccount['maxBookingSlotsPerDay']['maxBookingSlotsPerDayStatus']) === 1);
+					if ($needsDailyCapLock === false && intval($calendarAccount['schedulesSharing']) === 1 && intval($calendarAccount['targetSchedules']) > 0) {
+						
+						$targetCalForLock = $this->getCalendarAccount(intval($calendarAccount['targetSchedules']));
+						if (is_array($targetCalForLock) && isset($targetCalForLock['maxBookingSlotsPerDay']['maxBookingSlotsPerDayStatus']) && intval($targetCalForLock['maxBookingSlotsPerDay']['maxBookingSlotsPerDayStatus']) === 1) {
+							
+							$needsDailyCapLock = true;
+							
+						}
+						
+					}
+					
+					if ($needsDailyCapLock === true) {
+						
+						$dailyCapLockName = sprintf('bp_daycap_%d_%04d%02d%02d', intval($accountCalendarKey), intval($row['year']), intval($row['month']), intval($row['day']));
+						$dailyLockAcquired = intval($wpdb->get_var($wpdb->prepare("SELECT GET_LOCK(%s, 10);", array($dailyCapLockName))));
+						if ($dailyLockAcquired !== 1) {
+							
+							$this->cancelPayment();
+							return array('status' => 'error', 'message' => __('The booking server is currently busy. Please try again.', 'booking-package'));
+							
+						}
+						
+					}
+					
+				}
+				
+				try {
+					
+					if ( $row['unixTime'] == $scheduleUnixTime ) {
+						
+						if ( $calendarAccount['type'] == "hotel" ) {
 
-						if (!isset($_POST['json']) || empty($_POST['json'])) {
-							
-							$this->cancelPayment();
-							return array('status' => 'error', 'message' => __("Invalid booking data.", 'booking-package'));
-							
-						}
-						
-						$accommodationDetails = $this->createAccommodationDetails($accountKey, $accountCalendarKey, $_POST['json'], $sql_start_unixTime, $applicantCount, 'book', null);
-						
-						if (isset($accommodationDetails['status']) && $accommodationDetails['status'] == "error") {
-							
-							$this->cancelPayment();
-							return $accommodationDetails;
-							
-						} else {
-							
-							$account_sql = $accommodationDetails['sql'];
-							$valueArray = $accommodationDetails['valueArray'];
-							$sql_max_unixTime = $accommodationDetails['sql_max_unixTime'];
-							unset($accommodationDetails['sql']);
-							unset($accommodationDetails['valueArray']);
-							unset($accommodationDetails['sql_max_unixTime']);
-							$this->setAccommodationDetails($accommodationDetails);
-							
-						}
-						
-						$applicantCount = $accommodationDetails['applicantCount'];
-						$taxes = $accommodationDetails['taxes'];
-						$totalCost = $accommodationDetails['totalCost'];
-						$taxes = $this->createTaxesDetails($accountKey, 'hotel', $totalCost, 0, null, null);
-						$taxes = $accommodationDetails['taxes'];
-						
-    				} else {
-						
-						if ( intval($calendarAccount['guestsBool']) == 1 ) {
-							
-							$raw_guests = isset($_POST['guests']) ? $_POST['guests'] : '';
-							$responseGuests = $this->getSelectedGuests($calendarAccount, $raw_guests );
-							if ($responseGuests['isGuests'] === true) {
+							if (!isset($_POST['json']) || empty($_POST['json'])) {
 								
-								$guests = $responseGuests['guests'];
-								$applicantCount = $responseGuests['applicantCount'];
-								if ($applicantCount == 0) {
-									
-									$applicantCount = 1;
-									
-								}
+								$this->cancelPayment();
+								return array('status' => 'error', 'message' => __("Invalid booking data.", 'booking-package'));
+								
+							}
+							
+							$accommodationDetails = $this->createAccommodationDetails($accountKey, $accountCalendarKey, $_POST['json'], $sql_start_unixTime, $applicantCount, 'book', null);
+							
+							if (isset($accommodationDetails['status']) && $accommodationDetails['status'] == "error") {
+								
+								$this->cancelPayment();
+								return $accommodationDetails;
 								
 							} else {
 								
-								$this->cancelPayment();
-								$responseGuests['status'] = 'error';
-								return $responseGuests;
+								$account_sql = $accommodationDetails['sql'];
+								$valueArray = $accommodationDetails['valueArray'];
+								$sql_max_unixTime = $accommodationDetails['sql_max_unixTime'];
+								unset($accommodationDetails['sql']);
+								unset($accommodationDetails['valueArray']);
+								unset($accommodationDetails['sql_max_unixTime']);
+								$this->setAccommodationDetails($accommodationDetails);
 								
 							}
 							
-							$totalCost += $this->getSelectedGuestTotalAmount($calendarAccount, $responseGuests['guests'], true);
-							
-						}
-						
-						$verificationMaxBookingSlotsPerDay = $this->verificationMaxBookingSlotsPerDay($calendarAccount, $row, $applicantCount);
-						if ($verificationMaxBookingSlotsPerDay['status'] === false) {
-							
-							$this->cancelPayment();
-							$verificationMaxBookingSlotsPerDay['status'] = 'error';
-							return $verificationMaxBookingSlotsPerDay;
-							
-						}
-						
-						//if (isset($_POST['courseKey']) || isset($_POST['selectedCourseList'])) {
-						if (intval($calendarAccount['courseBool']) == 1) {
-							
-							$verifyServices = true;
-							if ($administrator === true) {
-								
-								#$verifyServices = false;
-								
-							}
-							
-							$postedCourseList = isset($_POST['selectedCourseList']) ? $_POST['selectedCourseList'] : null;
-							$servicesDetails = $this->getSelectedServices($calendarAccount, $postedCourseList, $guests, "selectedOptionsList", array(), $applicantCount, $verifyServices, $administrator);
-							if ($servicesDetails['status'] === false) {
-								
-								$this->cancelPayment();
-								return array('status' => 'error', 'message' => $servicesDetails['message']);
-								
-							}
-							
-							$services = $servicesDetails['object'];
-							foreach ((array) $services as $key => $service) {
-								
-								$row = $this->serachCourse($accountKey, $_POST['timeKey'], $service['key'], $servicesDetails, $bookingYMD);
-								if (isset($row['status']) && $row['status'] == 'error') {
-									
-									$this->cancelPayment();
-									$row['message'] = sprintf($row['message'], $service['name']);
-									return $row;
-								
-								}
-								
-							}
-							
-							$courseTime += intval($servicesDetails['time']);
-							$courseCost += intval($servicesDetails['cost']);
-							$totalCost += intval($servicesDetails['cost']);
-							$sql_max_unixTime = $sql_start_unixTime + ($courseTime * 60) + ($maintenanceTime * 60);
-							
-							if (intval($calendarAccount['blockSameTimeBookingByUser']) == 1) {
-								
-								$blockSameTimeBookingByUser = $this->blockSameTimeBookingByUser($response_user['user_id'], $calendarAccount, $sql_start_unixTime, $sql_max_unixTime, $emails);
-								if ($blockSameTimeBookingByUser['status'] == 'error') {
-									
-									$this->cancelPayment();
-									return $blockSameTimeBookingByUser;
-									
-								}
-								
-							}
-							
-							$table_name = $wpdb->prefix . "booking_package_schedules";
-							$account_sql = "SELECT * FROM `".$table_name."` WHERE `accountKey` = %d AND (`unixTime` >= %d AND `unixTime` < %d) AND `status` = 'open' ORDER BY `unixTime` ASC ;";
-							if (isset($preparation['position']) && $preparation['position'] == 'before_after' || $preparation['position'] == 'before') {
-								
-								$sql_start_unixTime -= $preparation['time'] * 60;
-								
-							}
-								
-							if (isset($preparation['position']) && $preparation['position'] == 'before_after' || $preparation['position'] == 'after') {
-								
-								$sql_max_unixTime += $preparation['time'] * 60;
-								
-							}
-								
-							$valueArray = array(intval($accountCalendarKey), intval($sql_start_unixTime), intval($sql_max_unixTime));
+							$applicantCount = $accommodationDetails['applicantCount'];
+							$taxes = $accommodationDetails['taxes'];
+							$totalCost = $accommodationDetails['totalCost'];
+							$taxes = $this->createTaxesDetails($accountKey, 'hotel', $totalCost, 0, null, null);
+							$taxes = $accommodationDetails['taxes'];
 							
 						} else {
 							
-							$sql_max_unixTime = $sql_start_unixTime;
-							if (intval($calendarAccount['blockSameTimeBookingByUser']) == 1) {
+							if ( intval($calendarAccount['guestsBool']) == 1 ) {
 								
-								$blockSameTimeBookingByUser = $this->blockSameTimeBookingByUser($response_user['user_id'], $calendarAccount, $sql_start_unixTime, null, $emails);
-								if ($blockSameTimeBookingByUser['status'] == 'error') {
+								$raw_guests = isset($_POST['guests']) ? $_POST['guests'] : '';
+								$responseGuests = $this->getSelectedGuests($calendarAccount, $raw_guests );
+								if ($responseGuests['isGuests'] === true) {
+									
+									$guests = $responseGuests['guests'];
+									$applicantCount = $responseGuests['applicantCount'];
+									if ($applicantCount == 0) {
+										
+										$applicantCount = 1;
+										
+									}
+									
+								} else {
 									
 									$this->cancelPayment();
-									return $blockSameTimeBookingByUser;
+									$responseGuests['status'] = 'error';
+									return $responseGuests;
 									
 								}
 								
-							}
-							
-							$table_name = $wpdb->prefix . "booking_package_schedules";
-							$account_sql = "SELECT * FROM `".$table_name."` WHERE `accountKey` = %d AND (`unixTime` >= %d AND `unixTime` <= %d) AND `status` = 'open' ORDER BY `unixTime` ASC ;";
-							if (isset($preparation['position']) && $preparation['position'] == 'before_after' || $preparation['position'] == 'before') {
-								
-								$sql_start_unixTime = $startTime - $preparation['time'] * 60;
+								$totalCost += $this->getSelectedGuestTotalAmount($calendarAccount, $responseGuests['guests'], true);
 								
 							}
 							
-							if (isset($preparation['position']) && $preparation['position'] == 'before_after' || $preparation['position'] == 'after') {
+							$verificationMaxBookingSlotsPerDay = $this->verificationMaxBookingSlotsPerDay($calendarAccount, $row, $applicantCount);
+							if ($verificationMaxBookingSlotsPerDay['status'] === false) {
 								
-								#$sql_max_unixTime = ($startTime + $preparation['time'] * 60) - 1;
-								$sql_max_unixTime = $startTime + $preparation['time'] * 60;
-								
-							}
-							$valueArray = array(intval($accountCalendarKey), intval($sql_start_unixTime), intval($sql_max_unixTime));
-							
-						}
-						
-						$totalCost = $this->getDiscountCostByCoupon($coupon, $totalCost);
-						$reflectAdditional = (isset($responseGuests['reflectAdditional']) && intval($responseGuests['reflectAdditional']) > 0) ? intval($responseGuests['reflectAdditional']) : 1;
-						$taxes = $this->createTaxesDetails($accountKey, 'day', $totalCost, $bookingYMD, $reflectAdditional, null);
-						$accommodationDetails['taxes'] = $taxes;
-						for ($i = 0; $i < count($taxes); $i++) {
-							
-							$tax = $taxes[$i];
-							if ($tax['type'] == 'tax' && $tax['tax'] == 'tax_exclusive') {
-								
-								$totalCost += $tax['taxValue'];
-								
-							} else if ($tax['type'] == 'surcharge') {
-								
-								$totalCost += $tax['taxValue'] * $reflectAdditional;
+								$this->cancelPayment();
+								$verificationMaxBookingSlotsPerDay['status'] = 'error';
+								return $verificationMaxBookingSlotsPerDay;
 								
 							}
 							
-						}
-						
-					}
-					
-					$response = apply_filters('booking_package_send_booking', $response_user, $schedule);
-					if (empty($response) === false && isset($response['status']) && $response['status'] == 'error') {
-						
-						$this->cancelPayment();
-						return array('status' => $response['status'], 'message' => $response['message']);
-						
-					}
-					
-					$souce = array(
-            			array("mode" => "increase", "sql" => $account_sql, "values" => $valueArray), 
-            		);
-            		$increaseSouce = $souce;
-					$updateSchedule = $this->updateRemainderSeart($souce, $applicantCount);
-					if (isset($updateSchedule['status']) && $updateSchedule['status'] == 'error') {
-						
-						$this->cancelPayment();
-						$response = $this->getReservationData(intval($_POST['month']), intval($_POST['day']), intval($_POST['year']), false, $public);
-						$response['status'] = 'error';
-						$response['reload'] = 0;
-						$response['message'] = $updateSchedule['message'];
-						return $response;
-						
-					}
-					
-					// Online Payments Start
-					$onlinePaymentStatus = true;
-					$cardToken = null;
-					$payMode = "";
-					$payId = "";
-					$payName = "";
-					$public_key = null;
-					$secret_key = null;
-					$payment_live = 0;
-					$stripe_konbini = 0;
-					$stripe_paypay = 0;
-					$onlinePaymentErrorResponse = array();
-					$available_methods = array_filter(array_map('trim', explode(",", strtolower($calendarAccount['paymentMethod']))));
-					$online_methods = array('stripe', 'stripe_paypay', 'stripe_konbini', 'paypal');
-					$has_online_method = !empty(array_intersect($available_methods, $online_methods));
-					$allows_locally = in_array('locally', $available_methods, true);
-					
-					$selected_pay_type = isset($_POST['payType']) ? strtolower(sanitize_text_field($_POST['payType'])) : 'locally';
-					$amount = $this->getAmount(null, $calendarAccount, $accommodationDetails, $services, $responseGuests, $taxes, $coupon);
-					$is_admin_booking = ($administrator === true && $has_permission);
-					$requires_online = false;
-					
-					if (!$is_admin_booking && $has_online_method) {
-						
-						if ($amount > 0) {
-							
-							if ($allows_locally === false) {
+							//if (isset($_POST['courseKey']) || isset($_POST['selectedCourseList'])) {
+							if (intval($calendarAccount['courseBool']) == 1) {
 								
-								$requires_online = true;
-								if (!in_array($selected_pay_type, $online_methods, true)) {
+								$verifyServices = true;
+								if ($administrator === true) {
 									
-									$onlinePaymentStatus = false;
-									$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Online payment is required to complete this booking.', 'booking-package') );
+									#$verifyServices = false;
 									
 								}
+								
+								$postedCourseList = isset($_POST['selectedCourseList']) ? $_POST['selectedCourseList'] : null;
+								$servicesDetails = $this->getSelectedServices($calendarAccount, $postedCourseList, $guests, "selectedOptionsList", array(), $applicantCount, $verifyServices, $administrator);
+								if ($servicesDetails['status'] === false) {
+									
+									$this->cancelPayment();
+									return array('status' => 'error', 'message' => $servicesDetails['message']);
+									
+								}
+								
+								$services = $servicesDetails['object'];
+								foreach ((array) $services as $key => $service) {
+									
+									$row = $this->serachCourse($accountKey, $_POST['timeKey'], $service['key'], $servicesDetails, $bookingYMD);
+									if (isset($row['status']) && $row['status'] == 'error') {
+										
+										$this->cancelPayment();
+										$row['message'] = sprintf($row['message'], $service['name']);
+										return $row;
+									
+									}
+									
+								}
+								
+								$courseTime += intval($servicesDetails['time']);
+								$courseCost += intval($servicesDetails['cost']);
+								$totalCost += intval($servicesDetails['cost']);
+								$sql_max_unixTime = $sql_start_unixTime + ($courseTime * 60) + ($maintenanceTime * 60);
+								
+								if (intval($calendarAccount['blockSameTimeBookingByUser']) == 1) {
+									
+									$blockSameTimeBookingByUser = $this->blockSameTimeBookingByUser($response_user['user_id'], $calendarAccount, $sql_start_unixTime, $sql_max_unixTime, $emails);
+									if ($blockSameTimeBookingByUser['status'] == 'error') {
+										
+										$this->cancelPayment();
+										return $blockSameTimeBookingByUser;
+										
+									}
+									
+								}
+								
+								$table_name = $wpdb->prefix . "booking_package_schedules";
+								$account_sql = "SELECT * FROM `".$table_name."` WHERE `accountKey` = %d AND (`unixTime` >= %d AND `unixTime` < %d) AND `status` = 'open' ORDER BY `unixTime` ASC ;";
+								if (isset($preparation['position']) && $preparation['position'] == 'before_after' || $preparation['position'] == 'before') {
+									
+									$sql_start_unixTime -= $preparation['time'] * 60;
+									
+								}
+									
+								if (isset($preparation['position']) && $preparation['position'] == 'before_after' || $preparation['position'] == 'after') {
+									
+									$sql_max_unixTime += $preparation['time'] * 60;
+									
+								}
+									
+								$valueArray = array(intval($accountCalendarKey), intval($sql_start_unixTime), intval($sql_max_unixTime));
 								
 							} else {
 								
-								if (in_array($selected_pay_type, $online_methods, true)) {
+								$sql_max_unixTime = $sql_start_unixTime;
+								if (intval($calendarAccount['blockSameTimeBookingByUser']) == 1) {
+									
+									$blockSameTimeBookingByUser = $this->blockSameTimeBookingByUser($response_user['user_id'], $calendarAccount, $sql_start_unixTime, null, $emails);
+									if ($blockSameTimeBookingByUser['status'] == 'error') {
+										
+										$this->cancelPayment();
+										return $blockSameTimeBookingByUser;
+										
+									}
+									
+								}
+								
+								$table_name = $wpdb->prefix . "booking_package_schedules";
+								$account_sql = "SELECT * FROM `".$table_name."` WHERE `accountKey` = %d AND (`unixTime` >= %d AND `unixTime` <= %d) AND `status` = 'open' ORDER BY `unixTime` ASC ;";
+								if (isset($preparation['position']) && $preparation['position'] == 'before_after' || $preparation['position'] == 'before') {
+									
+									$sql_start_unixTime = $startTime - $preparation['time'] * 60;
+									
+								}
+								
+								if (isset($preparation['position']) && $preparation['position'] == 'before_after' || $preparation['position'] == 'after') {
+									
+									#$sql_max_unixTime = ($startTime + $preparation['time'] * 60) - 1;
+									$sql_max_unixTime = $startTime + $preparation['time'] * 60;
+									
+								}
+								$valueArray = array(intval($accountCalendarKey), intval($sql_start_unixTime), intval($sql_max_unixTime));
+								
+							}
+							
+							$totalCost = $this->getDiscountCostByCoupon($coupon, $totalCost);
+							$reflectAdditional = (isset($responseGuests['reflectAdditional']) && intval($responseGuests['reflectAdditional']) > 0) ? intval($responseGuests['reflectAdditional']) : 1;
+							$taxes = $this->createTaxesDetails($accountKey, 'day', $totalCost, $bookingYMD, $reflectAdditional, null);
+							$accommodationDetails['taxes'] = $taxes;
+							for ($i = 0; $i < count($taxes); $i++) {
+								
+								$tax = $taxes[$i];
+								if ($tax['type'] == 'tax' && $tax['tax'] == 'tax_exclusive') {
+									
+									$totalCost += $tax['taxValue'];
+									
+								} else if ($tax['type'] == 'surcharge') {
+									
+									$totalCost += $tax['taxValue'] * $reflectAdditional;
+									
+								}
+								
+							}
+							
+						}
+						
+						$response = apply_filters('booking_package_send_booking', $response_user, $schedule);
+						if (empty($response) === false && isset($response['status']) && $response['status'] == 'error') {
+							
+							$this->cancelPayment();
+							return array('status' => $response['status'], 'message' => $response['message']);
+							
+						}
+						
+						$souce = array(
+							array("mode" => "increase", "sql" => $account_sql, "values" => $valueArray), 
+						);
+						$increaseSouce = $souce;
+						$updateSchedule = $this->updateRemainderSeart($souce, $applicantCount);
+						if (isset($updateSchedule['status']) && $updateSchedule['status'] == 'error') {
+							
+							$this->cancelPayment();
+							$response = $this->getReservationData(intval($_POST['month']), intval($_POST['day']), intval($_POST['year']), false, $public);
+							$response['status'] = 'error';
+							$response['reload'] = 0;
+							$response['message'] = $updateSchedule['message'];
+							return $response;
+							
+						}
+						
+						// Online Payments Start
+						$onlinePaymentStatus = true;
+						$cardToken = null;
+						$payMode = "";
+						$payId = "";
+						$payName = "";
+						$public_key = null;
+						$secret_key = null;
+						$payment_live = 0;
+						$stripe_konbini = 0;
+						$stripe_paypay = 0;
+						$onlinePaymentErrorResponse = array();
+						$available_methods = array_filter(array_map('trim', explode(",", strtolower($calendarAccount['paymentMethod']))));
+						$online_methods = array('stripe', 'stripe_paypay', 'stripe_konbini', 'paypal');
+						$has_online_method = !empty(array_intersect($available_methods, $online_methods));
+						$allows_locally = in_array('locally', $available_methods, true);
+						
+						$selected_pay_type = isset($_POST['payType']) ? strtolower(sanitize_text_field($_POST['payType'])) : 'locally';
+						$amount = $this->getAmount(null, $calendarAccount, $accommodationDetails, $services, $responseGuests, $taxes, $coupon);
+						$is_admin_booking = ($administrator === true && $has_permission);
+						$requires_online = false;
+						
+						if (!$is_admin_booking && $has_online_method) {
+							
+							if ($amount > 0) {
+								
+								if ($allows_locally === false) {
 									
 									$requires_online = true;
-									
-								} else if ($selected_pay_type !== 'locally') {
-									
-									$onlinePaymentStatus = false;
-									$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Please select a valid payment method.', 'booking-package') );
-									
-								}
-								
-							}
-							
-						}else if ($allows_locally === false && empty($coupon)) {
-							
-							$requires_online = true;
-							
-						}
-						
-					}
-					
-					if ($onlinePaymentStatus === true && $requires_online === true) {
-						
-						$sanitizedPayToken = isset($_POST['payToken']) ? sanitize_text_field(trim($_POST['payToken'])) : '';
-						$isPayTokenUsed = $this->isPayTokenUsed($sanitizedPayToken);
-						
-						if ($amount <= 0) {
-							
-							$onlinePaymentStatus = false;
-							$onlinePaymentErrorResponse = array( 'status' => 'error', 'message' => __('Online payment is required to complete this booking.', 'booking-package') );
-							
-						}else if ($isPayTokenUsed === true) {
-								
-								$onlinePaymentStatus = false;
-								$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Invalid Token.', 'booking-package') );
-								
-						} else if (!isset($_POST['payToken']) || empty(trim($_POST['payToken']))) {
-							
-							$onlinePaymentStatus = false;
-							$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Payment information is required to complete this booking.', 'booking-package') );
-							
-						} else if ($selected_pay_type === 'stripe') {
-							
-							$secret_key = get_option($this->prefix . "stripe_secret_key", null);
-							if (empty($secret_key)) {
-								
-								$onlinePaymentStatus = false;
-								$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Stripe payment is not properly configured.', 'booking-package') );
-								
-							}
-							
-							if (isset($_POST['stripe_konbini']) && intval($_POST['stripe_konbini']) === 1) {
-								
-								if (in_array('stripe_konbini', $available_methods, true)) {
-									
-									$stripe_konbini = 1;
+									if (!in_array($selected_pay_type, $online_methods, true)) {
+										
+										$onlinePaymentStatus = false;
+										$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Online payment is required to complete this booking.', 'booking-package') );
+										
+									}
 									
 								} else {
 									
-									$onlinePaymentStatus = false;
-									$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Invalid payment method.', 'booking-package') );
+									if (in_array($selected_pay_type, $online_methods, true)) {
+										
+										$requires_online = true;
+										
+									} else if ($selected_pay_type !== 'locally') {
+										
+										$onlinePaymentStatus = false;
+										$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Please select a valid payment method.', 'booking-package') );
+										
+									}
 									
 								}
 								
-							} else if (isset($_POST['stripe_paypay']) && intval($_POST['stripe_paypay']) === 1) {
+							}else if ($allows_locally === false && empty($coupon)) {
 								
-								if (in_array('stripe_paypay', $available_methods, true)) {
-									
-									$stripe_paypay = 1;
-									
-								} else {
-									
-									$onlinePaymentStatus = false;
-									$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Invalid payment method.', 'booking-package') );
-									
-								}
-								
-							} else if (in_array('stripe', $available_methods, true) === false) {
-								
-								$onlinePaymentStatus = false;
-								$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Invalid payment method.', 'booking-package') );
+								$requires_online = true;
 								
 							}
-							
-						} else if ($selected_pay_type === 'paypal') {
-							
-							$payment_live = get_option($this->prefix . "paypal_live", "0");
-							$public_key   = get_option($this->prefix . "paypal_client_id", null);
-							$secret_key   = get_option($this->prefix . "paypal_secret_key", null);
-							if (!in_array('paypal', $available_methods, true)) {
-								
-								$onlinePaymentStatus = false;
-								$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Invalid payment method.', 'booking-package') );
-								
-							} else if (empty($secret_key) || empty($public_key)) {
-								
-								$onlinePaymentStatus = false;
-								$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('PayPal payment is not properly configured.', 'booking-package') );
-								
-							}
-							
-						} else {
-							
-							$onlinePaymentStatus = false;
-							$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Invalid payment method.', 'booking-package') );
 							
 						}
 						
-						$creditCard = new booking_package_CreditCard($this->pluginName, $this->prefix);
-						$currency   = get_option($this->prefix . "currency", "usd");
+						$payTokenLockName = '';
+						$releasePayTokenLock = function() use ($wpdb, &$payTokenLockName) {
+
+							if (!empty($payTokenLockName)) {
+
+								$wpdb->get_var($wpdb->prepare("SELECT RELEASE_LOCK(%s);", array($payTokenLockName)));
+								$payTokenLockName = '';
+
+							}
+
+						};
 						
-						if ( $onlinePaymentStatus === true ) {
+						if ($onlinePaymentStatus === true && $requires_online === true) {
 							
-							$payResponse = $creditCard->pay( $selected_pay_type, $stripe_konbini, $stripe_paypay, $public_key, $secret_key, $_POST['payToken'], $payment_live, $amount, $currency, 0, $visitorName, $visitorEmail, $visitorBookingDate );
+							$sanitizedPayToken = isset($_POST['payToken']) ? sanitize_text_field(trim($_POST['payToken'])) : '';
+							if (!empty($sanitizedPayToken)) {
+								
+								$payTokenLockName = 'bp_paytoken_' . substr(hash('sha256', $sanitizedPayToken), 0, 40);
+								$lockAcquired = intval($wpdb->get_var($wpdb->prepare("SELECT GET_LOCK(%s, 10);", array($payTokenLockName))));
+								if ($lockAcquired !== 1) {
+									
+									$payTokenLockName = '';
+									$onlinePaymentStatus = false;
+									$onlinePaymentErrorResponse = array('status' => 'error', 'message' => __('Payment is currently being processed. Please wait.', 'booking-package'));
+									
+								}
+								
+							}
 							
-							if (isset($payResponse['error']) || empty($payResponse['cardToken'])) {
+							$isPayTokenUsed = $this->isPayTokenUsed($sanitizedPayToken);
+							
+							if ($amount <= 0) {
 								
 								$onlinePaymentStatus = false;
-								$err_msg = isset($payResponse['error']) ? $payResponse['error'] : __('Payment processing failed. Please try again.', 'booking-package');
-								$onlinePaymentErrorResponse = array( 'status'    => 'error', 'action' => 'pay', 'message'   => $err_msg, 'totalCost' => $totalCost, 'currency'  => $currency );
+								$onlinePaymentErrorResponse = array( 'status' => 'error', 'message' => __('Online payment is required to complete this booking.', 'booking-package') );
 								
-							} else {
-								
-								$cardToken = sanitize_text_field(trim($payResponse['cardToken']));
-								$isPayTokenUsed = $this->isPayTokenUsed($cardToken);
-								
-								if ($cardToken !== $sanitizedPayToken && $isPayTokenUsed === true) {
+							}else if ($isPayTokenUsed === true) {
 									
-									$cardToken = null;
 									$onlinePaymentStatus = false;
 									$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Invalid Token.', 'booking-package') );
 									
+							} else if (!isset($_POST['payToken']) || empty(trim($_POST['payToken']))) {
+								
+								$onlinePaymentStatus = false;
+								$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Payment information is required to complete this booking.', 'booking-package') );
+								
+							} else if ($selected_pay_type === 'stripe') {
+								
+								$secret_key = get_option($this->prefix . "stripe_secret_key", null);
+								if (empty($secret_key)) {
+									
+									$onlinePaymentStatus = false;
+									$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Stripe payment is not properly configured.', 'booking-package') );
+									
+								}
+								
+								if (isset($_POST['stripe_konbini']) && intval($_POST['stripe_konbini']) === 1) {
+									
+									if (in_array('stripe_konbini', $available_methods, true)) {
+										
+										$stripe_konbini = 1;
+										
+									} else {
+										
+										$onlinePaymentStatus = false;
+										$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Invalid payment method.', 'booking-package') );
+										
+									}
+									
+								} else if (isset($_POST['stripe_paypay']) && intval($_POST['stripe_paypay']) === 1) {
+									
+									if (in_array('stripe_paypay', $available_methods, true)) {
+										
+										$stripe_paypay = 1;
+										
+									} else {
+										
+										$onlinePaymentStatus = false;
+										$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Invalid payment method.', 'booking-package') );
+										
+									}
+									
+								} else if (in_array('stripe', $available_methods, true) === false) {
+									
+									$onlinePaymentStatus = false;
+									$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Invalid payment method.', 'booking-package') );
+									
+								}
+								
+							} else if ($selected_pay_type === 'paypal') {
+								
+								$payment_live = get_option($this->prefix . "paypal_live", "0");
+								$public_key   = get_option($this->prefix . "paypal_client_id", null);
+								$secret_key   = get_option($this->prefix . "paypal_secret_key", null);
+								if (!in_array('paypal', $available_methods, true)) {
+									
+									$onlinePaymentStatus = false;
+									$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Invalid payment method.', 'booking-package') );
+									
+								} else if (empty($secret_key) || empty($public_key)) {
+									
+									$onlinePaymentStatus = false;
+									$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('PayPal payment is not properly configured.', 'booking-package') );
+									
+								}
+								
+							} else {
+								
+								$onlinePaymentStatus = false;
+								$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Invalid payment method.', 'booking-package') );
+								
+							}
+							
+							$creditCard = new booking_package_CreditCard($this->pluginName, $this->prefix);
+							$currency   = get_option($this->prefix . "currency", "usd");
+							
+							if ( $onlinePaymentStatus === true ) {
+								
+								$payResponse = $creditCard->pay( $selected_pay_type, $stripe_konbini, $stripe_paypay, $public_key, $secret_key, $_POST['payToken'], $payment_live, $amount, $currency, 0, $visitorName, $visitorEmail, $visitorBookingDate );
+								
+								if (isset($payResponse['error']) || empty($payResponse['cardToken'])) {
+									
+									$onlinePaymentStatus = false;
+									$err_msg = isset($payResponse['error']) ? $payResponse['error'] : __('Payment processing failed. Please try again.', 'booking-package');
+									$onlinePaymentErrorResponse = array( 'status'    => 'error', 'action' => 'pay', 'message'   => $err_msg, 'totalCost' => $totalCost, 'currency'  => $currency );
+									
 								} else {
 									
-									$payMode   = "CreditCard";
-									$payId     =$selected_pay_type;
-									$payName   = ($selected_pay_type === 'paypal') ? 'PayPal' : 'Stripe';
-									if ($stripe_konbini == 1) {
+									$cardToken = sanitize_text_field(trim($payResponse['cardToken']));
+									$isPayTokenUsed = $this->isPayTokenUsed($cardToken);
+									
+									if ($cardToken !== $sanitizedPayToken && $isPayTokenUsed === true) {
 										
-										$payId   = "stripe_konbini";
-										$payMode = "stripeKonbini";
+										$cardToken = null;
+										$onlinePaymentStatus = false;
+										$onlinePaymentErrorResponse = array( 'status'  => 'error', 'message' => __('Invalid Token.', 'booking-package') );
 										
-									} else if ($stripe_paypay == 1) {
+									} else {
 										
-										$payId   = "stripe_paypay";
-										$payMode = "stripePayPay";
+										$payMode   = "CreditCard";
+										$payId     =$selected_pay_type;
+										$payName   = ($selected_pay_type === 'paypal') ? 'PayPal' : 'Stripe';
+										if ($stripe_konbini == 1) {
+											
+											$payId   = "stripe_konbini";
+											$payMode = "stripeKonbini";
+											
+										} else if ($stripe_paypay == 1) {
+											
+											$payId   = "stripe_paypay";
+											$payMode = "stripePayPay";
+											
+										}
 										
 									}
 									
@@ -10829,70 +11087,97 @@
 							
 						}
 						
-					}
-					
-					if ( $onlinePaymentStatus === false || ($requires_online === true && empty($cardToken)) ) {
+						if ( $onlinePaymentStatus === false || ($requires_online === true && empty($cardToken)) ) {
+							
+							$souce = array( array("mode" => "reduce", "sql" => $account_sql, "values" => $valueArray), );
+							$this->updateRemainderSeart($souce, $applicantCount);
+							$this->cancelPayment();
+							$releasePayTokenLock();
+							return $onlinePaymentErrorResponse;
+							
+						}
 						
-						$souce = array( array("mode" => "reduce", "sql" => $account_sql, "values" => $valueArray), );
-						$this->updateRemainderSeart($souce, $applicantCount);
-						$this->cancelPayment();
-						return $onlinePaymentErrorResponse;
+						// Online Payments End
+						if ($this->updateBookingCount('add', intval($_POST['timeKey']), intval($applicantCount)) !== true) {
+							
+							if (!empty($cardToken)) {
+								
+								$creditCard->cancel($selected_pay_type, $public_key, $secret_key, $payment_live, $cardToken);
+								
+							}
+							
+							$souce = array( array("mode" => "reduce", "sql" => $account_sql, "values" => $valueArray), );
+							$this->updateRemainderSeart($souce, $applicantCount);
+							$this->cancelPayment();
+							$releasePayTokenLock();
+							return array('status' => 'error', 'message' => __('Failed to persist booking data.', 'booking-package'));
+							
+						}
 						
-					}
-					
-					// Online Payments End
-					
-					$this->updateBookingCount('add', intval($_POST['timeKey']), intval($applicantCount));
-					$status = $this->getStatus();
-					$privateResponse = $this->insertPrivateData( $sendDate, $_POST['permission'], $status, $_POST['timeKey'], $scheduleUnixTime, $scheduleTitle, $scheduleCost, $services, $form, $emails, $currency, $selected_pay_type, $cardToken, $accountKey, $permalink, $preparation, $taxes, $responseGuests, $coupon, $administrator, $applicantCount );
-					$lastID = $privateResponse['lastID'];
-					
-					if (empty($lastID)) {
+						$status = $this->getStatus();
+						$privateResponse = $this->insertPrivateData( $sendDate, $_POST['permission'], $status, $_POST['timeKey'], $scheduleUnixTime, $scheduleTitle, $scheduleCost, $services, $form, $emails, $currency, $selected_pay_type, $cardToken, $accountKey, $permalink, $preparation, $taxes, $responseGuests, $coupon, $administrator, $applicantCount );
+						$lastID = $privateResponse['lastID'];
+						
+						if (empty($lastID)) {
+							
+							$this->updateBookingCount('remove', intval($_POST['timeKey']), intval($applicantCount));
+							
+							if (!empty($cardToken)) {
+								
+								$creditCard->cancel($selected_pay_type, $public_key, $secret_key, $payment_live, $cardToken);
+									
+							}
+							
+							$souce = array( array("mode" => "reduce", "sql" => $account_sql, "values" => $valueArray), );
+							$this->updateRemainderSeart($souce, $applicantCount);
+							$this->cancelPayment();
+							$releasePayTokenLock();
+							return array('status' => 'error', 'message' => __('Failed to persist booking data.', 'booking-package'));
+							
+						}
 						
 						if (!empty($cardToken)) {
 							
-							$creditCard->cancel($selected_pay_type, $public_key, $secret_key, $payment_live, $cardToken);
-								
+							$wpdb->update(
+								$wpdb->prefix . "booking_package_booked_customers", 
+								array(
+									'payMode'  => $payMode,
+									'payId'    => $payId,
+									'payName'  => $payName,
+									'payToken' => sanitize_text_field($cardToken),
+								),
+								array('key' => intval($lastID)),
+								array('%s', '%s', '%s', '%s'),
+								array('%d')
+							);
+							$releasePayTokenLock();
+							$creditCard->update($selected_pay_type, $public_key, $secret_key, $cardToken, $lastID, $payment_live, $visitorName, $visitorEmail, $visitorBookingDate);
+							
 						}
 						
-						$souce = array( array("mode" => "reduce", "sql" => $account_sql, "values" => $valueArray), );
-						$this->updateRemainderSeart($souce, $applicantCount);
-						$this->cancelPayment();
-						return array('status' => 'error', 'message' => __('Failed to persist booking data.', 'booking-package'));
+						$userInformation = $this->setUserInformation($form);
+						if(isset($userInformation['values'])){
+							
+							$userInformationValues = $userInformation['values'];
+							
+						}
+						
+						$cancellationToken = $privateResponse['cancellationToken'];
+						$cancellationUri = null;
+						if ($administrator === false) {
+							
+							$cancellationUri = $this->getCancellationUri($permalink, $lastID, $cancellationToken);
+							
+						}
 						
 					}
 					
-					if (!empty($cardToken)) {
-						
-						$wpdb->update(
-							$wpdb->prefix . "booking_package_booked_customers", 
-							array(
-								'payMode'  => $payMode,
-								'payId'    => $payId,
-								'payName'  => $payName,
-								'payToken' => sanitize_text_field($cardToken),
-							),
-							array('key' => intval($lastID)),
-							array('%s', '%s', '%s', '%s'),
-							array('%d')
-						);
-						
-						$creditCard->update($selected_pay_type, $public_key, $secret_key, $cardToken, $lastID, $payment_live, $visitorName, $visitorEmail, $visitorBookingDate);
-						
-					}
+				}finally {
 					
-					$userInformation = $this->setUserInformation($form);
-					if(isset($userInformation['values'])){
+					if (!empty($dailyCapLockName)) {
 						
-						$userInformationValues = $userInformation['values'];
-						
-					}
-					
-					$cancellationToken = $privateResponse['cancellationToken'];
-					$cancellationUri = null;
-					if ($administrator === false) {
-						
-						$cancellationUri = $this->getCancellationUri($permalink, $lastID, $cancellationToken);
+						$wpdb->get_var($wpdb->prepare("SELECT RELEASE_LOCK(%s);", array($dailyCapLockName)));
+						$dailyCapLockName = '';
 						
 					}
 					
@@ -10923,7 +11208,7 @@
 			if (isset($email)) {
 				
 				#$ressponse['sendEmails'] = $email;
-				$ressponse['sendVisitor'] = $email['sendVisitor'];
+				$ressponse['sendVisitor'] = isset($email['sendVisitor']) ? $email['sendVisitor'] : false;
 				if (isset($email['sendControl'])) {
 					
 					$ressponse['sendControl'] = $email['sendControl'];
@@ -10936,7 +11221,7 @@
 			$ressponse['form'] = $form;
 			$ressponse['services'] = $services;
 			$ressponse['status'] = "success";
-			$ressponse['increaseSouce'] = $increaseSouce;
+			// $ressponse['increaseSouce'] = $increaseSouce;
 			$ressponse['response_user'] = $response_user;
 			$ressponse['responseGuests'] = $responseGuests;
 			
@@ -10975,60 +11260,69 @@
 		public function updateBookingCount($mode, $key, $applicantCount) {
 			
 			global $wpdb;
+			$key = intval($key);
+			$applicantCount = intval($applicantCount);
+			
+			if ($key <= 0 || $applicantCount <= 0 || !in_array($mode, array('add', 'remove'), true)) {
+				
+				return false;
+				
+			}
+			
 			$table_name = $wpdb->prefix . "booking_package_schedules";
-			$sql = $wpdb->prepare(
-    			"SELECT `bookingCount` FROM `".$table_name."` WHERE `key` = %d AND `status` = 'open';", 
-    			array(intval($key))
-    		);
-    		$row = $wpdb->get_row($sql, ARRAY_A);
-    		$bookingCount = intval($row['bookingCount']);
-    		
-    		
-			try {
+			
+			if ($mode === 'add') {
 				
-				$wpdb->query("START TRANSACTION");
-				$wpdb->query("LOCK TABLES `" . $wpdb->prefix . "booking_package_schedules" . "` WRITE");
+				$sql = $wpdb->prepare(
+					"UPDATE `" . $table_name . "` SET `bookingCount` = COALESCE(`bookingCount`, 0) + %d WHERE `key` = %d AND `status` = 'open';",
+					array($applicantCount, $key)
+				);
+				$updated = $wpdb->query($sql);
+				if ($updated === false) {
+					
+					error_log('[Booking Package] updateBookingCount(add) failed: ' . $wpdb->last_error);
+					return false;
+					
+				}
+				return $updated === 1;
 				
-				if ($mode === 'add') {
+			} else {
+				
+				$strict_sql = $wpdb->prepare(
+					"UPDATE `" . $table_name . "` SET `bookingCount` = COALESCE(`bookingCount`, 0) - %d WHERE `key` = %d AND `status` = 'open' AND COALESCE(`bookingCount`, 0) >= %d;",
+					array($applicantCount, $key, $applicantCount)
+				);
+				$updated = $wpdb->query($strict_sql);
+				if ($updated === false) {
 					
-					$bookingCount += $applicantCount;
+					error_log('[Booking Package] updateBookingCount(remove) failed: ' . $wpdb->last_error);
+					return false;
 					
-				} else {
+				}
+				if ($updated === 1) {
 					
-					$bookingCount -= $applicantCount;
-					if ($bookingCount < 0) {
-						
-						$bookingCount = 0;
-						
-					}
+					return true;
 					
 				}
 				
-				$updateSql = $wpdb->prepare(
-					'UPDATE `' . $table_name . '` SET `bookingCount` = %d WHERE `key` = %d;', 
-					array(intval($bookingCount), intval($key))
+				error_log(sprintf('[Booking Package] updateBookingCount(remove) underflow or unchanged: key=%d, applicantCount=%d', $key, $applicantCount));
+				$clamp_sql = $wpdb->prepare(
+					"UPDATE `" . $table_name . "` SET `bookingCount` = GREATEST(0, COALESCE(`bookingCount`, 0) - %d) WHERE `key` = %d AND `status` = 'open';",
+					array($applicantCount, $key)
 				);
-				$bool = $wpdb->query($updateSql);
-				
-				$wpdb->query('COMMIT');
-				$wpdb->query('UNLOCK TABLES');
-				
-			} catch (Exception $e) {
-				
-				$wpdb->query('ROLLBACK');
-				$wpdb->query('UNLOCK TABLES');
-				$error = json_decode($e->getMessage(), true);
-				return $error;
+				$clamped = $wpdb->query($clamp_sql);
+				if ($clamped === false) {
+					
+					error_log('[Booking Package] updateBookingCount(remove clamp) failed: ' . $wpdb->last_error);
+					return false;
+					
+				}
+				return true;
 				
 			}
-    		/** finally {
-    			
-    			$wpdb->query('UNLOCK TABLES');
-    			
-    		}
-    		**/
 			
 		}
+		
 		public function cancelPayment() {
 			
 			if (isset($_POST['payType']) && $_POST['payType'] == 'stripe' && !empty($_POST['payToken'])) {
@@ -11417,7 +11711,7 @@
 				$processed_service_keys = array();
 				$current_user_check = $this->get_user();
 				$is_logged_in_member = (intval($current_user_check['status']) === 1);
-				$is_admin_request = ($administrator === true && (current_user_can('manage_options') || current_user_can('edit_others_posts') || current_user_can($this->prefix . 'manager') || current_user_can($this->prefix . 'editor')));
+				$is_admin_request = ($administrator === true && $setting->verifyPermissionRules('getSelectedServices') === true);
                 if (is_array($jsonList) && !empty($jsonList)) {
 					
 					$table_name = $wpdb->prefix . "booking_package_services";
@@ -12298,12 +12592,17 @@
     		$_POST['accountKey'] = $myBookingDetails['accountKey'];
     		$verifyCancellation = $this->verifyCancellation($myBookingDetails, 0);
     		if ($verifyCancellation['cancel'] === true) {
-    			
-    			$this->updateStatus($deleteKey, $token, $status, false);
-    			$response['status'] = 'success';
-    			$_POST['sendEmail'] = 0;
-    			
-    		}
+	    			
+	    			$updateResult = $this->updateStatus($deleteKey, $token, $status, false);
+	    			if (is_array($updateResult) && isset($updateResult['status']) && $updateResult['status'] === 'error') {
+	    				
+	    				return $updateResult;
+	    				
+	    			}
+	    			$response['status'] = 'success';
+	    			$_POST['sendEmail'] = 0;
+	    			
+	    		}
 			
 			unset($myBookingDetails['iCalUIDforGoogleCalendar']);
 			unset($myBookingDetails['iCalIDforGoogleCalendar']);
@@ -12495,7 +12794,8 @@
 						
             		}
 					
-					if (isset($_POST['refound']) && intval($_POST['refound']) == 1) {
+					$setting = new booking_package_setting($this->prefix, $this->pluginName);
+					if (isset($_POST['refound']) && intval($_POST['refound']) == 1 && is_user_logged_in() && $setting->verifyPermissionRules('deleteBookingData') === true) {
 						
 						$payment_active = 0;
 						$payment_mode = 0;
@@ -12674,8 +12974,56 @@
 						
 					}
 					
-					$accommodationDetails = json_decode($row['accommodationDetails'], true);
-					$accommodationDetails = $this->createAccommodationDetails($calendarAccount['key'], $accountCalendarKey, $_POST['json'], $unixTimeStart, $applicantCount, 'update', $accommodationDetails);
+					if (isset($_POST['update_booking_date']) && $_POST['update_booking_date'] !== '' && $_POST['update_booking_date'] !== 'null' && intval($_POST['update_booking_date']) !== intval($row['scheduleKey'])) {
+						
+						return array( 'status'  => 'error', 'message' => __('Changing booking dates is not supported for accommodation bookings.', 'booking-package'), );
+						
+					}
+					
+					$existingAccommodation = json_decode($row['accommodationDetails'], true);
+					$postedJson = isset($_POST['json']) ? json_decode(stripslashes($_POST['json']), true) : null;
+					if (is_array($existingAccommodation) && is_array($postedJson)) {
+						
+						if (isset($postedJson['list']) && is_array($postedJson['list']) && !empty($postedJson['list'])) {
+							
+							$existingKeys = isset($existingAccommodation['scheduleList']) ? array_map('intval', (array) $existingAccommodation['scheduleList']) : array();
+							$postedKeys = array();
+							foreach ($postedJson['list'] as $item) {
+								
+								if (is_array($item) && isset($item['key'])) {
+									
+									$postedKeys[] = intval($item['key']);
+									
+								}
+								
+							}
+							
+							sort($existingKeys);
+							sort($postedKeys);
+							if (!empty($postedKeys) && $postedKeys !== $existingKeys) {
+								
+								return array( 'status'  => 'error', 'message' => __('Changing booking dates is not supported for accommodation bookings.', 'booking-package'), );
+								
+							}
+						}
+						
+						$existingCheckInKey = isset($existingAccommodation['checkInSchedule']['key']) ? intval($existingAccommodation['checkInSchedule']['key']) : 0;
+						$existingCheckOutKey = isset($existingAccommodation['checkOutSchedule']['key']) ? intval($existingAccommodation['checkOutSchedule']['key']) : 0;
+						if ( (isset($postedJson['checkInKey']) && $existingCheckInKey > 0 && intval($postedJson['checkInKey']) !== $existingCheckInKey) || (isset($postedJson['checkOutKey']) && $existingCheckOutKey > 0 && intval($postedJson['checkOutKey']) !== $existingCheckOutKey) ) {
+							
+							return array( 'status'  => 'error', 'message' => __('Changing booking dates is not supported for accommodation bookings.', 'booking-package'), );
+							
+						}
+						
+						if (isset($postedJson['applicantCount']) && intval($postedJson['applicantCount']) !== intval($row['applicantCount'])) {
+							
+							return array( 'status'  => 'error', 'message' => __('Changing the number of rooms is not supported when editing a booking.', 'booking-package'), );
+							
+						}
+						
+					}
+					
+					$accommodationDetails = $this->createAccommodationDetails($calendarAccount['key'], $accountCalendarKey, $_POST['json'], $unixTimeStart, $applicantCount, 'update', $existingAccommodation);
 					if (isset($accommodationDetails['status']) === true && $accommodationDetails['status'] == "error") {
 						
 						return $accommodationDetails;
@@ -12927,74 +13275,98 @@
 						
 					}
 					
+					if ($status === 'canceled') {
+						
+						return array('status' => 'error', 'message' => __('Cannot change the date or time of a canceled booking.', 'booking-package'));
+						
+					}
+					
 					$souce = array(
 						array("mode" => "reduce", "sql" => $deleteSql, "values" => $deleteValueArray), 
 						array("mode" => "increase", "sql" => $updateSql, "values" => $updateValueArray), 
 					);
 					
 					$updateSchedule = $this->updateRemainderSeart($souce, $applicantCount);
-					if ($status != 'canceled' &&  isset($updateSchedule['status']) && $updateSchedule['status'] == 'error') {
+					if (isset($updateSchedule['status']) && $updateSchedule['status'] == 'error') {
 						
 						return $updateSchedule;
 						
 					}
 					
+					$bookingCountMoved = false;
 					if (is_null($oldScheduleKey) === false && is_null($newScheduleKey) === false) {
 						
-						$this->updateBookingCount('remove', intval($oldScheduleKey), intval($applicantCount));
-						$this->updateBookingCount('add', intval($newScheduleKey), intval($applicantCount));
+						if ($this->updateBookingCount('add', intval($newScheduleKey), intval($applicantCount)) !== true) {
+							
+							$rollbackSouce = array(
+								array("mode" => "reduce", "sql" => $updateSql, "values" => $updateValueArray),
+								array("mode" => "increase", "sql" => $deleteSql, "values" => $deleteValueArray),
+							);
+							$this->updateRemainderSeart($rollbackSouce, $applicantCount);
+							return array('status' => 'error', 'message' => __('Failed to update booking data.', 'booking-package'));
+							
+						}
+						
+						if ($this->updateBookingCount('remove', intval($oldScheduleKey), intval($applicantCount)) !== true) {
+							
+							$this->updateBookingCount('remove', intval($newScheduleKey), intval($applicantCount));
+							$rollbackSouce = array(
+								array("mode" => "reduce", "sql" => $updateSql, "values" => $updateValueArray),
+								array("mode" => "increase", "sql" => $deleteSql, "values" => $deleteValueArray),
+							);
+							$this->updateRemainderSeart($rollbackSouce, $applicantCount);
+							return array('status' => 'error', 'message' => __('Failed to update booking data.', 'booking-package'));
+							
+						}
+						$bookingCountMoved = true;
 						
 					}
 					
-					try {
+					$table_name = $wpdb->prefix . "booking_package_booked_customers";
+					$bool = $wpdb->update(
+						$table_name,
+						array(
+							'scheduleKey'		=> intval($scheduleKey), 
+							'scheduleUnixTime'	=> intval($scheduleUnixTime),
+							'scheduleTitle'		=> sanitize_text_field($scheduleTitle), 
+							'scheduleCost'		=> intval($scheduleCost), 
+							'scheduleWeek'		=> intval($scheduleWeek),
+							'courseKey'			=> sanitize_text_field(""), 
+							'courseName'		=> sanitize_text_field(""),
+							'courseTime'		=> intval(""),
+							'courseCost'		=> intval(""),
+							'options'			=> sanitize_text_field( json_encode($selectedServices) ),
+							'preparation'		=> sanitize_text_field( json_encode($preparation) ),
+							'emails'			=> sanitize_text_field( json_encode($emails) ),
+							'taxes'				=> sanitize_text_field( json_encode($taxes) ),
+							'bookingReminder'	=> intval($bookingReminder),
+						),
+						array('key' => intval($_POST['updateKey'])),
+						array(
+							'%d', '%d', '%s', '%d', '%d', '%s', '%s', '%d', '%d', '%s', 
+							'%s', '%s', '%s', '%d', 
+						),
+						array('%d')
+					);
+					
+					if ($bool === false) {
 						
-						$table_name = $wpdb->prefix . "booking_package_booked_customers";
-						$wpdb->query("START TRANSACTION");
-						$wpdb->query("LOCK TABLES `" . $wpdb->prefix . "booking_package_booked_customers" . "` WRITE");
-						
-						$bool = $wpdb->update(
-							$table_name,
-							array(
-								'scheduleKey'		=> intval($scheduleKey), 
-								'scheduleUnixTime'	=> intval($scheduleUnixTime),
-								'scheduleTitle'		=> sanitize_text_field($scheduleTitle), 
-								'scheduleCost'		=> intval($scheduleCost), 
-								'scheduleWeek'		=> intval($scheduleWeek),
-								'courseKey'			=> sanitize_text_field(""), 
-								'courseName'		=> sanitize_text_field(""),
-								'courseTime'		=> intval(""),
-								'courseCost'		=> intval(""),
-								'options'			=> sanitize_text_field( json_encode($selectedServices) ),
-								'preparation'		=> sanitize_text_field( json_encode($preparation) ),
-								'emails'			=> sanitize_text_field( json_encode($emails) ),
-								'taxes'				=> sanitize_text_field( json_encode($taxes) ),
-								'bookingReminder'	=> intval($bookingReminder),
-							),
-							array('key' => intval($_POST['updateKey'])),
-							array(
-								'%d', '%d', '%s', '%d', '%d', '%s', '%s', '%d', '%d', '%s', 
-								'%s', '%s', '%s', '%d', 
-							),
-							array('%d')
+						error_log('[Booking Package] updateBooking failed: ' . $wpdb->last_error);
+						if ($bookingCountMoved === true) {
+							
+							$this->updateBookingCount('remove', intval($newScheduleKey), intval($applicantCount));
+							$this->updateBookingCount('add', intval($oldScheduleKey), intval($applicantCount));
+							
+						}
+						$rollbackSouce = array(
+							array("mode" => "reduce", "sql" => $updateSql, "values" => $updateValueArray),
+							array("mode" => "increase", "sql" => $deleteSql, "values" => $deleteValueArray),
 						);
-						
-						$wpdb->query('COMMIT');
-						$wpdb->query('UNLOCK TABLES');
-						
-					} catch (Exception $e) {
-						
-						$wpdb->query('ROLLBACK');
-						$wpdb->query('UNLOCK TABLES');
-						$error = json_decode($e->getMessage(), true);
-						return $error;
+						$this->updateRemainderSeart($rollbackSouce, $applicantCount);
+						return array('status' => 'error', 'message' => __('Failed to update booking data.', 'booking-package'));
 						
 					}
-					/** finally {
-						
-						$wpdb->query('UNLOCK TABLES');
-						
-					}
-					**/
+					
 					
 				}
 				
@@ -13082,6 +13454,7 @@
 			
 			global $wpdb;
 			
+			$setting = new booking_package_setting($this->prefix, $this->pluginName);
 			$sendEmail = $_POST['sendEmail'];
 			$status = strtolower($status);
 			$bookingDetailsOnVisitor = $this->getBookingDetailsOnVisitor($bookedKey, $bookedToken);
@@ -13099,10 +13472,22 @@
 				
 			}
     		$myBookingDetails = $bookingDetailsOnVisitor['details'];
+			$previousStatus = isset($myBookingDetails['status']) ? strtolower($myBookingDetails['status']) : '';
+			if (isset($myBookingDetails['status']) && strtolower($myBookingDetails['status']) === 'canceled' && $status !== 'canceled') {
+				
+				return array('status' => 'error', 'message' => __('Cannot change the status of a canceled booking.', 'booking-package'));
+				
+			}
+			
 			if ($status == 'canceled') {
 				
 				$_POST['sendEmail'] = 0;
-				$this->deleteBookingData($bookedKey, $myBookingDetails['accountKey'], false, false, 0);
+				$deleteResult = $this->deleteBookingData($bookedKey, $myBookingDetails['accountKey'], false, false, 0);
+				if (is_array($deleteResult) && isset($deleteResult['status']) && $deleteResult['status'] === 'error') {
+					
+					return $deleteResult;
+					
+				}
 				
 			}
 			
@@ -13141,6 +13526,12 @@
 					array('%s'),
 					array('%d')
 				);
+				
+				if ($bool === false) {
+					
+					return array('status' => 'error', 'message' => __('Failed to update booking status.', 'booking-package'));
+					
+				}
             		
             }
             
@@ -13166,8 +13557,7 @@
 			}
 			
 			$ressponse = array();
-			$has_admin_permission = current_user_can('manage_options') || current_user_can('edit_others_posts') || current_user_can($this->prefix . 'manager') || current_user_can($this->prefix . 'editor');
-			if ($administrator === true && $has_admin_permission && isset($_POST['reload']) && intval($_POST['reload']) == 1) {
+			if ($administrator === true && $setting->verifyPermissionRules('updateStatus') === true && isset($_POST['reload']) && intval($_POST['reload']) == 1) {
 				
 				$ressponse = $this->getReservationData(intval($_POST['month']), 1, intval($_POST['year']));
 				
@@ -13517,8 +13907,13 @@
 			$sql = $wpdb->prepare("SELECT * FROM ".$table_name." WHERE `accountKey` = %d;", array(intval($accountKey)));
 			$row = $wpdb->get_row($sql, ARRAY_A);
 			$form = array();
-			$data = json_decode($row['data'], true);
+			if ($type !== 'update' && !is_array($row)) {
+				
+				return array('status' => 'error', 'message' => __('Invalid booking data.', 'booking-package'));
+				
+			}
 			
+			$data = (is_array($row) && isset($row['data']) && is_string($row['data'])) ? json_decode($row['data'], true) : array();
 			if ($type == 'update' && empty($personalInformation) === false) {
 				
 				$data = json_decode($personalInformation, true);
@@ -14828,17 +15223,18 @@
 				$receivedUrl = '';
 				if (!empty($customer['permalink'])) {
 					
-					$receivedUrl = $customer['permalink'];
+					$receivedUrl = wp_validate_redirect(esc_url_raw($customer['permalink']), home_url('/'));
 					
-				} else if (isset($_POST['receivedUri'])) {
-					
-					$receivedUrl = sanitize_url(stripslashes($_POST['receivedUri']));
-					
-				} else if (isset($_POST['receivedUrl'])) {
-					
-					$receivedUrl = sanitize_url(stripslashes($_POST['receivedUrl']));
+				} else if (isset($_POST['receivedUri']) && is_string($_POST['receivedUri'])) {
+
+					$receivedUrl = wp_validate_redirect(esc_url_raw(wp_unslash($_POST['receivedUri'])), home_url('/'));
+
+				} else if (isset($_POST['receivedUrl']) && is_string($_POST['receivedUrl'])) {
+
+					$receivedUrl = wp_validate_redirect(esc_url_raw(wp_unslash($_POST['receivedUrl'])), home_url('/'));
 					
 				}
+				
 				$contents = str_replace('[receivedUri]', $receivedUrl, $contents);
 				$contents = str_replace('[receivedUrl]', $receivedUrl, $contents);
 				
@@ -15330,10 +15726,16 @@
 				array(intval($accountKey), $email_id)
 			);
 			$row = $wpdb->get_row($sql, ARRAY_A);
+			if (!is_array($row)) {
+				
+				return array('sendVisitor' => false);
+				
+			}
+			
 			$event_data = array(
 				'ical_subject' => !empty($row['subjectForIcalendar']) ? $row['subjectForIcalendar'] : $row['subject'],
 				'ical_location' => $row['locationForIcalendar'],
-				'ical_description' => htmlspecialchars_decode($row['contentForIcalendar'], ENT_QUOTES|ENT_HTML5),
+				'ical_description' => htmlspecialchars_decode((string)($row['contentForIcalendar'] ?? ''), ENT_QUOTES|ENT_HTML5),
 			);
 			$string_array = array('customer_email_subject' => $row['subject'], 'customer_email_body' => $row['content'], 'admin_email_subject' => $row['subjectForAdmin'], 'admin_email_body' => $row['contentForAdmin'], 'ical_subject' => $event_data['ical_subject'], 'ical_location' => $row['locationForIcalendar'], 'ical_description' => $row['contentForIcalendar'],  'options' => array() );
 			$translated_texts = apply_filters('booking_package_get_translate_text', $string_array, 'notification', $row['mail_id'], intval($accountKey), $local);
@@ -15346,7 +15748,7 @@
 				
 				$event_data['ical_subject'] = !empty($translated_texts['ical_subject']) ? $translated_texts['ical_subject'] : $row['subject'];
 				$event_data['ical_location'] = $translated_texts['ical_location'];
-				$event_data['ical_description'] = htmlspecialchars_decode($translated_texts['ical_description'], ENT_QUOTES|ENT_HTML5);
+				$event_data['ical_description'] = htmlspecialchars_decode((string)($translated_texts['ical_description'] ?? ''), ENT_QUOTES|ENT_HTML5);
 				
             }
             

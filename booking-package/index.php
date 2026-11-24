@@ -3,7 +3,7 @@
 Plugin Name: Booking Package
 Plugin URI:  https://saasproject.net/plans/
 Description: Booking Package is a high-performance booking calendar system that anyone can easily use.
-Version:     1.7.48
+Version:     1.7.49
 Author:      SAASPROJECT Booking Package
 Author URI:  https://saasproject.net/
 License:     GPL2
@@ -112,7 +112,7 @@ Domain Path: /languages
 		
 		public $maxBookingSlotsPerDay = 0;
 		
-		public $payWithPayPay = 0;
+		public $payWithPayPay = 1;
 		
 		public $managementUsersV2 = 0;
 		
@@ -256,7 +256,9 @@ Domain Path: /languages
 			
 			if (is_admin() === false) {
 				
+				add_action('wp', array($this, 'disable_page_cache_for_booking'));
 				add_shortcode('booking_package', array($this, 'booking_package_front_end'));
+				add_filter('autoptimize_filter_js_exclude', array($this, 'exclude_js_from_autoptimize'));
 				
 			}
 			
@@ -575,6 +577,7 @@ Domain Path: /languages
 		public function admin_bar_menu($wp_admin_bar){
 			
 			$displayMenu = false;
+			/**
 			$roles = array('manage_categories', $this->prefix . 'manager', $this->prefix . 'editor');
 			for ($i = 0; $i < count($roles); $i++) {
 				
@@ -584,6 +587,13 @@ Domain Path: /languages
 					break;
 					
 				}
+				
+			}
+			 */
+			
+			if ($this->setting->verifyPermissionRules('admin_bar_menu') === true) {
+				
+				$displayMenu = true;
 				
 			}
 			
@@ -618,7 +628,7 @@ Domain Path: /languages
 				);
 				$wp_admin_bar->add_node($args);
 				
-				if (current_user_can('manage_network') === true || current_user_can($this->prefix . 'editor') === false) {
+				if (current_user_can('manage_network') === true || $this->setting->verifyPermissionRules('admin_bar_menu_general') === true) {
 					
 					$args = array(
 						"id" => $plugin_top_bar."_schedule",
@@ -709,7 +719,7 @@ Domain Path: /languages
 			
 			#var_dump(wp_get_current_user());
 			#$userId = get_currentuserinfo();
-			if(current_user_can("administrator") === true || current_user_can("editor") === true){
+			if ($this->setting->verifyPermissionRules('add_dashboard_widget') === true) {
 				
 				wp_add_dashboard_widget($this->plugin_name, 'Booking Package', array($this, 'dashboard_widget_function'));
 			
@@ -930,6 +940,33 @@ Domain Path: /languages
 			<?php
 		}
 		
+		public function set_nocache_constants() {
+			
+			if (!defined('DONOTCACHEPAGE')) {
+				define('DONOTCACHEPAGE', true);
+			}
+			if (!defined('DONOTCACHEOBJECT')) {
+				define('DONOTCACHEOBJECT', true);
+			}
+			if (!defined('DONOTCACHEDB')) {
+				define('DONOTCACHEDB', true);
+			}
+			do_action('litespeed_control_set_nocache', 'booking-package');
+			
+		}
+		
+		public function disable_page_cache_for_booking() {
+			
+			global $post;
+			if (is_a($post, 'WP_Post') && has_shortcode($post->post_content, 'booking_package')) {
+				
+				$this->set_nocache_constants();
+				nocache_headers();
+				
+			}
+			
+		}
+		
 		public function booking_package_front_end($atts) {
 			
 			if ($this->isSearchEngineBot() === true) {
@@ -938,6 +975,7 @@ Domain Path: /languages
 				
 			}
 			
+			$this->set_nocache_constants();
 			$this->loaded_plugin = true;
 			$load_start_time = microtime(true);
 			#$atts = extract(shortcode_atts(array('id' => 1, 'locale' => null, 'services' => null, 'initial_month' => null, 'initial_year' => null), $atts, "booking_package"));
@@ -1624,7 +1662,7 @@ Domain Path: /languages
 			$nonce_error_message .= __('If you encounter this error repeatedly, it is possible that access is being blocked by a security-related plugin.', 'booking-package') . ' ';
 			$nonce_error_message .= __('Please try changing the values of "%s" and "%s" in Booking Package > General Settings.', 'booking-package');
 			$general_settings_link = __('General Settings', 'booking-package');
-			if (current_user_can('administrator') || current_user_can('editor')) {
+			if ( $setting->verifyPermissionRules('booking_package_front_end') === true ) {
 				
 				$general_settings_link = '<a href="' . admin_url('admin.php') . '?page=booking-package_setting_page' . '">' . __('General Settings', 'booking-package') . '</a>';
 				
@@ -1632,7 +1670,7 @@ Domain Path: /languages
 			
 			$html = '<div id="booking-package-locale-' . $this->locale . '" class="start_booking_package' . $widgetClass . '" data-ID="' . $accountKey . '">';
 			
-			if (is_ssl() === false && $localize_script['stripe_active'] === 1) {
+			if ( is_ssl() === false && ( $localize_script['stripe_active'] ?? 0 ) === 1 ) {
 				
 				$localize_script['stripe_active'] = 0;
 				unset($localize_script['stripe_public_key']);
@@ -1973,6 +2011,16 @@ Domain Path: /languages
 			
 		}
 		
+		public function exclude_js_from_autoptimize($exclude) {
+			
+			$bp_excludes = 'booking-package/js/, booking_package_load_plugin, booking_package_nonce_data, reservation_info';
+			if (empty($exclude)) {
+				return $bp_excludes;
+			}
+			return $exclude . ', ' . $bp_excludes;
+			
+		}
+		
 		public function add_footer_scripts() {
 			
 			if ($this->loaded_plugin === true && !is_admin() && !empty($this->calendarScript)) {
@@ -1990,20 +2038,6 @@ Domain Path: /languages
 					'booking-package-script-Booking_app-js' =>  plugin_dir_url( __FILE__ ) . 'js/Booking_app.js' . '?ver=' . $this->plugin_version . '&date=' . $pluginDate,
 					'booking-package-script-Reservation_manage-js' =>  plugin_dir_url( __FILE__ ) . 'js/Reservation_manage.js' . '?ver=' . $this->plugin_version . '&date=' . $pluginDate,
 				);
-				/**
-				$files = array(
-					'booking-package-script-Error-js' => plugin_dir_url( __FILE__ ) . 'js/Error.js' . '?ver=' . $this->get_plugin_asset_version('js/Error.js'),
-					'booking-package-script-i18n-js' =>  plugin_dir_url( __FILE__ ) . 'js/i18n.js' . '?ver=' . $this->get_plugin_asset_version('js/i18n.js'),
-					'booking-package-script-XMLHttp-js' =>  plugin_dir_url( __FILE__ ) . 'js/XMLHttp.js' . '?ver=' . $this->get_plugin_asset_version('js/XMLHttp.js'),
-					'booking-package-script-Input-js' =>  plugin_dir_url( __FILE__ ) . 'js/Input.js' . '?ver=' . $this->get_plugin_asset_version('js/Input.js'),
-					'booking-package-script-Calendar-js' =>  plugin_dir_url( __FILE__ ) . 'js/Calendar.js' . '?ver=' . $this->get_plugin_asset_version('js/Calendar.js'),
-					'booking-package-script-Hotel-js' =>  plugin_dir_url( __FILE__ ) . 'js/Hotel.js' . '?ver=' . $this->get_plugin_asset_version('js/Hotel.js'),
-					'booking-package-script-Member-js' =>  plugin_dir_url( __FILE__ ) . 'js/Member.js' . '?ver=' . $this->get_plugin_asset_version('js/Member.js'),
-					'booking-package-script-Booking_app-js' =>  plugin_dir_url( __FILE__ ) . 'js/Booking_app.js' . '?ver=' . $this->get_plugin_asset_version('js/Booking_app.js'),
-					'booking-package-script-Reservation_manage-js' =>  plugin_dir_url( __FILE__ ) . 'js/Reservation_manage.js' . '?ver=' . $this->get_plugin_asset_version('js/Reservation_manage.js'),
-				);
-				**/
-				
 				$ssl = 'https:';
 				if (is_ssl() === false) {
 					
@@ -2015,6 +2049,41 @@ Domain Path: /languages
 				$files['booking-package-script-front_end-js'] =  $ssl . $front_end_javascript_url['dirname'] . '?ver=' . $front_end_javascript_url['v'];
 				$load_script = file_get_contents(plugin_dir_path( __FILE__ ) . 'js/Load_plugin.js');
 				$html = '';
+				
+				$no_optimize_attrs = ' data-no-optimize="1" data-noptimize="1" data-no-minify="1" data-cfasync="false" nowprocket';
+				foreach ($files as $id => $file_path) {
+					
+					$html .= '<script id="' . $id . '" src="' . $file_path . '" defer' . $no_optimize_attrs . '></script>';
+					
+				}
+				
+				$html .= '<link rel="stylesheet" id="booking_app_js_css" href="' . plugin_dir_url( __FILE__ ) . 'css/Booking_app.css' . '?plugin_v=' . $this->plugin_version . '" type="text/css" media="all">';
+				$html .= '<link rel="stylesheet" id="Material_Icons" href="https://fonts.googleapis.com/css?family=Material+Icons" type="text/css" media="all">';
+				$html .= '<style type="text/css">' . $this->customizeClass . "</style>\n";
+				$html .= '<style type="text/css">' . $this->getFontFaceStyle() . "</style>\n";
+				print $html;
+				print $this->calendarScript['style'];
+				
+				$localize_script_output = $this->calendarScript['localize_script'];
+				$nonce_payload = array(
+					'nonce' => isset($localize_script_output['nonce']) ? $localize_script_output['nonce'] : '',
+					'wp_rest_nonce' => isset($localize_script_output['wp_rest_nonce']) ? $localize_script_output['wp_rest_nonce'] : null,
+				);
+				$localize_script_output['nonce'] = '';
+				$localize_script_output['wp_rest_nonce'] = null;
+				
+				print '<script type="application/json" id="booking_package_nonce_data">' . wp_json_encode($nonce_payload) . "</script>\n";
+				print '<script id="booking_package_load_plugin"' . $no_optimize_attrs . ">\n";
+				print "const textOfErrorContent = '" . esc_js( __('You cannot insert multiple shortcodes of the Booking Package on a single page.', 'booking-package') ) . "';\n";
+				print "const textOfErrorID = '" . esc_js( __('The display of the calendar with ID %s has been canceled.', 'booking-package') ) . "';\n";
+				print 'var ' . $this->prefix . 'dictionary = ' . wp_json_encode($this->calendarScript['dictionary']) . ";\n";
+				print 'var reservation_info = ' . wp_json_encode($localize_script_output, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ";\n";
+				print "(function(){ var el = document.getElementById('booking_package_nonce_data'); if (el) { try { var d = JSON.parse(el.textContent); if (d.nonce) { reservation_info.nonce = d.nonce; } if (typeof d.wp_rest_nonce !== 'undefined') { reservation_info.wp_rest_nonce = d.wp_rest_nonce; } } catch(e) { console.error('[Booking Package][NONCE_PARSE_ERROR]', e); } } })();\n";
+				print 'const booking_package_js_files = ' . wp_json_encode($files) . ";\n";
+				print $load_script . "\n";
+				print "</script>\n";
+				
+				/** 
 				foreach ($files as $id => $file_path) {
 					
 					$html .= '<script id="' . $id . '" src="' . $file_path . '" asyn defer></script>';
@@ -2023,9 +2092,6 @@ Domain Path: /languages
 				
 				$html .= '<link rel="stylesheet" id="booking_app_js_css" href="' . plugin_dir_url( __FILE__ ) . 'css/Booking_app.css' . '?plugin_v=' . $this->plugin_version . '" type="text/css" media="all">';
 				$html .= '<link rel="stylesheet" id="Material_Icons" href="https://fonts.googleapis.com/css?family=Material+Icons" type="text/css" media="all">';
-				#wp_enqueue_style( 'booking_app_js_css', plugin_dir_url( __FILE__ ).'css/Booking_app.css' . '?plugin_v=' . $this->plugin_version, array(), $this->plugin_version);
-            	#wp_enqueue_style('Material_Icons', 'https://fonts.googleapis.com/css?family=Material+Icons');
-				#$fontFaceStyle = $this->getFontFaceStyle();
 				$html .= '<style type="text/css">' . $this->customizeClass . "</style>\n";
 				$html .= '<style type="text/css">' . $this->getFontFaceStyle() . "</style>\n";
 				print $html;
@@ -2038,7 +2104,7 @@ Domain Path: /languages
 				print 'const booking_package_js_files = ' . wp_json_encode($files) . ";\n";
 				print $load_script . "\n";
 				print "</script>\n";
-				
+				*/
 			}
 			
 		}
@@ -4269,19 +4335,14 @@ Domain Path: /languages
 		
 		public function wp_ajax_booking_package() {
 			
-		    $has_permission = current_user_can('manage_options') || current_user_can('edit_others_posts') || current_user_can($this->prefix . 'manager') || current_user_can($this->prefix . 'editor');
-			if ($has_permission === false) {
+			$_POST['mode'] = ( isset($_POST['mode']) && is_string($_POST['mode']) ) ? sanitize_text_field( esc_html($_POST['mode']) ) : '';
+			if ($this->setting->verifyPermissionRules($_POST['mode']) === false) {
 				
-				wp_send_json_error(array(
-					'status'  => 'error',
-					'message' => __('You do not have permission to access this page.', 'booking-package')
-				), 403);
-				
+				print json_encode( array( 'status'  => 'error', 'message' => __('You do not have permission to access this page.', 'booking-package') ) );
 				wp_die();
 				
 			}
-		    
-			$_POST['mode'] = sanitize_text_field( esc_html($_POST['mode']) );
+			
 			if (isset($_POST['nonce']) && check_ajax_referer($this->action_control . "_ajax", 'nonce')) {
 				
 				$response = $this->selectedMode();
@@ -4301,31 +4362,19 @@ Domain Path: /languages
 			
 		}
 		
+		
+		
 		public function selectedMode(){
 			
 			$mode = isset($_POST['mode']) ? sanitize_text_field($_POST['mode']) : '';
 			$response = array('status' => 'error', 'mode' => $mode );
-			if (is_user_logged_in() === false || (current_user_can('manage_options') === false && current_user_can('edit_others_posts') === false && current_user_can($this->prefix . 'manager') === false && current_user_can($this->prefix . 'editor') === false) ) {
-				
-				return $response;
-				
-			}
-			
-			$super_admin_only_modes = array( 'getUpgradeSubscriptionDetails', 'getSubscriptionData', 'deletePaidSubscription', 'resetSubscription', 'lookingForSubscription' );
-			if (in_array($mode, $super_admin_modes = $super_admin_only_modes, true)) {
-				if (current_user_can('manage_options') === false) {
-					return array('status' => 'error', 'message' => __('Permission denied.', 'booking-package'));
-				}
-			}
-			
-			$admin_only_modes = array('setting', 'updateMemberSetting', 'deleteUser', 'deleteCalendarAccount', 'updateCss', 'updateJavaScript');
-			if (in_array($mode, $admin_only_modes, true)) {
-				if (current_user_can('manage_options') === false && current_user_can($this->prefix . 'manager') === false) {
-					return array('status' => 'error', 'message' => __('Permission denied.', 'booking-package'));
-				}
-			}
-			
 			$setting = $this->setting;
+			if ($setting->verifyPermissionRules($mode) === false) {
+				
+				return array('status' => 'error', 'mode' => $mode, 'message' => __('You do not have permission to access this page.', 'booking-package') );
+				wp_die();
+				
+			}
 			
 			$schedule = new booking_package_schedule($this->prefix, $this->plugin_name, $this->currencies, $this->userRoleName);
 			$schedule->setPayWithPayPay($this->payWithPayPay);
@@ -4652,23 +4701,8 @@ Domain Path: /languages
 			
 			if ($_POST['mode'] == 'getUpgradeSubscriptionDetails') {
 				
-				if (!current_user_can('manage_options')) {
-
-					$response = array(
-						'status'  => false,
-						'message' => __('You do not have permission to perform this action.', 'booking-package')
-					);
-					
-				} else {
-					
-					$plugin_headers = get_file_data(__FILE__, array('version' => 'Version', 'Page Name' => 'Page Name'));
-					$response = $setting->getUpgradeSubscriptionDetails($plugin_headers);
-					
-				}
-				/**
 				$plugin_headers = get_file_data(__FILE__, array('version' => 'Version', 'Page Name' => 'Page Name'));
 				$response = $setting->getUpgradeSubscriptionDetails($plugin_headers);
-				**/
 				
 			}
 			
@@ -5078,23 +5112,11 @@ Domain Path: /languages
 			
 			if ($_POST['mode'] == 'updateCss') {
 				
-				if (current_user_can('manage_options') === false) {
-						
-					return array('status' => 'error', 'message' => __('Permission denied.', 'booking-package'));
-					
-				}
-				
 				$response = $setting->updateCss('front_end.css');
 				
 			}
 			
 			if ($_POST['mode'] == 'updateJavaScript') {
-				
-				if (current_user_can('manage_options') === false) {
-						
-					return array('status' => 'error', 'message' => __('Permission denied.', 'booking-package'));
-					
-				}
 				
 				$response = $setting->updateJavaScript('front_end.js');
 				
@@ -5125,8 +5147,8 @@ Domain Path: /languages
 		
 		public function getDownloadCSV() {
 			
-			$has_permission = current_user_can('manage_options') || current_user_can('edit_others_posts') || current_user_can($this->prefix . 'manager') || current_user_can($this->prefix . 'editor');
-			if ($has_permission === false) {
+			$setting = $this->setting;
+			if ($setting->verifyPermissionRules($this->prefix . 'getDownloadCSV') === false) {
 				
 				wp_die(__('You are not allowed to access this part of the site.'), 403);
 				
@@ -5442,7 +5464,7 @@ Domain Path: /languages
 	
 		public function activatePaidSubscription() {
 			
-			if (is_user_logged_in() === false || !current_user_can('manage_options')) {
+			if ($this->setting->verifyPermissionRules('activatePaidSubscription') === false) {
 				
 				wp_die(__('Permission denied.', 'booking-package'), '', array('response' => 403));
 				
@@ -5514,7 +5536,7 @@ Domain Path: /languages
 		
 		public function updatePaidSubscription() {
 			
-			if (is_user_logged_in() === false || (current_user_can('manage_options') === false) ) {
+			if (is_user_logged_in() === false || $this->setting->verifyPermissionRules('updatePaidSubscription') === false ) {
 				
 				wp_die(__('Permission denied.', 'booking-package'), '', array('response' => 403));
 				
@@ -5598,7 +5620,7 @@ Domain Path: /languages
 				
 			}
 			echo '<form id="booking_package_paid_subscription" action="' . esc_url(BOOKING_PACKAGE_UPGRRADE_URL) . '" method="post" style="" ' . $hidden_class . '>';
-			echo '<input id="upgradeSubmit" type="submit" class="media-button button-primary button-large media-button-insert" value="' . __('Get a paid subscription', 'booking-package') . '">';
+			echo '<input id="upgradeSubmit" type="submit" class="media-button button-primary button-large media-button-insert" value="' . __('Get a Paid Subscription', 'booking-package') . '">';
 			echo '</form>';
 			
 		}
@@ -5712,6 +5734,18 @@ Domain Path: /languages
 				
 				$list['General'][$this->prefix . 'clock']['value'] = $this->changeTimeFormat($list['General'][$this->prefix . 'clock']['value']);
 				
+				$calendarAccountList = $schedule->getCalendarAccountListData();
+				if (is_array($calendarAccountList)) {
+					foreach ($calendarAccountList as &$calendarAccount) {
+						unset(
+							$calendarAccount['icalToken'],
+							$calendarAccount['googleCalendarID'],
+							$calendarAccount['idForGoogleWebhook']
+						);
+					}
+					unset($calendarAccount);
+				}
+				
 				$localize_script = array(
 					'url' => admin_url('admin-ajax.php'), 
 					'action' => $this->action_control, 
@@ -5733,7 +5767,7 @@ Domain Path: /languages
 					'positionOfWeek' => $positionOfWeek,
 					'positionTimeDate' => $positionTimeDate,
 					'formData' => array(),
-					'calendarAccountList' => $schedule->getCalendarAccountListData(),
+					'calendarAccountList' => $calendarAccountList, 
 					'is_mobile' => $this->is_mobile,
 					'dashboardRequest' => $dashboardRequest,
 					'bookingBool' => 1,
@@ -6649,7 +6683,7 @@ Domain Path: /languages
 		public function isSearchEngineBot() {
 			
 			$bots = array('Googlebot', 'Bingbot', 'DuckDuckBot', 'YandexBot', 'Baiduspider', );
-			$user_agent = $_SERVER['HTTP_USER_AGENT'];
+			$user_agent = isset($_SERVER['HTTP_USER_AGENT']) ? (string) $_SERVER['HTTP_USER_AGENT'] : '';
 			foreach ($bots as $bot) {
 				
 				if (stripos($user_agent, $bot) !== false) {
@@ -6787,7 +6821,7 @@ Domain Path: /languages
 				'person' => __('person', 'booking-package'),
 				'people' => __('people', 'booking-package'),
 				'Select a Date' => __('Select a Date', 'booking-package'),
-				'Get a paid subscription' => __('Get a paid subscription', 'booking-package'),
+				'Get a Paid Subscription' => __('Get a Paid Subscription', 'booking-package'),
 				'Paid plan subscription required.' => __('Paid plan subscription required.', 'booking-package'),
 				'%s Slots Left' => __('%s Slots Left', 'booking-package'),
 				'An unknown cause of error occurred' => __('An unknown cause of error occurred', 'booking-package'),
@@ -7063,7 +7097,7 @@ Domain Path: /languages
 				
 				$dictionary['My billing'] = __('My billing', 'booking-package');
 				$dictionary['Cancel My Subscription'] = __('Cancel My Subscription', 'booking-package');
-				$dictionary['Update My Subscription'] = __("Update My Subscription", 'booking-package');
+				$dictionary['Update Subscription'] = __("Update Subscription", 'booking-package');
 				$dictionary['Value'] = __('Value', 'booking-package');
 				$dictionary['Type'] = __('Type', 'booking-package');
 				$dictionary['Subscription Status'] = __('Subscription Status', 'booking-package');
