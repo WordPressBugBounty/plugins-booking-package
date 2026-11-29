@@ -569,6 +569,62 @@
 			return array();
 			
 		}
+		
+		protected function sanitizeCustomUserFieldValue($value, $isTextarea = false) {
+
+            if (is_array($value)) {
+
+                $sanitized = array();
+                foreach ($value as $k => $v) {
+
+                    $safeKey = is_int($k) ? $k : sanitize_text_field((string) $k);
+                    $sanitized[$safeKey] = $this->sanitizeCustomUserFieldValue($v, $isTextarea);
+
+                }
+                return $sanitized;
+
+            }
+
+            if (is_bool($value) || is_int($value) || is_float($value) || is_null($value)) {
+
+                return $value;
+
+            }
+
+            return $isTextarea ? sanitize_textarea_field((string) $value) : sanitize_text_field((string) $value);
+
+        }
+
+        protected function sanitizeCustomUserFields($raw) {
+
+            $default = array('TEXT' => array(), 'SELECT' => array(), 'CHECK' => array(), 'RADIO' => array(), 'TEXTAREA' => array());
+            if (!is_string($raw) || $raw === '') {
+
+                return $default;
+
+            }
+
+            $decoded = json_decode(wp_unslash($raw), true);
+            if (!is_array($decoded)) {
+
+                return $default;
+
+            }
+
+            $sanitized = $default;
+            foreach ($default as $fieldType => $emptyList) {
+
+                if (isset($decoded[$fieldType]) && is_array($decoded[$fieldType])) {
+
+                    $sanitized[$fieldType] = $this->sanitizeCustomUserFieldValue($decoded[$fieldType], $fieldType === 'TEXTAREA');
+
+                }
+
+            }
+
+            return $sanitized;
+
+        }
         
         public function createUser($administrator = 0, $accountKey = null) {
         	
@@ -613,7 +669,6 @@
 				$result = $this->verifyGoogleReCaptchaToken($_POST['googleReCaptchaToken']);
 				if ($result['status'] === false) {
 					
-					$this->cancelPayment();
 					$result['status'] = 'error';
 					return $result;
 					
@@ -627,7 +682,6 @@
 				$result = $this->verifyHCaptcha($_POST['hCaptcha']);
 				if ($result['status'] === false) {
 					
-					$this->cancelPayment();
 					$result['status'] = 'error';
 					return $result;
 					
@@ -694,13 +748,7 @@
 					
 				}
 				
-				$customUserFields = array('TEXT' => array(), 'SELECT' => array(), 'CHECK' => array(), 'RADIO' => array(), 'TEXTAREA' => array());
-				if (isset($_POST['customUserFields']) === true) {
-					
-					$customUserFields = json_decode(sanitize_text_field( stripslashes($_POST['customUserFields']) ), true);
-					
-				}
-				
+				$customUserFields = $this->sanitizeCustomUserFields(isset($_POST['customUserFields']) ? $_POST['customUserFields'] : '');
 				update_user_meta($user_id, 'show_admin_bar_front', 'false');
 				$hash = wp_hash(sanitize_text_field($s_user_email).sanitize_text_field($s_user_login).date('U'));
 				$response['user_id'] = $user_id;
@@ -776,6 +824,17 @@
 					$response['message'] = __('Registration confirmation will be emailed to you.', 'booking-package');
 					
 				}
+				
+				$this->sendUserNotificationEmail(
+					'registered', 
+					array(
+						'user_id' => $user_id,
+						'user_login' => $s_user_login,
+						'user_email' => $s_user_email,
+						'profile' => $customUserFields,
+					), 
+					$accountKey
+				);
 				
 				do_action('booking_package_created_user', $response);
 				
@@ -969,13 +1028,7 @@
 				
 			} else {
 				
-				$customUserFields = array('TEXT' => array(), 'SELECT' => array(), 'CHECK' => array(), 'RADIO' => array(), 'TEXTAREA' => array());
-				if (isset($_POST['customUserFields']) === true) {
-					
-					$customUserFields = json_decode(sanitize_text_field( stripslashes($_POST['customUserFields']) ), true);
-					
-				}
-				
+				$customUserFields = $this->sanitizeCustomUserFields(isset($_POST['customUserFields']) ? $_POST['customUserFields'] : '');
 				$login = 0;
 				$status = 1;
 				$hash = 0;
@@ -1058,6 +1111,17 @@
 					
 					$response['status'] = 'success';
 					$response['login'] = $status;
+
+					$this->sendUserNotificationEmail(
+						'updated', 
+						array(
+							'user_id' => $userId,
+							'user_login' => sanitize_text_field($_POST['user_login']),
+							'user_email' => $user_email,
+							'profile' => $customUserFields,
+						), 
+						$accountKey
+					);
 					
 					do_action('booking_package_updated_user', array('user_id' => $userId, 'user_login' => $_POST['user_login']));
 					
@@ -1072,6 +1136,7 @@
         public function update_profile($userId, $email, $status, $customUserFields, $hash = null){
         	
         	global $wpdb;
+			$bool = false;
         	$table_name = $wpdb->prefix . "booking_package_users";
 			try {
 				
@@ -1083,7 +1148,7 @@
 						'email' => sanitize_text_field($email), 
 						'status' => $status,
 						'user_activation_key' => $hash,
-						'profile' => sanitize_text_field( json_encode($customUserFields) ), 
+						'profile' => wp_json_encode($customUserFields), 
 					),
 					array('key' => intval($userId)),
 					array('%s', '%d', '%s', '%s'),
@@ -1442,11 +1507,11 @@
 			
         }
         
-        public function login($userId, $statusCheck = true) {
+        public function login($userId, $statusCheck = true, $allowDisabledMemberLookup = false) {
 			
 			$setting = new booking_package_setting($this->prefix, $this->pluginName);
 			$memberSetting = $setting->getMemberSetting();
-			if (intval($memberSetting['function_for_member']['value']) !== 1) {
+			if (intval($memberSetting['function_for_member']['value']) !== 1 && $allowDisabledMemberLookup !== true) {
 				
 				return 0;
 				
@@ -1530,13 +1595,7 @@
 			}
 			
 			global $wpdb;
-			$customUserFields = array('TEXT' => array(), 'SELECT' => array(), 'CHECK' => array(), 'RADIO' => array(), 'TEXTAREA' => array());
-			if (isset($_POST['customUserFields']) === true) {
-				
-				$customUserFields = json_decode(sanitize_text_field( stripslashes($_POST['customUserFields']) ), true);
-				
-			}
-			
+			$customUserFields = $this->sanitizeCustomUserFields(isset($_POST['customUserFields']) ? $_POST['customUserFields'] : '');
 			$table_name = $wpdb->prefix . "booking_package_users";
 			$wpdb->insert(
 				$table_name, 
@@ -1549,7 +1608,7 @@
 					'email' => sanitize_text_field($email),
 					'value' => json_encode(array()),
 					'user_activation_key' => $hash,
-					'profile' => sanitize_text_field( json_encode($customUserFields) ),
+					'profile' => wp_json_encode($customUserFields),
 				), 
 				array('%d', '%d', '%s', '%s', '%s', '%s', '%s', '%s', '%s')
 			);
@@ -1589,7 +1648,7 @@
         	
         }
         
-        public function get_user($userId = null, $statusCheck = true){
+        public function get_user($userId = null, $statusCheck = true, $allowDisabledMemberLookup = false) {
 			
 			$pluginName = $this->pluginName;
 			$reality = false;
@@ -1675,7 +1734,7 @@
 				}**/
 				
 				$user = get_user_by('id', intval($userId));
-				$value = $this->login($userId, $statusCheck);
+				$value = $this->login($userId, $statusCheck, $allowDisabledMemberLookup);
 				if ($bool === true && !is_int($value) && is_array($value)) {
 					
 					$reality = true;
@@ -1807,7 +1866,6 @@
 			$result = $this->verifyGoogleReCaptchaToken($_POST['googleReCaptchaToken']);
 			if ($result['status'] === false) {
 				
-				$this->cancelPayment();
 				$result['status'] = 'error';
 				return $result;
 				
@@ -1821,7 +1879,6 @@
 			$result = $this->verifyHCaptcha($_POST['hCaptcha']);
 			if ($result['status'] === false) {
 				
-				$this->cancelPayment();
 				$result['status'] = 'error';
 				return $result;
 				
@@ -1974,14 +2031,41 @@
 				
 			}
 			
+			// Line: 2016〜2025
 			if ($reality === true) {
-				
+
+				$deletedUserObj = get_userdata($userId);
+				$deletedProfile = array();
+				global $wpdb;
+				$userTable = $wpdb->prefix . 'booking_package_users';
+				$deletedRow = $wpdb->get_row($wpdb->prepare("SELECT `profile` FROM `" . $userTable . "` WHERE `key` = %d;", array(intval($userId))), ARRAY_A);
+				if (is_array($deletedRow) && !empty($deletedRow['profile'])) {
+
+					$decodedProfile = json_decode($deletedRow['profile'], true);
+					if (is_array($decodedProfile)) {
+
+						$deletedProfile = $decodedProfile;
+
+					}
+
+				}
+
 				$response = array("status" => "success", "userId" => $userId);
 				if (wp_delete_user($userId) === true) {
-					
+
 					$this->deleteForPluginUser($userId);
+					if ($deletedUserObj instanceof WP_User) {
+
+						$this->sendUserNotificationEmail('deleted', array(
+							'user_id' => $userId,
+							'user_login' => $deletedUserObj->user_login,
+							'user_email' => $deletedUserObj->user_email,
+							'profile' => $deletedProfile,
+						), null);
+
+					}
 					return $response;
-					
+
 				}
 				
 				$response['status'] = "error";
@@ -3758,6 +3842,7 @@
         public function updateCalendarAccount(){
 			
 			$deleteSchedules = false;
+			$bool = false;
 			$postList = array('cost' => 0, 'numberOfRoomsAvailable' => 1, 'numberOfPeopleInRoom' => 2, 'includeChildrenInRoom' => 0);
 			foreach ((array) $postList as $key => $value) {
 				
@@ -4009,23 +4094,31 @@
         
         public function updateAccountFunction($accountKey, $name, $value) {
         	
-        	$date = date('U');
+        	$allowedColumns = array(
+				'couponsBool',
+				'guestsBool',
+				'courseBool',
+				'customizeLabelsBool',
+				'customizeButtonsBool',
+				'customizeLayoutsBool',
+			);
+			$columnName = trim((string) wp_unslash($name));
+			if (!in_array($columnName, $allowedColumns, true)) {
+				return $this->getCalendarAccountListData();
+			}
+
+			$date = date('U');
 			global $wpdb;
 			$table_name = $wpdb->prefix . "booking_package_calendar_accounts";
 			try {
-				
+
 				$wpdb->query("START TRANSACTION");
 				#$wpdb->query("LOCK TABLES `" . $table_name . "` WRITE");
 				$bool = $wpdb->update(
 					$table_name,
-					array(
-						sanitize_text_field($name) => intval($value),
-						'uploadDate' => date('U'),
-					),
+					array($columnName => intval($value), 'uploadDate' => date('U'),),
 					array('key' => intval($accountKey)),
-					array(
-						'%d', '%d'
-					),
+					array('%d', '%d'),
 					array('%d')
 				);
 				
@@ -4607,10 +4700,7 @@
 			if ($accountKey != false && isset($_POST['json'])) {
 				
 				global $wpdb;
-				/**
-				$timezone = get_option('timezone_string');
-				date_default_timezone_set($timezone);
-				**/
+				$jsonList = array();
 				$updateDate = date('U');
 				$account = $this->getCalendarAccount($accountKey);
             	$table_name = $wpdb->prefix . "booking_package_schedules";
@@ -5614,7 +5704,6 @@
 									
 								}
 								
-								// 1対応：新規枠の公開日時は指定値、未指定時は既存枠から引き継ぎ
 								$targetPublishingDate = ($updatePublishingDate === true) ? intval($publishingDate) : 0;
 								if ($updatePublishingDate === false) {
 									$existSlot = $wpdb->get_row($wpdb->prepare("SELECT `publishingDate` FROM `".$wpdb->prefix."booking_package_schedules` WHERE `accountKey` = %d AND `year` = %d AND `month` = %d AND `day` = %d AND `status` = 'open' LIMIT 1;", array(intval($accountKey), intval($_POST['year']), intval($_POST['month']), intval($_POST['day']))), ARRAY_A);
@@ -5651,7 +5740,6 @@
 									
 								} else {
 									
-									// 2A対応：同一時刻の枠が既に存在する場合は追加せずスキップ（SELECT文の誤追加を防止）
 									$updateBool = false;
 									
 								}
@@ -7645,6 +7733,7 @@
 			$bookingIDs = array();
 			$original_timezone = null;
 			$sameStartTimeCount = 0;
+			$dayCount = 0;
 			$isOverlappedOtherStartTime = false;
 			$table_name =$wpdb->prefix . "booking_package_booked_customers";
 			
@@ -7670,8 +7759,7 @@
 				$bookedServices = $this->getBookedServices(array(), $dayStart - 86400, $dayEnd + 86400, $accountKey, $accountCalendarKey);
 				$dayData = (!empty($bookedServices) && isset($bookedServices[$dayKey])) ? $bookedServices[$dayKey] : array();
 				
-				$selectedService =$servicesDetails['object'][0];
-				$targetServiceKey = intval($selectedService['key']);
+				$targetServiceKey = intval($requestService['key']);
 				
 				if ($requestService['stopServiceForDayOfTimes'] == 'timeSlot') {
 					
@@ -8257,6 +8345,10 @@
 				
 			}
 			
+			if ($type === 'update' && isset($accommodationDetails['checkOut']) && $jsonList === array()) {
+				return $accommodationDetails;
+			}
+
 			if (isset($jsonList['applicantCount'])) {
 				
 				$accommodationDetails['applicantCount'] = intval($jsonList['applicantCount']);
@@ -8494,12 +8586,53 @@
 				
 			}
 			
-			if ( $type == 'book' && intval($calendarAccount['guestsBool']) == 1 && count($jsonList['rooms']) !== intval($applicantCount) || ($type == 'book' && intval($calendarAccount['multipleRooms']) === 0 && intval($applicantCount) > 1) ) {
-				
-				return array("status" => "error", "message" => __("Invalid number of rooms.", 'booking-package'));
-				
+			$policy = $calendarAccount;
+			$countGuests = false;
+			$requiredGuests = array();
+			$requiredOptions = array();
+			$guestRows = array();
+			$optionRows = array();
+			if ($type === 'book') {
+				if (intval($originCalendarKey) !== intval($calendarAccountKey)) {
+					$policy = $this->getCalendarAccount($originCalendarKey);
+				}
+				if (!$policy) {
+					return array('status' => 'error', 'message' => __('Invalid booking data.', 'booking-package'));
+				}
+				$table = $wpdb->prefix . 'booking_package_guests';
+				$rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM `$table` WHERE accountKey = %d AND active = 'true'", $originCalendarKey), ARRAY_A);
+				if ($wpdb->last_error !== '') {
+					return array('status' => 'error', 'message' => __('Invalid booking data.', 'booking-package'));
+				}
+				$countGuests = (intval($policy['guestsBool']) === 1 && count($rows) > 0);
+				foreach ($rows as $row) {
+					$guest = $setting->verifyGuest($row, $policy['isExtensionsValid'], 1);
+					$guestRows[$row['key']] = $guest;
+					if ($countGuests && intval($guest['required']) === 1) {
+						$requiredGuests[$row['key']] = true;
+					}
+				}
+				$table = $wpdb->prefix . 'booking_package_hotel_options';
+				$rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM `$table` WHERE accountKey = %d AND active = 'true'", $originCalendarKey), ARRAY_A);
+				if ($wpdb->last_error !== '') {
+					return array('status' => 'error', 'message' => __('Invalid booking data.', 'booking-package'));
+				}
+				foreach ($rows as $row) {
+					$option = $setting->verifyOptionForHotel($row, $policy['isExtensionsValid']);
+					if ($option['active'] !== 'true') {
+						continue;
+					}
+					$optionRows[$row['key']] = $option;
+					if (intval($option['required']) === 1) {
+						$requiredOptions[$row['key']] = true;
+					}
+				}
+				if ((($countGuests || $requiredOptions || $jsonList['rooms']) && count($jsonList['rooms']) !== intval($applicantCount))
+					|| (intval($policy['multipleRooms']) === 0 && intval($applicantCount) > 1)) {
+					return array('status' => 'error', 'message' => __('Invalid number of rooms.', 'booking-package'));
+				}
 			}
-			
+
 			if (count($jsonList['rooms']) != 0) {
 				
 				$additionalFee = 0;
@@ -8513,8 +8646,14 @@
 					$roomPersonAmount = 0;
 					$roomOptionsAmount = 0;
 					/** guests **/
-					$table_name =$wpdb->prefix . "booking_package_guests";
-					$selectedGuests = (isset($room['guests']) && is_array($room['guests'])) ? $room['guests'] : array();$guestsDetails = array();
+					if (!is_array($room)) {
+						return array('status' => 'error', 'message' => __('Invalid booking data.', 'booking-package'));
+					}
+					$selectedGuests = (isset($room['guests']) && is_array($room['guests'])) ? $room['guests'] : array();
+					$optionsList = (isset($room['options']) && is_array($room['options'])) ? $room['options'] : array();
+					if (array_diff_key($requiredGuests, $selectedGuests) || array_diff_key($requiredOptions, $optionsList)) {
+						return array('status' => 'error', 'message' => __('Invalid booking data.', 'booking-package'));
+					}
 					foreach ((array) $selectedGuests as $key => $value) {
 						
 						$guests_row = array();
@@ -8523,18 +8662,10 @@
 						$selected = false;
 						if ($type == 'book') {
 							
-							$guestSql =$wpdb->prepare(
-								"SELECT * FROM `" . $table_name . "` WHERE `key` = %d AND `accountKey` = %d;", 
-								array(intval($key), intval($originCalendarKey))
-							);
-							$guests_row = $wpdb->get_row($guestSql, ARRAY_A);
-							if (is_null($guests_row)) {
-								
-								return array("status" => "error", "message" => __("Invalid booking data.", 'booking-package'));
-								
+							if (!isset($guestRows[$key])) {
+								return array('status' => 'error', 'message' => __('Invalid booking data.', 'booking-package'));
 							}
-							
-							$guests_row = $setting->verifyGuest($guests_row, $calendarAccount['isExtensionsValid'], 1);
+							$guests_row = $guestRows[$key];
 							$guestsArray = json_decode($guests_row['json'], true);
 							
 						} else if ($type == 'update') {
@@ -8567,6 +8698,9 @@
 									
 								}
 								
+								if (isset($requiredGuests[$key]) && intval($guestsArray[$i]['number']) < 1) {
+									return array('status' => 'error', 'message' => __('Invalid booking data.', 'booking-package'));
+								}
 								$selected = true;
 								$guestsArray[$i]['selected'] = 1;
 								$person += intval($guestsArray[$i]['number']);
@@ -8610,37 +8744,30 @@
 						
 					}
 					
+					if ($countGuests) {
+						$occupancy = $adultInRoom + (intval($policy['includeChildrenInRoom']) === 1 ? $childrenInRoom : 0);
+						if ($occupancy < 1 || $occupancy > intval($policy['numberOfPeopleInRoom'])) {
+							return array('status' => 'error', 'message' => __('Invalid booking data.', 'booking-package'));
+						}
+					}
 					$room['personAmount'] =$roomPersonAmount;
 					$personAmount +=$roomPersonAmount;
 					/** guests **/
 					
 					/** options **/
 					
-					$table_name =$wpdb->prefix . "booking_package_hotel_options";
 					$totalNumberOfOptions = 0;
-					$optionsList = (isset($room['options']) && is_array($room['options'])) ? $room['options'] : array();
 					foreach ((array) $optionsList as $key => $value) {
 						
 						$selected = false;
+						$options = array();
+						$optionsArray = array();
 						if ($type == 'book') {
 							
-							$optionSql =$wpdb->prepare(
-								"SELECT * FROM `" . $table_name . "` WHERE `key` = %d AND `accountKey` = %d;", 
-								array(intval($key), intval($originCalendarKey))
-							);
-							$options = $wpdb->get_row($optionSql, ARRAY_A);
-							if (is_null($options)) {
-								
-								return array("status" => "error", "message" => __("Invalid booking data.", 'booking-package'));
-								
+							if (!isset($optionRows[$key])) {
+								return array('status' => 'error', 'message' => __('Invalid booking data.', 'booking-package'));
 							}
-							
-							$options = $setting->verifyOptionForHotel($options, $calendarAccount['isExtensionsValid']);
-							if ($options['active'] == 'false') {
-								
-								continue;
-								
-							}
+							$options = $optionRows[$key];
 							$options = $setting->getTranslateOption($options, intval($originCalendarKey));
 							$optionsArray = json_decode($options['json'], true);
 							
@@ -9213,7 +9340,7 @@
 							$taxValue = floor($taxValue);
 							
 						}
-						$tax['taxValue'] = $taxValue;
+						$tax['taxValue'] = intval(floor($taxValue));
 						
 					} else {
 						
@@ -9232,7 +9359,7 @@
 							$taxValue = floor($taxValue);
 							
 						}
-						$tax['taxValue'] = $taxValue;
+						$tax['taxValue'] = intval(floor($taxValue));
 						
 					} else if ($tax['type'] === 'surcharge') {
 						
@@ -9254,13 +9381,13 @@
 		}
 		
 		public function intentForStripe() {
-			
+
 			if (has_filter('booking_package_schedule_intent_stripe')) {
-                
-                return apply_filters('booking_package_schedule_intent_stripe', array('status' => false));
-                
-            }
-			
+				
+				return apply_filters('booking_package_schedule_intent_stripe', array('status' => false));
+				
+			}
+
 			global $wpdb;
 			$verifyAmount = $this->getVerifyAmountForStripePayments($_POST['amount']);
 			if ($verifyAmount !== false && $verifyAmount !== 0) {
@@ -9269,22 +9396,27 @@
 				$secret_key = get_option($this->prefix . "stripe_secret_key", null);
 				$creditCard = new booking_package_CreditCard($this->pluginName, $this->prefix);
 				$response = $creditCard->intentForStripe($secret_key, $verifyAmount, $currency);
+				if (is_array($response) && !empty($response['id']) && preg_match('/^[A-Za-z0-9_-]+$/', (string) $response['id'])) {
+					
+					set_transient($this->prefix . 'pi_' . md5((string) $response['id']), 1, 2 * HOUR_IN_SECONDS);
+					
+				}
+				
 				return $response;
 				
 			}
-			
+
 			return array('status' => false);
-			
 		}
 		
 		public function intentForStripeExpressCheckout() {
-			
+
 			if (has_filter('booking_package_schedule_intent_stripe_express_checkout')) {
-                
-                return apply_filters('booking_package_schedule_intent_stripe_express_checkout', array('status' => false));
-                
-            }
-			
+				
+				return apply_filters('booking_package_schedule_intent_stripe_express_checkout', array('status' => false));
+				
+			}
+
 			global $wpdb;
 			$verifyAmount = $this->getVerifyAmountForStripePayments($_POST['amount']);
 			if ($verifyAmount !== false && $verifyAmount !== 0) {
@@ -9293,22 +9425,27 @@
 				$secret_key = get_option($this->prefix . "stripe_secret_key", null);
 				$creditCard = new booking_package_CreditCard($this->pluginName, $this->prefix);
 				$response = $creditCard->intentForStripeExpressCheckout($secret_key, $verifyAmount, $currency);
+				if (is_array($response) && !empty($response['id']) && preg_match('/^[A-Za-z0-9_-]+$/', (string) $response['id'])) {
+					
+					set_transient($this->prefix . 'pi_' . md5((string) $response['id']), 1, 2 * HOUR_IN_SECONDS);
+					
+				}
+				
 				return $response;
 				
 			}
-			
+
 			return array('status' => false);
-			
 		}
-		
+
 		public function intentForStripePayPay() {
-			
+
 			if (has_filter('booking_package_schedule_intent_stripe_paypay')) {
-                
-                return apply_filters('booking_package_schedule_intent_stripe_paypay', array('status' => false));
-                
-            }
-			
+				
+				return apply_filters('booking_package_schedule_intent_stripe_paypay', array('status' => false));
+				
+			}
+
 			global $wpdb;
 			$verifyAmount = $this->getVerifyAmountForStripePayments($_POST['amount']);
 			if ($verifyAmount !== false && $verifyAmount !== 0) {
@@ -9317,22 +9454,27 @@
 				$secret_key = get_option($this->prefix . "stripe_secret_key", null);
 				$creditCard = new booking_package_CreditCard($this->pluginName, $this->prefix);
 				$response = $creditCard->intentForStripePayPay($secret_key, $verifyAmount, $currency);
+				if (is_array($response) && !empty($response['id']) && preg_match('/^[A-Za-z0-9_-]+$/', (string) $response['id'])) {
+					
+					set_transient($this->prefix . 'pi_' . md5((string) $response['id']), 1, 2 * HOUR_IN_SECONDS);
+					
+				}
+				
 				return $response;
 				
 			}
-			
+
 			return array('status' => false);
-			
 		}
-		
+
 		public function intentForStripeKonbini() {
-			
+
 			if (has_filter('booking_package_schedule_intent_stripe_konbini')) {
-                
-                return apply_filters('booking_package_schedule_intent_stripe_konbini', array('status' => false));
-                
-            }
-			
+				
+				return apply_filters('booking_package_schedule_intent_stripe_konbini', array('status' => false));
+				
+			}
+
 			global $wpdb;
 			$verifyAmount = $this->getVerifyAmountForStripePayments($_POST['amount']);
 			if ($verifyAmount !== false && $verifyAmount !== 0) {
@@ -9342,12 +9484,17 @@
 				$expiresDate = date('U') + (intval(get_option($this->prefix . "stripe_konbini_expiration_date", 1440)) * 60);
 				$creditCard = new booking_package_CreditCard($this->pluginName, $this->prefix);
 				$response = $creditCard->intentForStripeKonbini($secret_key, $verifyAmount, $currency, $expiresDate);
+				if (is_array($response) && !empty($response['id']) && preg_match('/^[A-Za-z0-9_-]+$/', (string) $response['id'])) {
+					
+					set_transient($this->prefix . 'pi_' . md5((string) $response['id']), 1, 2 * HOUR_IN_SECONDS);
+					
+				}
+				
 				return $response;
 				
 			}
-			
+
 			return array('status' => false);
-			
 		}
 		
 		public function getVerifyAmountForStripePayments($amount) {
@@ -10344,6 +10491,7 @@
 				
 			}
 			
+			$lastID = 0;
 			$service = null;
 			$coupon = null;
 			$maintenanceTime = 0;
@@ -11117,6 +11265,12 @@
 						}
 						
 						$status = $this->getStatus();
+						if (isset($stripe_konbini) && intval($stripe_konbini) === 1 && isset($payResponse) && is_array($payResponse) && isset($payResponse['status']) && $payResponse['status'] === 'requires_action') {
+							
+							$status = 'pending';
+							
+						}
+						
 						$privateResponse = $this->insertPrivateData( $sendDate, $_POST['permission'], $status, $_POST['timeKey'], $scheduleUnixTime, $scheduleTitle, $scheduleCost, $services, $form, $emails, $currency, $selected_pay_type, $cardToken, $accountKey, $permalink, $preparation, $taxes, $responseGuests, $coupon, $administrator, $applicantCount );
 						$lastID = $privateResponse['lastID'];
 						
@@ -11326,26 +11480,34 @@
 		}
 		
 		public function cancelPayment() {
-			
+
 			if (isset($_POST['payType']) && $_POST['payType'] == 'stripe' && !empty($_POST['payToken'])) {
-				
-				$sanitizedToken = sanitize_text_field(trim($_POST['payToken']));
-				if ($this->isPayTokenUsed($sanitizedToken) === true) {
+
+				$sanitizedToken = sanitize_text_field(trim((string) wp_unslash($_POST['payToken'])));
+				if (!preg_match('/^[A-Za-z0-9_-]+$/', $sanitizedToken) || $this->isPayTokenUsed($sanitizedToken) === true) {
 					
 					return;
 					
 				}
-				
-				$creditCard = new booking_package_CreditCard($this->pluginName, $this->prefix);
-				$secret_key = get_option($this->prefix."stripe_secret_key", null);
-				if (empty($secret_key) === false) {
+
+				$transientKey = $this->prefix . 'pi_' . md5($sanitizedToken);
+				if (get_transient($transientKey) === false) {
 					
-					$creditCard->cancelStripe(0, $secret_key, $sanitizedToken);
+					return;
 					
 				}
-				
+
+				$creditCard = new booking_package_CreditCard($this->pluginName, $this->prefix);
+				$secret_key = get_option($this->prefix . "stripe_secret_key", null);
+				if (empty($secret_key) === false) {
+					
+					$creditCard->cancelStripe(0, $secret_key, $sanitizedToken, false);
+					delete_transient($transientKey);
+					
+				}
+
 			}
-			
+
 		}
 		
 		public function getCancellationUri($permalink, $id, $token) {
@@ -11458,9 +11620,15 @@
 			for ($guestKey = 0; $guestKey < count($selectedGuests); $guestKey++) {
 				
 				$selectedGuest = $selectedGuests[$guestKey];
+				$current_guest_key = null;
 				if (isset($selectedGuest['key'])) {
 					
 					$current_guest_key = intval($selectedGuest['key']);
+					
+				} else {
+					
+					$response['message'] = "The specified guest was not found.";
+					return $response;
 					
 				}
 				
@@ -11702,6 +11870,12 @@
 				
 				if ($verifyServices === true) {
 				
+					if (!is_array($jsonList) || empty($jsonList)) {
+						
+						return array('status' => false, 'message' => 'Invalid service.');
+						
+					}
+				
 					if (intval($calendarAccount['hasMultipleServices']) === 0 && count($jsonList) > 1) {
 						
 						return array('status' => false, 'message' => 'Multiple services cannot be selected.');
@@ -11789,6 +11963,8 @@
 							$jsonList[$i]['cost_4'] = intval($verify_service['cost_4']);
 							$jsonList[$i]['cost_5'] = intval($verify_service['cost_5']);
 							$jsonList[$i]['cost_6'] = intval($verify_service['cost_6']);
+							$jsonList[$i]['service'] = 1;
+							$jsonList[$i]['selected'] = 1;
 							/**
 							$jsonList[$i]['selectOptions'] = intval($verify_service['selectOptions']);
 							$jsonList[$i]['timeToProvide'] = $verify_service['timeToProvide'];
@@ -11875,7 +12051,7 @@
 										$is_opt_selected = (isset($selectedOptionsList[$j]['selected']) && intval($selectedOptionsList[$j]['selected']) === 1);
 										if (isset($verify_options[$j]['required']) && intval($verify_options[$j]['required']) === 1 && !$is_opt_selected) {
 											
-											return array('status' => false, 'message' => 'Invalid options.');
+											return false;
 											
 										}
 										
@@ -12302,10 +12478,14 @@
 				
 			} else if ($administrator === true && isset($request_user_id)) {
 				
-				$user = $this->get_user(intval($request_user_id), false);
-				$user = $user['user'];
-				$user_id = intval($user['current_member_id']);
-				$user_login = $user['user_login'];
+				$user = $this->get_user(intval($request_user_id), false, true);
+				if (intval($user['status']) === 1) {
+					
+					$user = $user['user'];
+					$user_id = intval($user['current_member_id']);
+					$user_login = $user['user_login'];
+					
+				}
 				
 			}
 			
@@ -12620,8 +12800,8 @@
     		return $response;
     		
     	}
-    	
-		public function deleteBookingData($deleteKey = false, $accountKey = 1, $sendGC = true, $deleteVisitorDetails = true, $sendEmail = 1){
+		
+		public function deleteBookingData($deleteKey = false, $accountKey = 1, $sendGC = true, $deleteVisitorDetails = true, $sendEmail = 1, $forceRelease = false){
 			
 			global $wpdb;
 			$accountCalendarKey = $accountKey;
@@ -12677,7 +12857,7 @@
 						
 					}
 					
-					if ($status != 'canceled') {
+					if ($status != 'canceled' || $forceRelease === true) {
 						
 						if ($calendarAccount['type'] == 'hotel') {
 							
@@ -12858,7 +13038,13 @@
 					if ($deleteVisitorDetails === true) {
 						
 						$table_name = $wpdb->prefix . "booking_package_booked_customers";
-						$wpdb->delete($table_name, array('key' => intval($deleteKey)), array('%d'));
+						$deleted = $wpdb->delete($table_name, array('key' => intval($deleteKey)), array('%d'));
+						if ($deleted === false) {
+							
+							error_log(sprintf('[Booking Package] Database error: Failed to delete booking record in table %s (booking_key=%d). DB error: %s', $table_name, intval($deleteKey), $wpdb->last_error));
+							return array('status' => 'error', 'message' => __('Failed to delete booking record.', 'booking-package'));
+							
+						}
 						
 					}
 					
@@ -12901,6 +13087,8 @@
 				
 			}
 			
+			$selectedServices = array();
+			$accommodationDetails = null;
 			$oldScheduleKey = null;
 			$newScheduleKey = null;
 			$bookingID = intval($_POST['updateKey']);
@@ -13475,20 +13663,82 @@
 				return $bookingDetailsOnVisitor;
 				
 			}
+			
     		$myBookingDetails = $bookingDetailsOnVisitor['details'];
 			$previousStatus = isset($myBookingDetails['status']) ? strtolower($myBookingDetails['status']) : '';
-			if (isset($myBookingDetails['status']) && strtolower($myBookingDetails['status']) === 'canceled' && $status !== 'canceled') {
+			if ($previousStatus === 'canceled') {
 				
+				if ($status === 'canceled') {
+					
+					return array('status' => 'error', 'message' => __('This booking has already been canceled.', 'booking-package'));
+					
+				}
 				return array('status' => 'error', 'message' => __('Cannot change the status of a canceled booking.', 'booking-package'));
 				
 			}
 			
-			if ($status == 'canceled') {
+			$table_name = $wpdb->prefix . "booking_package_booked_customers";
+			$row = null;
+			$updatedRows = $wpdb->update(
+				$table_name,
+				array('status' => sanitize_text_field($status)),
+				array('key' => intval($bookedKey), 'status' => $previousStatus),
+				array('%s'),
+				array('%d', '%s')
+			);
+			
+			if ($updatedRows === false) {
+				
+				error_log(sprintf('[Booking Package] Database error: Failed to update booking status in table %s (booking_key=%d, status=%s). DB error: %s', $table_name, intval($bookedKey), sanitize_text_field($status), $wpdb->last_error));
+				return array('status' => 'error', 'message' => __('Failed to update booking status.', 'booking-package'));
+				
+			}
+			
+			if ($updatedRows === 0) {
+				
+				$row = $this->getCustomer($bookedKey, null);
+				$currentStatus = (is_array($row) && isset($row['status'])) ? strtolower($row['status']) : null;
+				if ($status === 'canceled') {
+					
+					if ($currentStatus === 'canceled') {
+						
+						return array('status' => 'error', 'message' => __('This booking has already been canceled.', 'booking-package'));
+						
+					}
+					return array('status' => 'error', 'message' => __('Failed to update booking status.', 'booking-package'));
+					
+				}
+				
+				if ($currentStatus !== $status) {
+					
+					return array('status' => 'error', 'message' => __('Failed to update booking status.', 'booking-package'));
+					
+				}
+				
+				$sendEmail = 0;
+				
+			}
+			
+			if ($status === 'canceled') {
 				
 				$_POST['sendEmail'] = 0;
-				$deleteResult = $this->deleteBookingData($bookedKey, $myBookingDetails['accountKey'], false, false, 0);
+				$deleteResult = $this->deleteBookingData($bookedKey, $myBookingDetails['accountKey'], false, false, 0, true);
 				if (is_array($deleteResult) && isset($deleteResult['status']) && $deleteResult['status'] === 'error') {
 					
+					$restored = $wpdb->update(
+						$table_name,
+						array('status' => sanitize_text_field($previousStatus)),
+						array('key' => intval($bookedKey), 'status' => 'canceled'),
+						array('%s'),
+						array('%d', '%s')
+					);
+					
+					if ($restored !== 1) {
+						
+						error_log(sprintf('[Booking Package] Database error: Failed to restore booking status in table %s (booking_key=%d, previous_status=%s, affected=%s). DB error: %s', $table_name, intval($bookedKey), $previousStatus, var_export($restored, true), $wpdb->last_error));
+						return array('status' => 'error', 'message' => __('Failed to update booking status.', 'booking-package'));
+						
+					}
 					return $deleteResult;
 					
 				}
@@ -13497,7 +13747,14 @@
 			
 			$options = array();
 			$responseGuests = array();
-			$row = $this->getCustomer($bookedKey, null);
+			$accountKey = intval($myBookingDetails['accountKey']);
+			$services = array();
+			if (is_null($row) === true) {
+				
+				$row = $this->getCustomer($bookedKey, null);
+				
+			}
+			
             if (is_null($row) === false) {
             	
             	$applicantCount = $row['applicantCount'];
@@ -13522,21 +13779,6 @@
 					
 				}
 				
-				$table_name = $wpdb->prefix . "booking_package_booked_customers";
-				$bool = $wpdb->update(
-					$table_name,
-					array('status' => sanitize_text_field($status)),
-					array('key' => intval($bookedKey)),
-					array('%s'),
-					array('%d')
-				);
-				
-				if ($bool === false) {
-					
-					return array('status' => 'error', 'message' => __('Failed to update booking status.', 'booking-package'));
-					
-				}
-            		
             }
             
             $email_id = null;
@@ -13572,7 +13814,11 @@
 			$ressponse['status'] = $status;
 			$ressponse['sendEmail'] = $sendEmail;
 			
-			do_action('booking_package_changed_status', array('id' => intval($bookedKey), 'status' => $status));
+			if ($updatedRows === 1) {
+				
+				do_action('booking_package_changed_status', array('id' => intval($bookedKey), 'status' => $status));
+				
+			}
 			
 			return $ressponse;
 			
@@ -13766,6 +14012,7 @@
 			$rollbackQueries = array();
 			$updateList = array();
 			$error = array();
+			$mode = '';
 			try {
 				
 				$wpdb->query("START TRANSACTION");
@@ -13793,19 +14040,18 @@
 									
 								}
 								
-								array_push($updateArray, array('remainder' => intval($remainder), 'waitingRemainder' => intval($waitingRemainder), 'key' => intval($row['key'])));
+								array_push($updateArray, array(
+									'remainder' => intval($remainder),
+									'waitingRemainder' => intval($waitingRemainder),
+									'prevRemainder' => intval($row['remainder']),
+									'prevWaitingRemainder' => intval($row['waitingRemainder']),
+									'key' => intval($row['key'])
+								));
 								
 							} else {
 								
-								for ($backKey = 0; $backKey < count($rollbackQueries); $backKey++) {
-									
-									$wpdb->query($rollbackQueries[$backKey]);
-									
-								}
-								
 								$error = array('status' => 'error', 'error' => '9503', 'mode' => $mode, 'sql' => $sql, 'message' => __('The remaining slots in the schedules have an issue.', 'booking-package'));
 								throw new Exception(json_encode($error));
-								#break;
 								
 							}
 							
@@ -13816,10 +14062,24 @@
 							
 							$data = $updateArray[$a];
 							$updateSql = $wpdb->prepare(
-								'UPDATE `' . $table_name . '` SET `remainder` = %d, `waitingRemainder` = %d WHERE `key` = %d AND `status` = %s;', 
+								'UPDATE `' . $table_name . '` SET `remainder` = %d, `waitingRemainder` = %d WHERE `key` = %d AND `status` = %s;',
 								array(intval($data['remainder']), intval($data['waitingRemainder']), intval($data['key']), 'open')
 							);
 							$bool = $wpdb->query($updateSql);
+							if ($bool === false) {
+								
+								error_log(sprintf('[Booking Package] Database error: Failed to update remaining slots in table %s (mode=%s, schedule_key=%d). DB error: %s', $table_name, $mode, intval($data['key']), $wpdb->last_error));
+								$error = array('status' => 'error', 'error' => '9504', 'mode' => $mode, 'sql' => $sql, 'message' => __('Failed to update remaining slots.', 'booking-package'));
+								throw new Exception(json_encode($error));
+								
+							}
+							array_push(
+								$rollbackQueries,
+								$wpdb->prepare(
+									'UPDATE `' . $table_name . '` SET `remainder` = %d, `waitingRemainder` = %d WHERE `key` = %d AND `status` = %s;',
+									array(intval($data['prevRemainder']), intval($data['prevWaitingRemainder']), intval($data['key']), 'open')
+								)
+							);
 							array_push($updateSchedule, $bool);
 							
 						}
@@ -13829,6 +14089,7 @@
 						$table_name = $wpdb->prefix . "booking_package_schedules";
 						$sql = $wpdb->prepare($sql, $valueArray);
 						$rows = $wpdb->get_results($sql, ARRAY_A);
+						$updateArray = array();
 						foreach ((array) $rows as $row) {
 							
 							$remainder = intval($row['remainder']) + $applicantCount;
@@ -13836,25 +14097,42 @@
 								
 								$error = array('status' => 'error', 'error' => '9503', 'mode' => $mode, 'sql' => $sql, 'message' => __('The remaining slots in the schedules have an issue.', 'booking-package'), "data" => $row);
 								throw new Exception(json_encode($error));
-								#break;
 								
 							}
 							
+							array_push($updateArray, array(
+								'remainder' => intval($remainder),
+								'prevRemainder' => intval($row['remainder']),
+								'key' => intval($row['key']),
+								'label' => $row['hour'] . ":" . $row['min']
+							));
+							
+						}
+						
+						for ($a = 0; $a < count($updateArray); $a++) {
+							
+							$data = $updateArray[$a];
 							$updateSql = $wpdb->prepare(
-								'UPDATE `' . $table_name . '` SET `remainder` = %d WHERE `key` = %d AND `status` = %s;', 
-								array(intval($remainder), intval($row['key']), 'open')
+								'UPDATE `' . $table_name . '` SET `remainder` = %d WHERE `key` = %d AND `status` = %s;',
+								array(intval($data['remainder']), intval($data['key']), 'open')
 							);
-							$wpdb->query($updateSql);
+							$bool = $wpdb->query($updateSql);
+							if ($bool === false) {
+								
+								error_log(sprintf('[Booking Package] Database error: Failed to update remaining slots in table %s (mode=%s, schedule_key=%d). DB error: %s', $table_name, $mode, intval($data['key']), $wpdb->last_error));
+								$error = array('status' => 'error', 'error' => '9504', 'mode' => $mode, 'sql' => $sql, 'message' => __('Failed to update remaining slots.', 'booking-package'));
+								throw new Exception(json_encode($error));
+								
+							}
 							
 							array_push(
-								$rollbackQueries, 
+								$rollbackQueries,
 								$wpdb->prepare(
-									'UPDATE `' . $table_name . '` SET `remainder` = %d WHERE `key` = %d AND `status` = %s;', 
-									array(intval($row['remainder']), intval($row['key']), 'open')
+									'UPDATE `' . $table_name . '` SET `remainder` = %d WHERE `key` = %d AND `status` = %s;',
+									array(intval($data['prevRemainder']), intval($data['key']), 'open')
 								)
 							);
-							
-							array_push($updateSchedule, $row['hour'].":".$row['min']." ".$remainder);
+							array_push($updateSchedule, $data['label'] . " " . $data['remainder']);
 							
 						}
 						
@@ -13867,6 +14145,16 @@
 				
 			} catch (Exception $e) {
 				
+				for ($backKey = count($rollbackQueries) - 1; $backKey >= 0; $backKey--) {
+					
+					$rollbackResult = $wpdb->query($rollbackQueries[$backKey]);
+					if ($rollbackResult === false) {
+						
+						error_log(sprintf('[Booking Package] Database error: Failed to roll back remaining slots in table %s (mode=%s, step=%d). DB error: %s', $wpdb->prefix . 'booking_package_schedules', $mode, $backKey, $wpdb->last_error));
+						
+					}
+					
+				}
 				$wpdb->query('ROLLBACK');
 				$wpdb->query('UNLOCK TABLES');
 				$error = json_decode($e->getMessage(), true);
@@ -14324,24 +14612,17 @@
 			$cost = intval($cost);
 			if ($this->numberFormatter === true) {
 				
-				$currency_info = $this->currencies[$currency];
-				$digits = $currency_info['ISOdigits'];
-				if ($digits !== 0) {
-					
-					$costString = strval($cost);
-					$cost = substr($costString, 0, -$digits) . '.' . substr($costString, -$digits);
-					
+				$currencyKey = strtolower($currency);
+				$digits = isset($this->currencies[$currencyKey]['ISOdigits']) ? intval($this->currencies[$currencyKey]['ISOdigits']) : 2;
+				if ($digits > 0) {
+
+					$cost = $cost / pow(10, $digits);
+
 				}
-				
+
 				$fmt = new NumberFormatter($this->locale, NumberFormatter::CURRENCY);
-				$cost = $fmt->formatCurrency($cost, $currency);
-				if ($currency === 'jpy') {
-					
-					$cost = preg_replace('/(\.\d{2})/', '', $cost);
-					
-				}
-				
-				return $cost;
+				$fmt->setAttribute(NumberFormatter::FRACTION_DIGITS, $digits);
+				return $fmt->formatCurrency($cost, strtoupper($currencyKey));
 				
 			}
 			
@@ -15021,7 +15302,7 @@
 				
 			}
 			
-			return $amount;
+			return intval($amount);
 			
 		}
 		
@@ -15468,6 +15749,7 @@
 					$detailsListExcludedGuests = array();
 					$detailsListExcludedGuestsAndCosts = array();
 					$detailsList = array();
+					$service = is_string($services) ? $services : '';
 					if (is_array($services)) {
 						
 						foreach ((array) $services as $key => $service) {
@@ -15680,6 +15962,37 @@
 			$response['emailBody'] = $emailBody;
 			$response['servicesDetails'] = $servicesDetails;
 			return $response;
+			
+		}
+
+		protected function sendNotificationMail($type, $bookingID, $role, $to, $subject, $body, $headers, $attachments) {
+			
+			if ($type !== 'booking_reminder_notification') {
+				
+				return wp_mail($to, $subject, $body, $headers, $attachments);
+				
+			}
+			
+			$key = 'booking_package_reminder_accepted_' . intval($bookingID) . '_' . $role;
+			if (get_transient($key) === 'yes') {
+				
+				return true;
+				
+			}
+			
+			if (!wp_mail($to, $subject, $body, $headers, $attachments)) {
+				
+				return false;
+				
+			}
+			
+			if (!set_transient($key, 'yes', 15 * DAY_IN_SECONDS) && get_transient($key) !== 'yes') {
+				
+				error_log('[Booking Package] Failed to record reminder acceptance: ' . $key);
+				
+			}
+			
+			return true;
 			
 		}
 		
@@ -15931,7 +16244,7 @@
 				}
 				
 				if ($enableEmail == 1) {
-					
+					/**
 					if (count($visitorEmail) != 0 && $emailKey == 'visitor') {
 						
 						$sendVisitor = wp_mail($visitorEmail, $emailSubject, $emailBody, $headers, $attachments);
@@ -15942,6 +16255,27 @@
 						if (!empty($to)) {
 							
 							$sendControl = wp_mail($to, $emailSubject, $emailBody, $headers, $attachments);
+							$responseList['sendControl'] = $sendControl;
+							
+						}
+						
+					}
+					*/
+					if (count($visitorEmail) != 0 && $emailKey == 'visitor') {
+						
+						$sendVisitor = $this->sendNotificationMail($email_id, $bookingID, 'visitor', $visitorEmail, $emailSubject, $emailBody, $headers, $attachments);
+						$responseList['sendVisitor'] = $sendVisitor;
+						
+					} else if ($email_id === 'booking_reminder_notification' && $emailKey === 'visitor') {
+						
+						error_log('[Booking Package] Missing reminder recipient for key=' . intval($bookingID));
+						$responseList['sendVisitor'] = false;
+						
+					} else if ($emailKey == 'admin') {
+						
+						if (!empty($to)) {
+							
+							$sendControl = $this->sendNotificationMail($email_id, $bookingID, 'admin', $to, $emailSubject, $emailBody, $headers, $attachments);
 							$responseList['sendControl'] = $sendControl;
 							
 						}
@@ -16097,7 +16431,11 @@
 			}
 			
 			$headers = array("From: ".$from."\r\n", "Return-Path: ".$from."\r\n", "Reply-To: ".$from."\r\n");
-			#$headers = array("From: " . $from . "\r\n", "Reply-To: " . $from . "\r\n");
+			if ($emailFormat === 'html') {
+
+				$headers[] = "Content-Type: text/html; charset=UTF-8\r\n";
+
+			}
 			$responseList = array('body' => $body, 'to' => $to, 'from' => $from, 'sendVisitor' => null, 'headers' => $headers, 'visitorEmail' => null, 'response' => array(), 'params' => array());
 			
 			if (function_exists('mb_language')) {
@@ -16117,6 +16455,126 @@
 			$responseList['sendVisitor'] = $sendVisitor;
 			return $responseList;
 			
+		}
+		
+		protected function sendUserNotificationEmail($eventType, $userData, $accountKey = null) {
+
+			$allowedTypes = array('registered', 'updated', 'deleted');
+			if (!in_array($eventType, $allowedTypes, true)) {
+
+				return false;
+
+			}
+
+			$rawOption = get_option('_' . $this->prefix . 'user_email_' . $eventType, null);
+			if (empty($rawOption)) {
+
+				return false;
+
+			}
+
+			$template = json_decode($rawOption, true);
+			if (!is_array($template) || !isset($template['enable']) || intval($template['enable']) !== 1) {
+
+				return false;
+
+			}
+
+			$format = (isset($template['format']) && $template['format'] === 'html') ? 'html' : 'text';
+			$userEmail = isset($userData['user_email']) ? sanitize_email($userData['user_email']) : '';
+			$replacements = array(
+				'[id]' => isset($userData['user_id']) ? strval(intval($userData['user_id'])) : '',
+				'[user_login]' => isset($userData['user_login']) ? strval($userData['user_login']) : '',
+				'[user_email]' => $userEmail,
+			);
+
+			if (isset($userData['profile']) && is_array($userData['profile'])) {
+
+				foreach ($userData['profile'] as $fieldType => $fields) {
+
+					if (!is_array($fields)) {
+
+						continue;
+
+					}
+					foreach ($fields as $fieldId => $fieldItem) {
+
+						if ($fieldId === 'user_pass') {
+
+							continue;
+
+						}
+						$val = '';
+						if (is_array($fieldItem) && array_key_exists('value', $fieldItem)) {
+
+							$val = is_array($fieldItem['value']) ? implode(', ', $fieldItem['value']) : strval($fieldItem['value']);
+
+						} else if (is_scalar($fieldItem)) {
+
+							$val = strval($fieldItem);
+
+						}
+						$replacements['[' . $fieldId . ']'] = $val;
+
+					}
+
+				}
+
+			}
+
+			$renderText = function($rawText, $isHtml) use ($replacements) {
+
+				$text = html_entity_decode(strval($rawText), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+				foreach ($replacements as $tag => $val) {
+
+					$safeVal = $isHtml ? nl2br(esc_html($val)) : $val;
+					$text = str_replace($tag, $safeVal, $text);
+
+				}
+				return $text;
+
+			};
+
+			$result = array('user' => null, 'admin' => null);
+			$adminTo = null;
+			if (!empty($userEmail) && is_email($userEmail)) {
+
+				$subject = $renderText(isset($template['subject']) ? $template['subject'] : '', false);
+				$content = $renderText(isset($template['content']) ? $template['content'] : '', $format === 'html');
+				$result['user'] = $this->sendMail($userEmail, $subject, $content, $format, $accountKey);
+				if (isset($result['user']['to'])) {
+
+					$adminTo = $result['user']['to'];
+
+				}
+
+			}
+
+			if (isset($template['notifyAdministrator']) && intval($template['notifyAdministrator']) === 1) {
+
+				if (empty($adminTo)) {
+
+					$adminTo = get_option($this->prefix . 'email_to', '');
+					if (empty($adminTo)) {
+
+						$adminTo = get_bloginfo('admin_email');
+
+					}
+
+				}
+
+				if (!empty($adminTo)) {
+
+					$subjectForAdmin = $renderText(isset($template['subjectForAdmin']) ? $template['subjectForAdmin'] : '', false);
+					$contentForAdmin = $renderText(isset($template['contentForAdmin']) ? $template['contentForAdmin'] : '', $format === 'html');
+					$result['admin'] = $this->sendMail($adminTo, $subjectForAdmin, $contentForAdmin, $format, $accountKey);
+
+				}
+
+			}
+
+			return $result;
+
 		}
 		
     	public function changeMaxAccountScheduleDay(){
@@ -16167,7 +16625,8 @@
 				date_default_timezone_set($calendarAccount['timezone']);
 				$current_reminder_notification_time = intval($calendarAccount['bookingReminder']);
 				$reminder_notification_time = apply_filters( 'booking_package_override_reminder_notification_time', $current_reminder_notification_time, intval($calendarAccount['key']) );
-				if ( !is_numeric( $reminder_notification_time ) || $reminder_notification_time < 60 || $reminder_notification_time % 60 !== 0 ) {
+				$max_reminder_minutes = 14 * 1440;
+				if ( !is_numeric( $reminder_notification_time ) || $reminder_notification_time < 60 || $reminder_notification_time > $max_reminder_minutes || $reminder_notification_time % 60 !== 0 ) {
 					
 					$reminder_notification_time = $current_reminder_notification_time;
 					
@@ -16236,7 +16695,7 @@
 							}
 							
 							$email = $this->createEmailMessage($calendarAccount['key'], 'booking_reminder_notification', $bookingKey);
-							$mailFailed = (is_array($email) && array_key_exists('sendVisitor', $email) && $email['sendVisitor'] === false);
+							$mailFailed = !is_array($email) || ($email['sendVisitor'] ?? null) === false || ($email['sendControl'] ?? null) === false;
 							if ($mailFailed) {
 								
 								error_log('[Booking Package] Reminder email delivery failed for key=' . $bookingKey);
@@ -16256,9 +16715,18 @@
 								array('%d'),
 								array('%d')
 							);
+							
 							if ($updated === false) {
 								
 								error_log('[Booking Package] Failed to update bookingReminder for key=' . $bookingKey . ': ' . $wpdb->last_error);
+								
+							} else if ($updated === 1) {
+								
+								foreach (array('visitor', 'admin') as $role) {
+									
+									delete_transient('booking_package_reminder_accepted_' . $bookingKey . '_' . $role);
+									
+								}
 								
 							}
 							

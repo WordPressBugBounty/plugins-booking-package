@@ -6715,7 +6715,7 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
         object._calendar.setClock(object._clock);
         var calendarKey = object._calendar.getDateKey(month, day, year);
         
-        if (parseInt(object._function_for_member) == 1) {
+        if (parseInt(object._function_for_member) == 1 || (object._calendarAccount != null && parseInt(object._calendarAccount['isExtensionsValid']) == 1)) {
             
             var lookForUserIcon = document.createElement('div');
             lookForUserIcon.textContent = 'search';

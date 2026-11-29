@@ -8656,10 +8656,11 @@
         } else {
             
             totalCost -= totalCost - (totalCost * (100 - parseInt(coupon.value)) / 100);
+            totalCost = parseInt(totalCost, 10);
             
         }
         
-        return parseInt(totalCost);
+        return parseInt(totalCost, 10);
         
     }
     

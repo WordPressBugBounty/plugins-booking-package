@@ -2659,7 +2659,7 @@
                 'active' => array('key' => 'active', 'name' => __('Status', 'booking-package'), 'value' => array('Enabled'), 'inputLimit' => 2, 'inputType' => 'CHECK', 'valueList' => array(__('Enabled', 'booking-package')), "class" => ""),
                 'required' => array('key' => 'required', 'name' => __('Required', 'booking-package'), 'value' => array('Enabled'), 'inputLimit' => 1, 'inputType' => 'CHECK', 'valueList' => array(__('Enabled', 'booking-package')), "class" => ""),
                 'type' => array('key' => 'type', 'name' => __('Type', 'booking-package'), 'value' => 'TEXT', 'inputLimit' => 1, 'inputType' => 'SELECT', 'valueList' => array('TEXT' => 'TEXT', 'SELECT' => 'SELECT', 'CHECK' => 'CHECK', 'RADIO' => 'RADIO', 'TEXTAREA' => 'TEXTAREA'), "class" => ""),
-                'options' => array('key' => 'options', 'name' => __('Options', 'booking-package'), 'value' => array(''), 'inputLimit' => 2, 'inputType' => 'OPTION', 'format' => 'array', "class" => "", "options" => array("name" => "text"), 'format' => 'jsonString', 'optionsType' => array(array("type" => "TEXT", "value" => "", "target" => "both"))),
+                'options' => array('key' => 'options', 'name' => __('Options', 'booking-package'), 'value' => array(''), 'inputLimit' => 2, 'inputType' => 'OPTION', "class" => "", "options" => array("name" => "text"), 'format' => 'jsonString', 'optionsType' => array(array("type" => "TEXT", "value" => "", "target" => "both"))),
             );
             
             foreach ($input as $key => $value) {
@@ -2701,7 +2701,7 @@
                 'isAutocomplete' => array('key' => 'isAutocomplete', 'name' => __('Save User Input Values', 'booking-package'), 'value' => 'false', 'inputLimit' => 1, 'inputType' => 'RADIO', 'valueList' => array('true' => __('Yes', 'booking-package'), 'false' => __('No', 'booking-package')), "class" => ""),
                 'targetCustomers' => array('key' => 'targetCustomers', 'name' => __('Target', 'booking-package'), 'value' => 'customers', 'inputLimit' => 1, 'inputType' => 'RADIO', 'valueList' => array('customersAndUsers' => __('Customers and Users', 'booking-package'), 'visitors' => __('Customers', 'booking-package'), 'users' => __('Users', 'booking-package')), "class" => ""),
                 'type' => array('key' => 'type', 'name' => __('Type', 'booking-package'), 'value' => 'TEXT', 'inputLimit' => 1, 'inputType' => 'SELECT', 'valueList' => array('TEXT' => 'TEXT', 'SELECT' => 'SELECT', 'CHECK' => 'CHECK', 'RADIO' => 'RADIO', 'TEXTAREA' => 'TEXTAREA'), "class" => ""),
-                'options' => array('key' => 'options', 'name' => __('Options', 'booking-package'), 'value' => '', 'inputLimit' => 2, 'inputType' => 'OPTION', 'format' => 'array', "class" => "", "options" => array("name" => "text"), 'format' => 'jsonString', 'optionsType' => array(array("type" => "TEXT", "value" => "", "target" => "both")), 'filterHookKey' => 'dynamicTextModification'),
+                'options' => array('key' => 'options', 'name' => __('Options', 'booking-package'), 'value' => '', 'inputLimit' => 2, 'inputType' => 'OPTION', "class" => "", "options" => array("name" => "text"), 'format' => 'jsonString', 'optionsType' => array(array("type" => "TEXT", "value" => "", "target" => "both")), 'filterHookKey' => 'dynamicTextModification'),
             );
             
             if ($this->messagingApp === 0) {
@@ -2896,8 +2896,7 @@
                 'user_login' => array('id' => 'user_login', 'active' => 'true', 'name' => 'Username', 'value' => '', 'isName' => 'true', 'options' => array(), 'description' => '', 'placeholder' => '', 'uri' => '', 'required' => 'true', 'type' => 'TEXT'),
                 'user_email' => array('id' => 'user_email', 'active' => 'true', 'name' => 'Email', 'value' => '', 'isName' => 'true', 'options' => array(), 'description' => '', 'placeholder' => '', 'uri' => '', 'required' => 'true', 'type' => 'TEXT'),
                 'user_pass' => array('id' => 'user_pass', 'active' => 'true', 'name' => 'Password', 'value' => '', 'isName' => 'true', 'options' => array(), 'description' => '', 'placeholder' => '', 'uri' => '', 'required' => 'true', 'type' => 'PASSWORD'),
-                'first_name' => array('id' => 'first_name', 'active' => 'false', 'name' => __('First Name', 'Booking-Package'), 'value' => '', 'isName' => 'true', 'options' => array(), 'description' => '', 'placeholder' => '', 'uri' => '', 'required' => 'true', 'type' => 'TEXT'),
-                'last_name' => array('id' => 'last_name', 'active' => 'false', 'name' => __('Last Name', 'booking-package'), 'value' => '', 'isName' => 'true', 'options' => array(), 'description' => '', 'placeholder' => '', 'uri' => '', 'required' => 'true', 'type' => 'TEXT'),
+                'first_name' => array('id' => 'first_name', 'active' => 'false', 'name' => __('First Name', 'booking-package'), 'value' => '', 'isName' => 'true', 'options' => array(), 'description' => '', 'placeholder' => '', 'uri' => '', 'required' => 'true', 'type' => 'TEXT'),                'last_name' => array('id' => 'last_name', 'active' => 'false', 'name' => __('Last Name', 'booking-package'), 'value' => '', 'isName' => 'true', 'options' => array(), 'description' => '', 'placeholder' => '', 'uri' => '', 'required' => 'true', 'type' => 'TEXT'),
             );
             $userInputFields = get_option("_" . $this->prefix . "getUserInputFields", null);
             if (empty($userInputFields) === true) {
@@ -2988,85 +2987,106 @@
                 
             };
             
+            $requiredIds = array('user_login', 'user_email', 'user_pass');
             $userInputFields = $this->initialUserInputFields();
             if ($mode === 'addUserInput') {
-                
-                $json = json_decode(sanitize_text_field( stripslashes($_POST['jsonStr']) ), true);
-                if (is_array($json)) {
-                    
+
+                $json = isset($_POST['jsonStr']) ? json_decode(sanitize_text_field( stripslashes($_POST['jsonStr']) ), true) : null;
+                if (is_array($json) && !empty($json['id']) && !in_array($json['id'], $requiredIds, true)) {
+
                     $json = $checkEnabled($json);
                     array_push($userInputFields, $json);
                     $userInputFields = $formatFields($userInputFields);
                     update_option("_" . $this->prefix . "getUserInputFields", json_encode($userInputFields));
-                
+
                 }
-                
-                
+
             } else if ($mode === 'editUserInput') {
-                
-                $json = json_decode(sanitize_text_field( stripslashes($_POST['jsonStr']) ), true);
-                if (is_array($json)) {
-                    
+
+                $json = isset($_POST['jsonStr']) ? json_decode(sanitize_text_field( stripslashes($_POST['jsonStr']) ), true) : null;
+                if (is_array($json) && !empty($json['id'])) {
+
                     $json = $checkEnabled($json);
-                    if ($json['id'] === 'user_pass') {
-                        
-                        $json['type'] = 'PASSWORD';
-                        
+                    if (in_array($json['id'], $requiredIds, true)) {
+
+                        $json['active'] = 'true';
+                        $json['required'] = 'true';
+                        $json['type'] = ($json['id'] === 'user_pass') ? 'PASSWORD' : 'TEXT';
+
                     }
                     for ($i = 0; $i < count($userInputFields); $i++) {
-                        
+
                         if ($userInputFields[$i]['id'] === $json['id']) {
-                            
+
                             $userInputFields[$i] = $json;
                             break;
-                            
+
                         }
-                        
+
                     }
                     $userInputFields = $formatFields($userInputFields);
                     update_option("_" . $this->prefix . "getUserInputFields", json_encode($userInputFields));
-                    
+
                 }
-                
-                
+
             } else if ($mode === 'deleteUserInput') {
-                
-                array_splice($userInputFields, intval($_POST['index']), 1);
-                $userInputFields = $formatFields($userInputFields);
-                update_option("_" . $this->prefix . "getUserInputFields", json_encode($userInputFields));
-                
-            } else if ($mode === 'changedOrderUserInput') {
-                
-                $sortedUserInputFields = array();
-                $json = json_decode(sanitize_text_field( stripslashes($_POST['keys']) ), true);
-                for ($i = 0; $i < count($json); $i++) {
-                    
-                    $item = (function($id, $userInputFields) {
-                        
-                        for ($i = 0; $i < count($userInputFields); $i++) {
-                            
-                            if ($id === $userInputFields[$i]['id']) {
-                                
-                                return $userInputFields[$i];
-                                
-                            }
-                            
-                        }
-                        
-                    })($json[$i], $userInputFields);
-                    array_push($sortedUserInputFields, $item);
-                    
-                    
+
+                $index = isset($_POST['index']) ? intval($_POST['index']) : -1;
+                if ($index >= 0 && $index < count($userInputFields) && isset($userInputFields[$index]['id']) && !in_array($userInputFields[$index]['id'], $requiredIds, true)) {
+
+                    array_splice($userInputFields, $index, 1);
+                    $userInputFields = $formatFields($userInputFields);
+                    update_option("_" . $this->prefix . "getUserInputFields", json_encode($userInputFields));
+
                 }
-                
-                $userInputFields = $formatFields($sortedUserInputFields);
-                update_option("_" . $this->prefix . "getUserInputFields", json_encode($userInputFields));
-                
+
+            } else if ($mode === 'changedOrderUserInput') {
+
+                $json = isset($_POST['keys']) ? json_decode(sanitize_text_field( stripslashes($_POST['keys']) ), true) : null;
+                if (is_array($json)) {
+
+                    $fieldsById = array();
+                    for ($i = 0; $i < count($userInputFields); $i++) {
+
+                        if (isset($userInputFields[$i]['id'])) {
+
+                            $fieldsById[$userInputFields[$i]['id']] = $userInputFields[$i];
+
+                        }
+
+                    }
+
+                    $sortedUserInputFields = array();
+                    $usedIds = array();
+                    for ($i = 0; $i < count($json); $i++) {
+
+                        $id = $json[$i];
+                        if (is_string($id) && isset($fieldsById[$id]) && !isset($usedIds[$id])) {
+
+                            array_push($sortedUserInputFields, $fieldsById[$id]);
+                            $usedIds[$id] = true;
+
+                        }
+
+                    }
+
+                    foreach ($fieldsById as $id => $field) {
+
+                        if (!isset($usedIds[$id])) {
+
+                            array_push($sortedUserInputFields, $field);
+
+                        }
+
+                    }
+
+                    $userInputFields = $formatFields($sortedUserInputFields);
+                    update_option("_" . $this->prefix . "getUserInputFields", json_encode($userInputFields));
+
+                }
+
             }
-            
-            
-            
-            
+
             return array_values($userInputFields);
             
         }

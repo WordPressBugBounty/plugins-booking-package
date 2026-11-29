@@ -1231,7 +1231,6 @@
         
         if (service.stopServiceUnderFollowingConditions == "isNotEqual") {
             
-            // 第1パス：予約が入っている枠（capacity != remainder）とその前方durationTime分を停止
             for (var i = 0; i < schedules.length; i++) {
                 
                 var schedule = schedules[i];
@@ -1254,7 +1253,6 @@
                 
             }
             
-            // 第2パス：例外設定（sameServiceIsNotStopped）が有効な場合、同一サービスの開始時刻のみ許可
             if (service.doNotStopServiceAsException == "sameServiceIsNotStopped") {
                 
                 for (var i = 0; i < schedules.length; i++) {

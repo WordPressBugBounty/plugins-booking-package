@@ -6,8 +6,14 @@
     
     class booking_package_nonce {
         
+        public $prefix = null;
+        
+        public $pluginName = null;
+        
         public function __construct($prefix, $pluginName, $ajaxNonceFunction) {
             
+            $this->prefix = $prefix;
+            $this->pluginName = $pluginName;
             if ($ajaxNonceFunction !== 'custom_nonce_validation') {
                 
                 return false;

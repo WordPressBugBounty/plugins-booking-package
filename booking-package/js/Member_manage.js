@@ -82,7 +82,7 @@ function Member_manage(setting_data, users_data, booking_package_dictionary){
         
     }
     
-    if (typeof this._userFormFields === 'undefined' || setting_data.formFields === null) {
+    if (typeof this._userFormFields === 'undefined' || this._userFormFields === null) {
         
         this._userFormFields = [];
         
@@ -680,7 +680,15 @@ Member_manage.prototype.formFieldsPanel = function(formFields) {
                             
                             loadingPanel.classList.add("hidden_panel");
                             object._console.log(json);
-                            object.formFieldsPanel(json);
+                            if (Array.isArray(json)) {
+
+                                object.formFieldsPanel(json);
+
+                            } else if (json && json.message) {
+
+                                window.alert(json.message);
+
+                            }
                             
                         });
                         
@@ -764,7 +772,15 @@ Member_manage.prototype.formFieldsPanel = function(formFields) {
         new Booking_App_XMLHttp(object._url, postData, false, function(json){
             
             loadingPanel.classList.add("hidden_panel");
-            object.formFieldsPanel(json);
+            if (Array.isArray(json)) {
+
+                object.formFieldsPanel(json);
+
+            } else if (json && json.message) {
+
+                window.alert(json.message);
+
+            }
             
         });
         
@@ -1342,12 +1358,13 @@ Member_manage.prototype.emailSettingPanel = function(emailMessageList, formData)
             
         }
         
-        
-        var subjectLabel = object.create('div', null, null, null, null, 'subjectLabel', null);
-        subjectLabel.innerHTML = "<strong>" + object._i18n.get("Subject") + "</strong><br>" + mailMessageData.subject.replace(/\\/g, "");
-        var content = mailMessageData.content.replace(/\\/g, "");
-        var contentLabel = document.createElement("div");
-        contentLabel.innerHTML = "<strong>" + object._i18n.get("Content") + "</strong><br>" + content.replace(/\\/g, "");
+        var subjectTitle = object.create('strong', object._i18n.get("Subject"), null, null, null, null, null);
+        var subjectText = document.createTextNode((mailMessageData.subject || '').replace(/\\/g, ""));
+        var subjectLabel = object.create('div', null, [subjectTitle, document.createElement('br'), subjectText], null, null, 'subjectLabel', null);
+        var content = (mailMessageData.content || '').replace(/\\/g, "");
+        var contentTitle = object.create('strong', object._i18n.get("Content"), null, null, null, null, null);
+        var contentText = document.createTextNode(content);
+        var contentLabel = object.create('div', null, [contentTitle, document.createElement('br'), contentText], null, null, null, null);
         var valueTd = object.create('td', null, [subjectLabel, contentLabel], null, null, null, null);
         var tr = object.create('tr', null, [nameTh], id, null, null, null);
         table.appendChild(tr);
@@ -1552,9 +1569,18 @@ Member_manage.prototype.emailSettingPanel = function(emailMessageList, formData)
                 object._console.log(post);
                 object.xmlHttp = new Booking_App_XMLHttp(object._url, post, object._webApp, function(json) {
                     
-                    object.emailSettingPanel(json.emailMessageList, json.formData);
                     object.loadingPanel(0);
-                    
+                    if (json && json.status === 'error') {
+
+                        if (json.message) {
+
+                            window.alert(json.message);
+
+                        }
+                        return;
+
+                    }
+                    object.emailSettingPanel(json.emailMessageList, json.formData);
                     
                 });
                 
@@ -1641,6 +1667,16 @@ Member_manage.prototype.userSettingPanel = function () {
         new Booking_App_XMLHttp(object._url, postData, false, function(json){
             
             loadingPanel.classList.add("hidden_panel");
+            if (json && json.status === 'error') {
+
+                if (json.message) {
+
+                    window.alert(json.message);
+
+                }
+                return;
+
+            }
             object._userFunctions = json;
             object.userSettingPanel();
             

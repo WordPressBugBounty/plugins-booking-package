@@ -40,7 +40,7 @@
                 
                 $capture_method = get_option($this->prefix . 'stripe_capture_method', 'automatic');
                 
-                $response = $this->commitStripe($payId, $stripe_konbini, $stripe_paypay, $secret, $token, $amont, $currency, $key, $name, $email, $bookingDate, $capture_method);
+                $response = $this->commitStripe($payId, $stripe_konbini, $stripe_paypay, $secret, $token, $amont, $currency, $key, $name, $email, $bookingDate);
                 
                 if (!isset($response['error']) && !empty($response['cardToken']) && $capture_method == 'automatic' && intval($stripe_konbini) === 0 && intval($stripe_paypay) === 0) {
                     
@@ -325,7 +325,14 @@
                 $stripe_currency = isset($response['currency']) ? strtolower(trim((string)$response['currency'])) : '';
                 $expected_currency = strtolower(trim((string)$currency));
                 $payment_method_types = (isset($response['payment_method_types']) && is_array($response['payment_method_types'])) ? $response['payment_method_types'] : array();
-                $is_konbini_intent = (intval($stripe_konbini) === 1 && in_array('konbini', $payment_method_types, true));
+                $is_konbini_intent = (
+                    intval($stripe_konbini) === 1
+                    && in_array('konbini', $payment_method_types, true)
+                    && (
+                        $status === 'succeeded'
+                        || ($status === 'requires_action' && isset($response['next_action']['konbini_display_details']))
+                    )
+                );
                 $is_paypay_intent = (intval($stripe_paypay) === 1 && in_array('paypay', $payment_method_types, true) && ($status === 'succeeded' || $status === 'requires_capture'));
                 
                 if ( !empty($id) && $stripe_amount > 0 && $stripe_amount === intval($amont) && !empty($expected_currency) && $stripe_currency === $expected_currency && ($status === 'succeeded' || $status === 'requires_capture' || $is_konbini_intent || $is_paypay_intent) ) {
@@ -869,24 +876,32 @@
             
         }
         
-        public function cancelStripe($payId, $secret, $chargeId) {
-            
+        public function cancelStripe($payId, $secret, $chargeId, $allowRefund = true) {
+
             if (has_filter('booking_package_creditcard_cancel_stripe')) {
-                return apply_filters('booking_package_creditcard_cancel_stripe', $payId, $secret, $chargeId);
+                return apply_filters('booking_package_creditcard_cancel_stripe', $payId, $secret, $chargeId, $allowRefund);
+            }
+
+            $originalId = trim((string) $chargeId);
+            if (!preg_match('/^[A-Za-z0-9_-]+$/', $originalId)) {
+                
+                return $this->httpCodeError(400, $payId);
+                
             }
 
             $status = 'requires_capture';
-            $originalId = $chargeId;
             if (preg_match('/^pi_/', $originalId)) {
+                
                 $args = array(
                     'method' => 'GET',
-                    'timeout' => $this->request_timeout, 
+                    'timeout' => $this->request_timeout,
                     'headers' => array(
                         'Authorization' => 'Basic ' . base64_encode($secret . ':')
                     )
                 );
-                $response = wp_remote_request('https://api.stripe.com/v1/payment_intents/' . $originalId, $args);
                 
+                $response = wp_remote_request('https://api.stripe.com/v1/payment_intents/' . rawurlencode($originalId), $args);
+
                 if (!is_wp_error($response)) {
                     
                     $responseBody = json_decode(wp_remote_retrieve_body($response), true);
@@ -901,12 +916,13 @@
                     return $this->httpCodeError(500, $payId);
                     
                 }
+                
             } else {
                 
                 $status = 'succeeded';
                 
             }
-            
+
             $response = null;
             $httpCode = null;
             $message = array();
@@ -914,14 +930,20 @@
                 
                 $args = array(
                     'method' => 'POST',
-                    'timeout' => $this->request_timeout, 
+                    'timeout' => $this->request_timeout,
                     'headers' => array(
                         'Authorization' => 'Basic ' . base64_encode($secret . ':')
                     )
                 );
-                $response = wp_remote_request('https://api.stripe.com/v1/payment_intents/' . $originalId . '/cancel', $args);
+                $response = wp_remote_request('https://api.stripe.com/v1/payment_intents/' . rawurlencode($originalId) . '/cancel', $args);
                 
             } else if ($status == 'succeeded') {
+                
+                if ($allowRefund !== true) {
+                    
+                    return $this->httpCodeError(403, $payId);
+                    
+                }
                 
                 if (preg_match('/^pi_/', $originalId)) {
                     
@@ -935,7 +957,7 @@
                 
                 $args = array(
                     'method' => 'POST',
-                    'timeout' => $this->request_timeout, 
+                    'timeout' => $this->request_timeout,
                     'body' => $params,
                     'headers' => array(
                         'Authorization' => 'Basic ' . base64_encode($secret . ':')
@@ -970,7 +992,9 @@
                 }
                 
             } else {
+                
                 $message = $this->httpCodeError(500, $payId);
+                
             }
             
             return $message;

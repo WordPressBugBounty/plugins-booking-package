@@ -240,11 +240,12 @@ $document = <<<EOF
         <li><b>\$calendar_account_id</b> (int) The ID of the calendar account associated with this reminder.</li>
     </ol>
     <div>
-        <strong style="font-size: 1.2em;">Important:</strong> The return value <b>must be an integer (<code>int</code>) of <code>60</code> or greater</b>. It must be specified in minutes and should be provided in 60-minute increments. For example:
+        <strong style="font-size: 1.2em;">Important:</strong> The return value <b>must be an integer (<code>int</code>) between <code>60</code> and <code>20160</code> (up to 14 days)</b>. It must be specified in minutes and provided in 60-minute increments. Values outside this range or not divisible by 60 will fall back to the calendar setting. For example:
         <ul>
             <li><code>60</code> (1 hour prior)</li>
             <li><code>6120</code> (102 hours / 4 days and 6 hours prior)</li>
             <li><code>10800</code> (180 hours / 7 days and 12 hours prior)</li>
+            <li><code>20160</code> (336 hours / 14 days prior, maximum)</li>
         </ul>
     </div>
     
@@ -256,18 +257,19 @@ $document = <<<EOF
     /** Dynamic Override of Reminder Notification Time
     * 
     * @param int \$current_reminder_notification_time Current time in minutes
-    * @param int \$calendar_account_id Calendar Account ID<br
+    * @param int \$calendar_account_id Calendar Account ID
     * @return int Modified time in minutes
     */
     
     function my_custom_reminder_time( \$current_reminder_notification_time, \$calendar_account_id ) {
         if ( \$calendar_account_id === 5 ) {
-            // Override the notification time to 6120 minutes (4 days and 6 hours). 
-            // The value must be an integer of 60 or greater.
+            // Override the notification time to 6120 minutes (4 days and 6 hours).
+            // The value must be an integer between 60 and 20160 (in 60-minute increments).
             return 6120;
         }
+        return \$current_reminder_notification_time;
     }
-    add_filter( 'booking_package_override_reminder_notification_time', 'my_custom_reminder_time', 10, 1 );
+    add_filter( 'booking_package_override_reminder_notification_time', 'my_custom_reminder_time', 10, 2 );
 ?>
     </textarea>
     

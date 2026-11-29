@@ -3,7 +3,7 @@
 Plugin Name: Booking Package
 Plugin URI:  https://saasproject.net/plans/
 Description: Booking Package is a high-performance booking calendar system that anyone can easily use.
-Version:     1.7.50
+Version:     1.7.51
 Author:      SAASPROJECT Booking Package
 Author URI:  https://saasproject.net/
 License:     GPL2
@@ -280,7 +280,7 @@ Domain Path: /languages
 				
 			} else {
 				
-				add_action('delete_blog', array($this, 'delete_blog'), 10, 6);
+				add_action('delete_blog', array($this, 'delete_blog'), 10, 2);
 				
 			}
 			
@@ -4920,6 +4920,7 @@ Domain Path: /languages
 				
 				if (isset($_POST['accountKey'])) {
 					
+					$calendarAccount = $schedule->getCalendarAccount($_POST['accountKey']);
 					if (isset($_POST['createSchedules']) && intval($_POST['createSchedules']) == 1) {
 						
 						$schedule->insertAccountSchedule(date('n'), date('j'), date('Y'), $_POST['accountKey']);
@@ -4951,7 +4952,7 @@ Domain Path: /languages
 					$response['courseList'] = $services;
 					#$response['courseList'] = $setting->getCourseList($_POST['accountKey']);
 					$response['locale'] = get_locale();
-					$response['account'] = $schedule->getCalendarAccount($_POST['accountKey']);
+					$response['account'] = $calendarAccount;
 					if (($response['account']['type'] == 'day' && intval($response['account']['guestsBool']) == 1) || $response['account']['type'] == 'hotel') {
 						
 						#$response['guestsList'] = $setting->getGuestsList($_POST['accountKey'], true);
@@ -6908,7 +6909,6 @@ Domain Path: /languages
 				'Local Payment' => __('Local Payment', 'booking-package'),
 				'Type' => __('Type', 'booking-package'),
 				'Please select at least one guest.' => __('Please select at least one guest.', 'booking-package'),
-				'Options' => __('Options', 'booking-package'),
 			);
 			
 			
