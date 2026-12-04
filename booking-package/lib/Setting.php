@@ -21,8 +21,6 @@
         
         public $maxBookingSlotsPerDay = 0;
         
-        public $payWithPayPay = 0;
-        
         public $form = array(
         	array('id' => 'first_name', 'name' => 'First name', 'value' => '', 'type' => 'TEXT', 'active' => 'true', 'options' => '', 'required' => 'true', 'isName' => 'true', 'isAddress' => 'false', 'isEmail' => 'false', 'isTerms' => 'false'),
         	array('id' => 'last_name', 'name' => 'Last name', 'value' => '', 'type' => 'TEXT', 'active' => 'true', 'options' => '', 'required' => 'true', 'isName' => 'true', 'isAddress' => 'false', 'isEmail' => 'false', 'isTerms' => 'false'),
@@ -48,12 +46,6 @@
             $this->prefix = $prefix;
             $this->pluginName = $pluginName;
             $this->userRoleName = $userRoleName;
-            
-        }
-        
-        public function setPayWithPayPay($payWithPayPay) {
-            
-            $this->payWithPayPay = $payWithPayPay;
             
         }
         
@@ -136,14 +128,20 @@
 			$default_permissions = array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false, );
 			$permissions = isset($modes[$mode]) ? $modes[$mode] : $default_permissions;
 			foreach ($permissions as $capability => $allowed) {
-				
-				if ($allowed === true && current_user_can($capability) === true) {
-					
-					return true;
-					
-				}
-				
-			}
+                
+                if ($allowed === true && current_user_can($capability) === true) {
+                    
+                    if (($capability === $this->prefix . 'manager' || $capability === $this->prefix . 'editor') && is_null(get_role($capability))) {
+                        
+                        continue;
+                        
+                    }
+                    
+                    return true;
+                    
+                }
+                
+            }
 			
 			return false;
 			
@@ -674,9 +672,9 @@
                     'dateFormat' => array('name' => __('Date Format', 'booking-package'), 'value' => '0', 'isExtensionsValid' => 0, 'inputLimit' => 2, 'inputType' => 'SELECT', 'valueList' => array()),
                     'clock' => array('key' => 'clock', 'name' => __('Time Format', 'booking-package'), 'value' => '24hours', 'inputLimit' => 1, 'inputType' => 'RADIO', 'isExtensionsValid' => 0, 'option' => 0, 'valueList' => 
                         array(
-                            '12a.m.p.m' => __('09:00 a.m.', 'booking-package'), 
-                            '12ampm' => __('09:00 am', 'booking-package'), 
-                            '12AMPM' => __('03:00 PM', 'booking-package'), 
+                            '12a.m.p.m' => '09:00 a.m.', 
+                            '12ampm' => '09:00 am', 
+                            '12AMPM' => '03:00 PM', 
                             '24hours' => '17:00'
                         )
                     ),
@@ -2166,12 +2164,6 @@
                 ),
                 
             );
-            
-            if ($this->payWithPayPay === 0) {
-                
-                unset($calendarAccount['paymentMethod']['valueList']['stripe_paypay']);
-                
-            }
             
             if ($this->maxBookingSlotsPerDay === 0) {
                 

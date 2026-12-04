@@ -29,8 +29,6 @@
         
         protected $locale = 'en_US';
         
-        public $payWithPayPay = 0;
-        
         public $request_timeout = 30;
         
         public function __construct($prefix, $pluginName, $currencies, $userRoleName = 'booking_package_user'){
@@ -52,12 +50,6 @@
             
         }
         
-        public function setPayWithPayPay($payWithPayPay) {
-            
-            $this->payWithPayPay = $payWithPayPay;
-            
-        }
-		
         public function defaultLabels($type = 'day', $subDirectory = false) {
 			
 			$userLabels = array(
@@ -2499,153 +2491,6 @@
 			
 		}
         
-        public function createFirstCalendar($timeZone){
-			
-			global $wpdb;
-			$table_name = $wpdb->prefix . "booking_package_calendar_accounts";
-			$sql = "SELECT COUNT(`key`) FROM `".$table_name."`;";
-			
-			$rows = $wpdb->get_results("SELECT COUNT(`key`) FROM `".$table_name."`;", ARRAY_A);
-			foreach ((array) $rows as $row) {
-				
-				if (intval($row['COUNT(`key`)']) == 0) {
-					
-					$date = date('U');
-					$local = get_locale();
-					$startOfWeek = 0;
-					if ($local == 'es_ES' || $local == 'en_GB' || $local == 'de_DE' || $local == 'it_IT' || $local == 'nl_NL' || $local == 'da_DK' || $local == 'nb_NO' || $local == 'sv_SE' || $local == 'fr_FR') {
-						
-						$startOfWeek = 1;
-						
-					}
-					
-					$siteName = get_bloginfo('name');
-					$email = get_bloginfo('admin_email');
-					
-					if ($local == 'ja' || $local == 'ja-jp' || $local == 'ja_jp') {
-						
-						$wpdb->insert(
-							$table_name, 
-							array(
-								'key' => 1, 
-								'name' => sanitize_text_field('First Calendar'), 
-								'type' => sanitize_text_field('day'), 
-								'status' => sanitize_text_field('open'), 
-								'created' => sanitize_text_field($date), 
-								'uploadDate' => sanitize_text_field($date),
-								'displayRemainingCapacityInCalendar' => 0,
-								'displayRemainingCapacityHasMoreThenThreshold' => '{"symbol":"panorama_fish_eye","color":"#969696"}',
-								'displayRemainingCapacityHasLessThenThreshold' => '{"symbol":"change_history","color":"#f4e800"}',
-								'displayRemainingCapacityHas0' => '{"symbol":"close","color":"#e24b00"}',
-								'startOfWeek' => $startOfWeek,
-								'icalToken' => wp_generate_password(40, false),
-								'email_to' => sanitize_text_field($email),
-								'email_from' => sanitize_text_field($email),
-								'email_from_title' => sanitize_text_field('First Calendar'),
-								'timezone' => sanitize_text_field($timeZone),
-							), 
-							array(
-								'%d', '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%s', '%s', 
-								'%d', '%s', '%s', '%s', '%s', '%s', 
-							)
-						);
-						add_option($this->prefix . 'positionTimeDate', 'dateTime');
-						add_option($this->prefix . 'positionOfWeek', 'after');
-						add_option($this->prefix . 'currency', 'jpy');
-						add_option($this->prefix . 'country', 'JP');
-						
-					} else {
-						
-						$wpdb->insert(
-							$table_name, 
-							array(
-								'key' => 1, 
-								'name' => sanitize_text_field('First Calendar'), 
-								'type' => sanitize_text_field('day'), 
-								'status' => sanitize_text_field('open'), 
-								'created' => sanitize_text_field($date), 
-								'startOfWeek' => $startOfWeek,
-								'icalToken' => wp_generate_password(40, false),
-								'uploadDate' => sanitize_text_field($date),
-								'email_to' => sanitize_text_field($email),
-								'email_from' => sanitize_text_field($email),
-								'email_from_title' => sanitize_text_field('First Calendar'),
-								'timezone' => sanitize_text_field($timeZone),
-							), 
-							array(
-								'%d', '%s', '%s', '%s', '%s', '%d', '%s', '%s', '%s', '%s', 
-								'%s', '%s', 
-							)
-						);
-						
-						if ($local == 'en_US' || $local == 'en_GB') {
-							
-							add_option($this->prefix . 'positionTimeDate', 'timeDate');
-							
-						}
-						add_option($this->prefix . 'positionOfWeek', 'before');
-						
-						if ($local == 'en' || $local == 'en_US') {
-							
-							add_option($this->prefix . 'country', 'US');
-							add_option($this->prefix . 'currency', 'usd');
-							
-						} else if ($local == 'en_GB') {
-							
-							add_option($this->prefix . 'country', 'GB');
-							add_option($this->prefix . 'currency', 'gbp');
-							
-						} else if ($local == 'fr' || $local == 'fr_FR' || $local == 'es_ES' || $local == 'it_IT' || $local == 'de_DE' || $local == 'nl_NL') {
-							
-							add_option($this->prefix . 'currency', 'eur');
-							
-						}
-						
-						if (strlen($local) === 5) {
-							
-							$country_code = strtoupper(substr($local, -2));
-							add_option($this->prefix . 'country', $country_code);
-							
-						}
-						
-					}
-					$this->addGuests(1, 'day');
-					
-					$wpdb->insert(
-						$table_name, 
-						array(
-							'key' => 2, 
-							'name' => sanitize_text_field('First Calendar for hotel'), 
-							'type' => sanitize_text_field('hotel'), 
-							'status' => sanitize_text_field('open'), 
-							'created' => sanitize_text_field($date), 
-							'uploadDate' => sanitize_text_field($date),
-							'numberOfRoomsAvailable' => 5,
-							'includeChildrenInRoom' => 1,
-							'startOfWeek' => $startOfWeek,
-							'icalToken' => wp_generate_password(40, false),
-							'email_to' => sanitize_text_field($email),
-							'email_from' => sanitize_text_field($email),
-							'email_from_title' => sanitize_text_field('First Calendar for hotel'),
-							'timezone' => sanitize_text_field($timeZone),
-						), 
-						array(
-							'%d', '%s', '%s', '%s', '%s', '%s', '%d', '%d', '%d', '%s', 
-							'%s', '%s', '%s', '%s', 
-						)
-					);
-					$this->addGuests(2, 'hotel');
-					
-				}
-				
-				break;
-				
-			}
-			
-			$this->insertAccountSchedule(date('m'), date('d'), date('Y'));
-        	
-        }
-        
         public function setMessagingServiceInCalendarAccount($accountKey) {
 			
 			global $wpdb;
@@ -2879,12 +2724,6 @@
 			if ($subDirectory === true) {
 				
 				$directoryLabels = $this->defaultLabels($calendarAccount['type'], $subDirectory);
-				if ($this->payWithPayPay === 0) {
-					
-					unset($directoryLabels['form_labels']['Pay with PayPay']);
-					
-				}
-				
 				foreach ($directoryLabels as $key => $subDirectoryLabels) {
 					
 					$directoryLabels[$key] = (function($subDirectoryLabels, $defaultLabels) {
@@ -14911,7 +14750,11 @@
 				
 				$personAmount += intval($room['personAmount']);
 				$optionsAmount += intval($room['optionsAmount']);
-				$additionalFee += intval($room['additionalFee']) * intval($accommodationDetails['nights']);
+				if (isset($room['additionalFee'])) {
+
+					$additionalFee += intval($room['additionalFee']) * intval($accommodationDetails['nights']);
+
+				}
 				$people += intval($room['person']);
 				if (isset($room['totalNumberOfOptions'])) {
 					

@@ -84,6 +84,10 @@
 			delete_option('booking_package_script_path');
 			delete_option('booking_package_home_path');
 			delete_option('widget_booking_package_widget');
+			delete_option('booking_package_setup_wizard_completed');
+			delete_option('booking_package_setup_wizard_skipped');
+			delete_option('booking_package_setup_wizard_start_of_week');
+			delete_option('booking_package_setup_wizard_draft');
 			
 			/**
 			delete_site_option($option_name);

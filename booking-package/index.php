@@ -3,7 +3,7 @@
 Plugin Name: Booking Package
 Plugin URI:  https://saasproject.net/plans/
 Description: Booking Package is a high-performance booking calendar system that anyone can easily use.
-Version:     1.7.51
+Version:     1.7.52
 Author:      SAASPROJECT Booking Package
 Author URI:  https://saasproject.net/
 License:     GPL2
@@ -112,13 +112,15 @@ Domain Path: /languages
 		
 		public $maxBookingSlotsPerDay = 0;
 		
-		public $payWithPayPay = 1;
-		
 		public $managementUsersV2 = 0;
 		
 		public $notificationsForUser = 0;
 		
 		public $guestLimitsPerTimeSlot = 0;
+		
+		public $setupWizardTestMode = 0;
+		
+		private $setupWizardInstance = null;
 		
 		public $install_addon = 0;
 		
@@ -133,6 +135,7 @@ Domain Path: /languages
             require_once(plugin_dir_path( __FILE__ ) . 'lib/Ical.php');
             require_once(plugin_dir_path( __FILE__ ) . 'lib/Webhook.php');
             require_once(plugin_dir_path( __FILE__ ) . 'lib/Nonce.php');
+			require_once(plugin_dir_path( __FILE__ ) . 'lib/SetupWizard.php');
 			
             global $wpdb;
             $this->ajaxUrl = get_option($this->prefix . 'ajax_url', 'top');
@@ -146,7 +149,6 @@ Domain Path: /languages
             $this->setting = new booking_package_setting($this->prefix, $this->plugin_name, $this->userRoleName);
             $this->setting->setMessagingApp($this->messagingApp);
             $this->setting->setMaxBookingSlotsPerDay($this->maxBookingSlotsPerDay);
-            $this->setting->setPayWithPayPay($this->payWithPayPay);
             $this->currencies = $this->setting->getCurrencies();
             $this->nonce = new booking_package_nonce($this->prefix, $this->plugin_name, $this->ajaxNonceFunction);
             $this->widget = $widget;
@@ -253,6 +255,10 @@ Domain Path: /languages
 			add_action('wp_print_footer_scripts', array($this, 'add_footer_scripts'), 5);
 			add_action('admin_post_booking-package-activate-subscription', array($this, 'activatePaidSubscription'));
 			add_action('admin_post_install_booking_package_addon', array($this, 'handle_addon_auto_install'));
+			
+			
+			$this->setupWizardInstance = new booking_package_setup_wizard($this, $this->setting, $this->prefix, $this->plugin_name, $this->action_control, $this->currencies, $this->userRoleName, $this->setupWizardTestMode);
+			$this->setupWizardInstance->registerHooks();
 			
 			if (is_admin() === false) {
 				
@@ -2194,6 +2200,11 @@ Domain Path: /languages
 			$update_class = "";
 			
 			$this->install_panel();
+			if (is_null($this->setupWizardInstance) === false) {
+
+				$this->setupWizardInstance->renderRelaunchBanner();
+
+			}
 			
 			$subscriptionRenewalFailedText = $setting->subscriptionRenewalFailed('html', true);
 			print $subscriptionRenewalFailedText;
@@ -2396,6 +2407,12 @@ Domain Path: /languages
 			wp_enqueue_style('Material_Icons', 'https://fonts.googleapis.com/css?family=Material+Icons');
             wp_add_inline_style("Control.css", $this->getFontFaceStyle());
 			$this->install_panel();
+			if (is_null($this->setupWizardInstance) === false) {
+
+				$this->setupWizardInstance->renderRelaunchBanner();
+
+			}
+			
 			?>
 			<div id="booking_pacage_users">
 				
@@ -2943,6 +2960,12 @@ Domain Path: /languages
 				
 			}
 			$this->install_panel();
+			
+			if (is_null($this->setupWizardInstance) === false) {
+
+				$this->setupWizardInstance->renderRelaunchBanner();
+
+			}
 			
 			?>
 			
@@ -3894,6 +3917,11 @@ Domain Path: /languages
 				'after'
 			);
 			$this->install_panel();
+			if (is_null($this->setupWizardInstance) === false) {
+				
+				$this->setupWizardInstance->renderRelaunchBanner();
+				
+			}
 			?>
 				
 				<div id="booking_package_general_settings">
@@ -4377,7 +4405,6 @@ Domain Path: /languages
 			}
 			
 			$schedule = new booking_package_schedule($this->prefix, $this->plugin_name, $this->currencies, $this->userRoleName);
-			$schedule->setPayWithPayPay($this->payWithPayPay);
 			date_default_timezone_set($this->getTimeZone());
         	if (isset($_POST['accountKey'])) {
         		
@@ -5138,6 +5165,12 @@ Domain Path: /languages
 			if ($_POST['mode'] == 'deleteBlockEmail') {
 				
 				$response = $setting->deleteBlockEmail($_POST['key'], $schedule);
+				
+			}
+			
+			if (is_null($this->setupWizardInstance) === false && $this->setupWizardInstance->isWizardMode($mode)) {
+				
+				$response = $this->setupWizardInstance->handleAjax($mode, $schedule);
 				
 			}
 			
@@ -6289,23 +6322,6 @@ Domain Path: /languages
 		
 		public function createFirstCalendar(){
 			
-			$timeZone = 'UTC';
-			$timeZoneList = timezone_identifiers_list();
-			$currentTimeZone = $this->getTimeZone();
-			$key = array_search($currentTimeZone, $timeZoneList);
-			if (is_int($key)) {
-				
-				$timeZone = $timeZoneList[$key];
-				
-			}
-			
-			$schedule = new booking_package_schedule($this->prefix, $this->plugin_name, $this->currencies, $this->userRoleName);
-			$schedule->createFirstCalendar($timeZone);
-			
-			$setting = $this->setting;
-			$setting->getEmailMessageList(1, 'First Calendar');
-			$setting->getEmailMessageList(2, 'First Calendar for hotel');
-			
 			$siteName = get_bloginfo('name');
 			$email = get_bloginfo('admin_email');
 			$options = array('email_from' => $email, 'email_to' => $email, 'email_title_from' => $siteName);
@@ -6761,7 +6777,6 @@ Domain Path: /languages
 				'Feb' => __('Feb', 'booking-package'),
 				'Mar' => __('Mar', 'booking-package'),
 				'Apr' => __('Apr', 'booking-package'),
-				'May' => __('May', 'booking-package'),
 				'Jun' => __('Jun', 'booking-package'),
 				'Jul' => __('Jul', 'booking-package'),
 				'Aug' => __('Aug', 'booking-package'),
