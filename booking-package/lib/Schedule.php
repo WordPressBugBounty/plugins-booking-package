@@ -11848,6 +11848,9 @@
 						if (intval($stripe_konbini) === 1 && is_array($payResponse) && isset($payResponse['status']) && in_array($payResponse['status'], array('requires_action', 'requires_payment_method'), true)) {							
 							$status = 'pending';
 							
+						} else if ($selected_pay_type === 'paypal' && is_array($payResponse) && isset($payResponse['status']) && $payResponse['status'] === 'pending') {
+							$status = 'pending';
+							
 						}
 						
 						$privateResponse = $this->insertPrivateData( $sendDate, $_POST['permission'], $status, $_POST['timeKey'], $scheduleUnixTime, $scheduleTitle, $scheduleCost, $services, $form, $emails, $currency, $selected_pay_type, $cardToken, $accountKey, $permalink, $preparation, $taxes, $responseGuests, $coupon, $administrator, $applicantCount );

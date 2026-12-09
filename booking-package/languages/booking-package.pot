@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Booking_Package"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-09 04:55+0000\n"
+"POT-Creation-Date: 2026-12-09 11:49+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: SAASPROJECT Booking Package"
@@ -18,12 +18,12 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Ical.php:339
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15536
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15537
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15629
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15630
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:16154
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:16155
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15539
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15540
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15632
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15633
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:16157
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:16158
 msgid "Room"
 msgstr ""
 
@@ -292,7 +292,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1460
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1513
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1608
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15014
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15017
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7016
 msgid "Sunday"
 msgstr ""
@@ -302,7 +302,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1406
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1513
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1572
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15014
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15017
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7017
 msgid "Monday"
 msgstr ""
@@ -312,7 +312,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1415
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1513
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1578
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15014
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15017
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7018
 msgid "Tuesday"
 msgstr ""
@@ -322,7 +322,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1424
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1513
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1584
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15014
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15017
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7019
 msgid "Wednesday"
 msgstr ""
@@ -332,7 +332,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1433
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1513
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1590
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15014
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15017
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7020
 msgid "Thursday"
 msgstr ""
@@ -342,7 +342,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1442
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1513
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1596
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15014
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15017
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7021
 msgid "Friday"
 msgstr ""
@@ -352,49 +352,49 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1451
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1513
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1602
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15014
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15017
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7022
 msgid "Saturday"
 msgstr ""
 
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/SetupWizard.php:2238
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15020
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15023
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7024
 msgid "Mon"
 msgstr ""
 
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/SetupWizard.php:2239
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15020
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15023
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7025
 msgid "Tue"
 msgstr ""
 
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/SetupWizard.php:2240
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15020
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15023
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7026
 msgid "Wed"
 msgstr ""
 
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/SetupWizard.php:2241
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15020
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15023
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7027
 msgid "Thu"
 msgstr ""
 
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/SetupWizard.php:2242
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15020
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15023
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7028
 msgid "Fri"
 msgstr ""
 
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/SetupWizard.php:2243
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15020
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15023
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7029
 msgid "Sat"
 msgstr ""
 
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/SetupWizard.php:2244
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15020
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15023
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7023
 msgid "Sun"
 msgstr ""
@@ -842,7 +842,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:285
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2133
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2428
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15019
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15022
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7005
 msgid "Jan"
 msgstr ""
@@ -850,7 +850,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:286
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2134
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2429
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15019
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15022
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7006
 msgid "Feb"
 msgstr ""
@@ -858,7 +858,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:287
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2135
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2430
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15019
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15022
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7007
 msgid "Mar"
 msgstr ""
@@ -866,7 +866,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:288
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2136
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2431
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15019
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15022
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7008
 msgid "Apr"
 msgstr ""
@@ -874,8 +874,8 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:289
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2137
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2432
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15013
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15019
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15016
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15022
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3405
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3464
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:6997
@@ -885,7 +885,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:290
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2138
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2433
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15019
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15022
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7009
 msgid "Jun"
 msgstr ""
@@ -893,7 +893,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:291
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2139
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2434
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15019
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15022
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7010
 msgid "Jul"
 msgstr ""
@@ -901,7 +901,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:292
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2140
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2435
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15019
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15022
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7011
 msgid "Aug"
 msgstr ""
@@ -909,7 +909,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:293
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2141
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2436
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15019
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15022
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7012
 msgid "Sep"
 msgstr ""
@@ -917,7 +917,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:294
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2142
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2437
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15019
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15022
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7013
 msgid "Oct"
 msgstr ""
@@ -925,7 +925,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:295
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2143
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2438
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15019
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15022
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7014
 msgid "Nov"
 msgstr ""
@@ -933,7 +933,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:296
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2144
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:2439
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15019
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15022
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7015
 msgid "Dec"
 msgstr ""
@@ -1474,7 +1474,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1558
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:90
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:7722
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15933
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15936
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7153
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7201
 msgid "Local Payment"
@@ -1489,7 +1489,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1558
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:92
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:7706
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15933
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15936
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7112
 #, php-format
 msgid "Pay with %s"
@@ -1502,7 +1502,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1558
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:95
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:7710
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15933
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15936
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7115
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7430
 msgid "Pay with PayPal"
@@ -1533,14 +1533,14 @@ msgid "Total Stay Display Format"
 msgstr ""
 
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1634
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15384
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15385
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15387
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15388
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7055
 msgid "nights"
 msgstr ""
 
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:1634
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15388
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15391
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7053
 #, php-format
 msgid "%s nights %s days"
@@ -2105,7 +2105,7 @@ msgstr ""
 
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:3801
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Setting.php:5284
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12238
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12241
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7084
 msgid "Select"
 msgstr ""
@@ -2611,7 +2611,7 @@ msgid "Extra Charges"
 msgstr ""
 
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:77
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15780
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15783
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3143
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3146
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7077
@@ -2660,7 +2660,7 @@ msgid "Payment Method"
 msgstr ""
 
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:91
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15933
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15936
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7113
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7114
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7429
@@ -2669,7 +2669,7 @@ msgstr ""
 
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:93
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:7702
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15933
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15936
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7116
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7117
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7338
@@ -2710,7 +2710,7 @@ msgstr ""
 
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:106
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:128
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15620
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15623
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7041
 msgid "Total Number of Guests"
 msgstr ""
@@ -2747,7 +2747,7 @@ msgid "Total Length of Stay"
 msgstr ""
 
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:126
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15527
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15530
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7049
 msgid "Total Number of Options"
 msgstr ""
@@ -2943,7 +2943,7 @@ msgstr ""
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:9256
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:9328
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:11338
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14795
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14798
 msgid "Invalid booking data."
 msgstr ""
 
@@ -3103,197 +3103,197 @@ msgid "PayPal payment is not properly configured."
 msgstr ""
 
 #: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:11843
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:11870
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:11873
 msgid "Failed to persist booking data."
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12304
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12314
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15596
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12307
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12317
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15599
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7038
 #, php-format
 msgid "%s guest"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12308
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12318
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15602
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12311
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12321
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15605
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7039
 #, php-format
 msgid "%s guests"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12329
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12336
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12332
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12339
 msgid "guest"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12369
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12372
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7100
 #, php-format
 msgid "The total number of people must be %s or more."
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12374
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12377
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7098
 #, php-format
 msgid "The required total number of people must be %s or more."
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12392
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12395
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7099
 #, php-format
 msgid "The total number of people must be %s or less."
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12397
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:12400
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7097
 #, php-format
 msgid "The required total number of people must be %s or less."
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:13350
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:13353
 msgid "Booking details not found."
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:13464
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:13475
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:13467
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:13478
 msgid "Payment API credentials are not configured for refund."
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:13636
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:13639
 msgid "Failed to delete booking record."
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:13762
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:13788
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:13797
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:13765
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:13791
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:13800
 msgid "Changing booking dates is not supported for accommodation bookings."
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:13803
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:13806
 msgid "Changing the number of rooms is not supported when editing a booking."
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14063
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14066
 msgid "Cannot change the date or time of a canceled booking."
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14089
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14101
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14149
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14092
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14104
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14152
 msgid "Failed to update booking data."
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14264
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14296
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14267
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14299
 msgid "This booking has already been canceled."
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14267
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14270
 msgid "Cannot change the status of a canceled booking."
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14284
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14299
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14305
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14330
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14287
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14302
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14308
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14333
 msgid "Failed to update booking status."
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14644
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14689
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14647
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14692
 msgid "The remaining slots in the schedules have an issue."
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14663
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14714
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14666
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14717
 msgid "Failed to update remaining slots."
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14894
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14915
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14897
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:14918
 msgid "The format of the email address is incorrect."
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15013
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15016
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3401
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3460
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:6993
 msgid "January"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15013
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15016
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3402
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3461
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:6994
 msgid "February"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15013
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15016
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3403
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3462
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:6995
 msgid "March"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15013
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15016
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3404
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3463
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:6996
 msgid "April"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15013
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15016
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3406
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3465
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:6998
 msgid "June"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15013
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15016
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3407
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3466
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:6999
 msgid "July"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15013
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15016
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3408
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3467
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7000
 msgid "August"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15013
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15016
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3409
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3468
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7001
 msgid "September"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15013
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15016
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3410
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3469
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7002
 msgid "October"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15013
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15016
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3411
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3470
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7003
 msgid "November"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15013
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15016
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3412
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:3471
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7004
 msgid "December"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15062
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15065
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:945
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:957
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:969
@@ -3301,54 +3301,54 @@ msgstr ""
 msgid "%s:%s "
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15395
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15396
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15398
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15399
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7054
 msgid "night"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15399
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15402
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7052
 #, php-format
 msgid "%s night %s days"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15406
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15409
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7058
 msgid "room"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15410
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15413
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7059
 msgid "rooms"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15422
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15425
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7043
 msgid "Total number of nights"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15560
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15653
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15673
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:16174
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:16207
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15563
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15656
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15676
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:16177
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:16210
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7085
 msgid "Unselected"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15769
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:15772
 #: /var/www/html/wp/wp-content/plugins/booking-package/index.php:7284
 msgid "Surcharges"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:16083
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:16093
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:16110
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:16086
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:16096
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:16113
 msgid "None"
 msgstr ""
 
-#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:17559
+#: /var/www/html/wp/wp-content/plugins/booking-package/lib/Schedule.php:17562
 msgid "Cancellation period has expired."
 msgstr ""
 

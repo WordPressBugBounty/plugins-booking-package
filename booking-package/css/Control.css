@@ -20048,3 +20048,45 @@
         margin: 0 0 8px 0;
     }
 }
+
+/* Hide top toggle bar (.switchPanel) and action button bar while item add/edit form (#addCoursePanel) is open */
+#booking_package_calendar_accounts #formPanel.bp-item-editing > .switchPanel,
+#booking_package_calendar_accounts #coursePanel.bp-item-editing > .switchPanel,
+#booking_package_calendar_accounts #guestsPanel.bp-item-editing > .switchPanel,
+#booking_package_calendar_accounts #staffPanel.bp-item-editing > .switchPanel,
+#booking_package_calendar_accounts #optionsForHotelPanel.bp-item-editing > .switchPanel,
+#booking_package_calendar_accounts #couponsPanel.bp-item-editing > .switchPanel,
+#booking_package_calendar_accounts #extraChargesPanel.bp-item-editing > .switchPanel,
+#booking_package_calendar_accounts #taxesPanel.bp-item-editing > .switchPanel,
+#booking_package_calendar_accounts #taxPanel.bp-item-editing > .switchPanel,
+#booking_package_calendar_accounts #formPanel:has(#addCoursePanel) > .switchPanel,
+#booking_package_calendar_accounts #coursePanel:has(#addCoursePanel) > .switchPanel,
+#booking_package_calendar_accounts #guestsPanel:has(#addCoursePanel) > .switchPanel,
+#booking_package_calendar_accounts #staffPanel:has(#addCoursePanel) > .switchPanel,
+#booking_package_calendar_accounts #optionsForHotelPanel:has(#addCoursePanel) > .switchPanel,
+#booking_package_calendar_accounts #couponsPanel:has(#addCoursePanel) > .switchPanel,
+#booking_package_calendar_accounts #extraChargesPanel:has(#addCoursePanel) > .switchPanel,
+#booking_package_calendar_accounts #taxesPanel:has(#addCoursePanel) > .switchPanel,
+#booking_package_calendar_accounts #taxPanel:has(#addCoursePanel) > .switchPanel,
+#booking_package_calendar_accounts #formPanel.bp-item-editing > div:not(#addCoursePanel):has(> button.button-primary),
+#booking_package_calendar_accounts #coursePanel.bp-item-editing > div:not(#addCoursePanel):has(> button.button-primary),
+#booking_package_calendar_accounts #guestsPanel.bp-item-editing > div:not(#addCoursePanel):has(> button.button-primary),
+#booking_package_calendar_accounts #staffPanel.bp-item-editing > div:not(#addCoursePanel):has(> button.button-primary),
+#booking_package_calendar_accounts #optionsForHotelPanel.bp-item-editing > div:not(#addCoursePanel):has(> button.button-primary),
+#booking_package_calendar_accounts #couponsPanel.bp-item-editing > div:not(#addCoursePanel):has(> button.button-primary),
+#booking_package_calendar_accounts #extraChargesPanel.bp-item-editing > div:not(#addCoursePanel):has(> button.button-primary),
+#booking_package_calendar_accounts #taxesPanel.bp-item-editing > div:not(#addCoursePanel):has(> button.button-primary),
+#booking_package_calendar_accounts #taxPanel.bp-item-editing > div:not(#addCoursePanel):has(> button.button-primary),
+#booking_package_calendar_accounts #formPanel:has(#addCoursePanel) > div:not(#addCoursePanel):has(> button.button-primary),
+#booking_package_calendar_accounts #coursePanel:has(#addCoursePanel) > div:not(#addCoursePanel):has(> button.button-primary),
+#booking_package_calendar_accounts #guestsPanel:has(#addCoursePanel) > div:not(#addCoursePanel):has(> button.button-primary),
+#booking_package_calendar_accounts #staffPanel:has(#addCoursePanel) > div:not(#addCoursePanel):has(> button.button-primary),
+#booking_package_calendar_accounts #optionsForHotelPanel:has(#addCoursePanel) > div:not(#addCoursePanel):has(> button.button-primary),
+#booking_package_calendar_accounts #couponsPanel:has(#addCoursePanel) > div:not(#addCoursePanel):has(> button.button-primary),
+#booking_package_calendar_accounts #extraChargesPanel:has(#addCoursePanel) > div:not(#addCoursePanel):has(> button.button-primary),
+#booking_package_calendar_accounts #taxesPanel:has(#addCoursePanel) > div:not(#addCoursePanel):has(> button.button-primary),
+#booking_package_calendar_accounts #taxPanel:has(#addCoursePanel) > div:not(#addCoursePanel):has(> button.button-primary),
+#booking_pacage_users #formFieldsPanel.bp-item-editing > div:first-child:not(#addCoursePanel),
+#booking_pacage_users #formFieldsPanel:has(#addCoursePanel) > div:first-child:not(#addCoursePanel) {
+    display: none !important;
+}

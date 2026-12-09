@@ -4,7 +4,7 @@ Donate link: https://saasproject.net/donate/
 Tags: booking, appointment, reservation, hotel booking, 予約システム
 Requires at least: 5.0
 Tested up to: 7.2
-Stable tag: 1.7.53
+Stable tag: 1.7.54
 Requires PHP: 7.2
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -305,6 +305,10 @@ Please post your questions on the [WordPress.org support forum](https://wordpres
 * Fixed: Restricted Stripe PayPay and Konbini payment methods to JPY calendars.
 * Fixed: Resolved admin mobile booking layout, dialog display, expiration date label formatting, and status synchronization issues.
 * Security Fix: Applied security updates, enhanced input validation, and tightened access and privacy controls.
+
+= 1.7.54 =
+* Improved: Enhanced the stability and reliability of online payment processing.
+* Improved: Refined the admin dashboard editing experience in Users and Calendar Accounts by hiding top toolbar controls during item addition and editing, and scrolling to the top upon saving.
 
 == Upgrade notice ==
 -

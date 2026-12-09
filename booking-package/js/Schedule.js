@@ -4508,6 +4508,7 @@ document.addEventListener('DOMContentLoaded', function() {
         
         var mainPanel = document.getElementById("couponsPanel");
         mainPanel.textContent = null;
+        mainPanel.classList.remove("bp-item-editing");
         mainPanel.appendChild(directlySwitchPanel);
         mainPanel.appendChild(buttonPanel);
         var panel = object.create('div', null, null, 'guestsSort', null, 'dnd', null);
@@ -4693,6 +4694,7 @@ document.addEventListener('DOMContentLoaded', function() {
         var buttonPanel = object.createButtonPanel(null, 'padding-bottom: 10px;', null, [addButton, saveButton] );
         var coursePanel = document.getElementById("coursePanel");
         coursePanel.textContent = null;
+        coursePanel.classList.remove("bp-item-editing");
         
         let enableFunction = false;
         var enableFunctionPanel = object.create('div', object._i18n.get('Despite having valid items, the functionality of "%s" is disabled.', [object._i18n.get('Staff')]), null, null, 'color: #ff3333;', 'hidden_panel', null);
@@ -4715,6 +4717,7 @@ document.addEventListener('DOMContentLoaded', function() {
         
         var mainPanel = document.getElementById("staffPanel");
         mainPanel.textContent = null;
+        mainPanel.classList.remove("bp-item-editing");
         mainPanel.appendChild(directlySwitchPanel);
         mainPanel.appendChild(buttonPanel);
         var panel = object.create('div', null, null, 'guestsSort', null, 'dnd', null);
@@ -4945,6 +4948,7 @@ document.addEventListener('DOMContentLoaded', function() {
         var buttonPanel = object.createButtonPanel(null, 'padding-bottom: 10px;', null, [addButton, saveButton] );
         var coursePanel = document.getElementById("coursePanel");
         coursePanel.textContent = null;
+        coursePanel.classList.remove("bp-item-editing");
         
     	let enableFunction = false;
         var enableFunctionPanel = object.create('div', object._i18n.get('Despite having valid items, the functionality of "%s" is disabled.', [object._i18n.get('Guests')]), null, null, 'color: #ff3333;', 'hidden_panel', null);
@@ -4982,6 +4986,7 @@ document.addEventListener('DOMContentLoaded', function() {
         
         var mainPanel = document.getElementById("guestsPanel");
         mainPanel.textContent = null;
+        mainPanel.classList.remove("bp-item-editing");
         mainPanel.appendChild(directlySwitchPanel);
         mainPanel.appendChild(buttonPanel);
         var panel = object.create('div', null, null, 'guestsSort', null, 'dnd', null);
@@ -5227,6 +5232,7 @@ document.addEventListener('DOMContentLoaded', function() {
         
         var mainPanel = document.getElementById("formPanel");
         mainPanel.textContent = null;
+        mainPanel.classList.remove("bp-item-editing");
         mainPanel.appendChild(buttonPanel);
         var panel = object.create('div', null, null, 'formSort', null, 'dnd', null);
         var buttons = {};
@@ -5531,6 +5537,7 @@ document.addEventListener('DOMContentLoaded', function() {
         
         var guestsPanel = document.getElementById("guestsPanel");
         guestsPanel.textContent = null;
+        guestsPanel.classList.remove("bp-item-editing");
         
         let enableFunction = false;
         var enableFunctionPanel = object.create('div', object._i18n.get('Despite having valid items, the functionality of "%s" is disabled.', [object._i18n.get('Services')]), null, null, 'color: #ff3333;', 'hidden_panel', null);
@@ -5565,6 +5572,7 @@ document.addEventListener('DOMContentLoaded', function() {
         
         var mainPanel = document.getElementById("coursePanel");
         mainPanel.textContent = null;
+        mainPanel.classList.remove("bp-item-editing");
         mainPanel.appendChild(directlySwitchPanel);
         mainPanel.appendChild(buttonPanel);
         var panel = object.create('div', null, null, 'courseSort', null, 'dnd', null);
@@ -5901,8 +5909,10 @@ document.addEventListener('DOMContentLoaded', function() {
         var buttonPanel = object.createButtonPanel(null, 'padding-bottom: 10px;', null, [addButton, saveButton] );
         var guestsPanel = document.getElementById("guestsPanel");
         guestsPanel.textContent = null;
+        guestsPanel.classList.remove("bp-item-editing");
         var mainPanel = document.getElementById("taxesPanel");
         mainPanel.textContent = null;
+        mainPanel.classList.remove("bp-item-editing");
         mainPanel.appendChild(buttonPanel);
         
         var panel = object.create('div', null, null, 'taxesSort', null, 'dnd', null);
@@ -6146,8 +6156,10 @@ document.addEventListener('DOMContentLoaded', function() {
         var buttonPanel = object.createButtonPanel(null, 'padding-bottom: 10px;', null, [addButton, saveButton] );
         var guestsPanel = document.getElementById("guestsPanel");
         guestsPanel.textContent = null;
+        guestsPanel.classList.remove("bp-item-editing");
         var mainPanel = document.getElementById("extraChargesPanel");
         mainPanel.textContent = null;
+        mainPanel.classList.remove("bp-item-editing");
         mainPanel.appendChild(buttonPanel);
         
         var panel = object.create('div', null, null, 'extraChargesSort', null, 'dnd', null);
@@ -6390,8 +6402,10 @@ document.addEventListener('DOMContentLoaded', function() {
         var buttonPanel = object.createButtonPanel(null, 'padding-bottom: 10px;', null, [addButton, saveButton] );
         var guestsPanel = document.getElementById("guestsPanel");
         guestsPanel.textContent = null;
+        guestsPanel.classList.remove("bp-item-editing");
         var mainPanel = document.getElementById("taxPanel");
         mainPanel.textContent = null;
+        mainPanel.classList.remove("bp-item-editing");
         mainPanel.appendChild(buttonPanel);
         
         var panel = object.create('div', null, null, 'taxSort', null, 'dnd', null);
@@ -6641,6 +6655,7 @@ document.addEventListener('DOMContentLoaded', function() {
         var buttonPanel = object.createButtonPanel(null, 'padding-bottom: 10px;', null, [addButton, saveButton] );
         var mainPanel = document.getElementById("optionsForHotelPanel");
         mainPanel.textContent = null;
+        mainPanel.classList.remove("bp-item-editing");
         mainPanel.appendChild(buttonPanel);
         
         var panel = object.create('div', null, null, 'optionsForHotelSort', null, 'dnd', null);
@@ -7765,6 +7780,9 @@ document.addEventListener('DOMContentLoaded', function() {
     	object._console.log("calendarType = " + calendarType);
     	object._console.log(account)
     	var closeHeghit = mainPanel.clientHeight;
+    	if (mainPanel && mainPanel.id !== 'calendarAccountList' && mode !== 'addCalendarAccount') {
+    		mainPanel.classList.add('bp-item-editing');
+    	}
     	var addPanel = object.create('div', null, null, 'addCoursePanel', null, null, null);
     	mainPanel.appendChild(addPanel);
     	
@@ -8851,6 +8869,7 @@ document.addEventListener('DOMContentLoaded', function() {
         cancelButton.onclick = function(event){
         	
         	mainPanel.removeChild(addPanel);
+        	mainPanel.classList.remove('bp-item-editing');
         	mainPanel.style.height = null;
         	object._console.log("cancelButton closeHeghit = " + closeHeghit);
         	callback("close");
@@ -9025,9 +9044,11 @@ document.addEventListener('DOMContentLoaded', function() {
                     if(json['status'] != 'error'){
                         
                         mainPanel.removeChild(addPanel);
+                        mainPanel.classList.remove('bp-item-editing');
                         mainPanel.style.height = null;
                         object._console.log(json);
                         callback(json);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
                         
                     }else{
                         
@@ -9061,6 +9082,9 @@ document.addEventListener('DOMContentLoaded', function() {
     	object._console.log(inputTypeList);
     	var addPanel = document.createElement("div");
     	addPanel.id = "addCoursePanel";
+    	if (mainPanel && mainPanel.id !== 'calendarAccountList') {
+    		mainPanel.classList.add('bp-item-editing');
+    	}
     	
         var inputData = {};
         if (mode == object._prefix + 'updateCourse') {
@@ -10013,6 +10037,7 @@ document.addEventListener('DOMContentLoaded', function() {
         cancelButton.onclick = function(event){
         	
         	columnsPanel.removeChild(addPanel);
+        	mainPanel.classList.remove('bp-item-editing');
         	columnsPanel.style.height = '';
         	columns[key].setAttribute("class", "dnd_column ui-sortable-handle");
         	callback('cancel');
@@ -10183,11 +10208,13 @@ document.addEventListener('DOMContentLoaded', function() {
                     
                     if (json['status'] != 'error') {
                         
+                        mainPanel.classList.remove('bp-item-editing');
                         mainPanel.style.height = null;
                         columnsPanel.style.height = '';
                         object._console.log(json);
                         callback(json);
                         object.loadingPanel.setAttribute("class", "hidden_panel");
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
                         
                     } else {
                         

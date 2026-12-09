@@ -583,6 +583,7 @@ Member_manage.prototype.formFieldsPanel = function(formFields) {
     
     var mainPanel = document.getElementById("formFieldsPanel");
     mainPanel.textContent = null;
+    mainPanel.classList.remove("bp-item-editing");
     mainPanel.appendChild(buttonPanel);
     
     function areObjectKeyOrdersEqual(obj1, obj2) {
@@ -962,6 +963,9 @@ Member_manage.prototype.addItem = function (mainPanel, mode, inputType, callback
     object._console.log(inputTypeList);
     var inputData = {};
     var closeHeghit = mainPanel.clientHeight;
+    if (mainPanel) {
+        mainPanel.classList.add("bp-item-editing");
+    }
     var addPanel = object.create('div', null, null, 'addCoursePanel', null, null, null);
     mainPanel.appendChild(addPanel);
     var table = object.create('table', null, null, null, null, 'form-table', null);
@@ -1233,6 +1237,7 @@ Member_manage.prototype.addItem = function (mainPanel, mode, inputType, callback
     cancelButton.onclick = function(event){
         
         mainPanel.removeChild(addPanel);
+        mainPanel.classList.remove("bp-item-editing");
         mainPanel.style.height = null;
         object._console.log("cancelButton closeHeghit = " + closeHeghit);
         callback("close");
@@ -1273,10 +1278,12 @@ Member_manage.prototype.addItem = function (mainPanel, mode, inputType, callback
             if (json['status'] != 'error') {
                 
                 mainPanel.removeChild(addPanel);
+                mainPanel.classList.remove("bp-item-editing");
                 mainPanel.style.height = null;
                 object._console.log(json);
                 callback(json);
-                
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+
             } else {
                 
                 alert(json["message"]);

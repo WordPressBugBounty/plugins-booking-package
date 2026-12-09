@@ -741,7 +741,13 @@
                 
             }
             
-            $this->addBookingIdOnPayPal($id, 'Booking ID: ' . $bookingId . ', Name: ' . $name, $token, $payment_live);
+            $customId = (intval($bookingId) > 0) ? ('Booking ID: ' . $bookingId . ', Name: ' . $name) : ('Name: ' . $name . ', Date: ' . $bookingDate);
+            if (function_exists('mb_substr')) {
+                $customId = mb_substr($customId, 0, 127, 'UTF-8');
+            } else if (strlen($customId) > 127) {
+                $customId = substr($customId, 0, 127);
+            }
+            $this->addBookingIdOnPayPal($id, $customId, $token, $payment_live);
             $captureResult = $this->capturePayPal($id, $token, $payment_live);
             if (!is_array($captureResult) || isset($captureResult['error'])) {
                 
@@ -751,19 +757,32 @@
                 
             }
             
-            $raw = wp_remote_request($url, $args);
-            if (is_wp_error($raw)) {
-                $message['error'] = 'Payment through PayPal failed.';
-                return $message;
-            }
-            $httpCode = intval(wp_remote_retrieve_response_code($raw));
-            $response = json_decode(wp_remote_retrieve_body($raw), true);
-            
+            $httpCode = 200;
+            $response = $captureResult;
+            $orderStatus = isset($response['status']) ? strtoupper((string)$response['status']) : '';
             $captureRecord = (isset($response['purchase_units'][0]['payments']['captures'][0]) && is_array($response['purchase_units'][0]['payments']['captures'][0])) ? $response['purchase_units'][0]['payments']['captures'][0] : null;
-            $captureId = (is_array($captureRecord) && !empty($captureRecord['id'])) ? $captureRecord['id'] : '';
+            $captureId = (is_array($captureRecord) && !empty($captureRecord['id'])) ? (string)$captureRecord['id'] : '';
             $captureStatus = (is_array($captureRecord) && isset($captureRecord['status'])) ? strtoupper((string)$captureRecord['status']) : '';
+            $needsAmountCheck = ($expectedAmount !== null && $expectedCurrency !== null);
+            $hasAmountInfo = (is_array($captureRecord) && isset($captureRecord['amount']['value']) && isset($captureRecord['amount']['currency_code']));
             
-            if ($httpCode > 0 && $httpCode < 400 && isset($response['status']) && $response['status'] == 'COMPLETED' && !empty($captureId) && $captureStatus === 'COMPLETED') {
+            if ($orderStatus === '' || $captureId === '' || $captureStatus === '' || ($needsAmountCheck && !$hasAmountInfo)) {
+                
+                $raw = wp_remote_request($url, $args);
+                if (is_wp_error($raw)) {
+                    $message['error'] = 'Payment through PayPal failed.';
+                    return $message;
+                }
+                $httpCode = intval(wp_remote_retrieve_response_code($raw));
+                $response = json_decode(wp_remote_retrieve_body($raw), true);
+                $orderStatus = (is_array($response) && isset($response['status'])) ? strtoupper((string)$response['status']) : '';
+                $captureRecord = (is_array($response) && isset($response['purchase_units'][0]['payments']['captures'][0]) && is_array($response['purchase_units'][0]['payments']['captures'][0])) ? $response['purchase_units'][0]['payments']['captures'][0] : null;
+                $captureId = (is_array($captureRecord) && !empty($captureRecord['id'])) ? (string)$captureRecord['id'] : '';
+                $captureStatus = (is_array($captureRecord) && isset($captureRecord['status'])) ? strtoupper((string)$captureRecord['status']) : '';
+                
+            }
+            
+            if ($httpCode > 0 && $httpCode < 400 && $orderStatus === 'COMPLETED' && !empty($captureId) && in_array($captureStatus, array('COMPLETED', 'PENDING'), true)) {
                 
                 if ($expectedAmount !== null && $expectedCurrency !== null) {
                     
@@ -799,12 +818,8 @@
                     
                 }
                 
-                $message['cardToken'] = isset($response['id']) ? $response['id'] : $id;
-                if (isset($response['purchase_units'][0]['payments']['captures'][0]['id'])) {
-                    
-                    $message['cardToken'] = $response['purchase_units'][0]['payments']['captures'][0]['id'];
-                    
-                }
+                $message['cardToken'] = $captureId;
+                $message['status'] = strtolower($captureStatus);
                 
             } else {
                 
