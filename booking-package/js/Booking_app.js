@@ -92,7 +92,7 @@
         this._totalAmount = null;
         this._paymentRequest = null;
         this._stripeElements = null;
-        this.__expressCheckoutRequest = null;
+        this._expressCheckoutRequest = null;
         this._guestForDayOfTheWeekRates = 0;
         this._clientForStripe = null;
         this._hotelOptions = [];
@@ -573,7 +573,7 @@
     
     Booking_Package.prototype.setNewNonce = function(data) {
         
-        if (data.new_nonce != null) {
+        if (data != null && data.new_nonce != null) {
             
             this._nonce = data.new_nonce;
             
@@ -689,8 +689,11 @@
             window.history.replaceState(null, '', url.href);
             if (object._callback_stripe.redirect_status === 'succeeded') {
                 
-                object.savedBookingCompletedPanel();
-                return null;
+                if (object.savedBookingCompletedPanel() !== false) {
+                    
+                    return null;
+                    
+                }
                 
             }
             
@@ -748,7 +751,7 @@
                     
                     var bookingBlockPanel = document.getElementById("bookingBlockPanel");
                     bookingBlockPanel.classList.remove("hidden_panel");
-                    var post = {booking_package_nonce: object._nonce, booking_package_wp_rest_nonce: object._wp_rest_nonce, booking_package_wp_rest_nonce: object._wp_rest_nonce, plugin_name: object._plugin_name, action: object._action, mode: object._prefix + 'getReservationData', year: year, month: month, day: 1, public: true, accountKey: accountKey};
+                    var post = {booking_package_nonce: object._nonce, booking_package_wp_rest_nonce: object._wp_rest_nonce, plugin_name: object._plugin_name, action: object._action, mode: object._prefix + 'getReservationData', year: year, month: month, day: 1, public: true, accountKey: accountKey};
                     object.setFunction("getReservationData", post);
                     new Booking_App_XMLHttp(object._url, post, false, function(calendarData) {
                         
@@ -7932,7 +7935,7 @@
                 } else if (paymentRadios[i].value == 'stripe_konbini') {
                     
                     paymentSpans[i].classList.add("locally");
-                    paymentSpans[i].textContent = object._i18n.get("Pay at Convenience Store (via Stripe)");
+                    paymentSpans[i].textContent = object._i18n.get("Pay at Convenience Store");
                     
                 } else if (paymentRadios[i].value == 'stripe_paypay') {
                     
@@ -8073,22 +8076,53 @@
                         
                         if (paymentResponse.paymentName == 'stripe' && paymentResponse.stripeKonbini != null) {
                             
-                            const stripe = Stripe(paymentResponse.stripeKonbini.stripe_public_key);
-                            stripe.confirmKonbiniPayment(paymentResponse.stripeKonbini.client_secret, paymentResponse.stripeKonbini.requestKonbini).then(function(result) {
+                            if (typeof Stripe !== 'function') {
                                 
-                                object._console.log(result);
+                                object._console.error('Stripe SDK is not loaded.');
                                 var bookingBlockPanel = document.getElementById("bookingBlockPanel");
-                                bookingBlockPanel.classList.add('hidden_panel');
-                                
-                                // This promise resolves when the customer closes the modal
-                                if (result.error) {
+                                if (bookingBlockPanel != null) {
                                     
-                                    console.log(result.error.message);
-                                    window.alert(result.error.message);
+                                    bookingBlockPanel.classList.add('hidden_panel');
                                     
                                 }
+                                window.alert(object.i18n('Payment processing failed. Please try again.'));
                                 
-                            });
+                            } else {
+                                
+                                const stripe = Stripe(paymentResponse.stripeKonbini.stripe_public_key);
+                                stripe.confirmKonbiniPayment(paymentResponse.stripeKonbini.client_secret, paymentResponse.stripeKonbini.requestKonbini).then(function(result) {
+                                    
+                                    object._console.log(result);
+                                    var bookingBlockPanel = document.getElementById("bookingBlockPanel");
+                                    if (bookingBlockPanel != null) {
+                                        
+                                        bookingBlockPanel.classList.add('hidden_panel');
+                                        
+                                    }
+                                    
+                                    // This promise resolves when the customer closes the modal
+                                    if (result && result.error) {
+                                        
+                                        console.log(result.error.message);
+                                        window.alert(result.error.message);
+                                        
+                                    }
+                                    
+                                }).catch(function(err) {
+                                    
+                                    object._console.error(err);
+                                    var bookingBlockPanel = document.getElementById("bookingBlockPanel");
+                                    if (bookingBlockPanel != null) {
+                                        
+                                        bookingBlockPanel.classList.add('hidden_panel');
+                                        
+                                    }
+                                    var errMsg = (err && typeof err.message === 'string' && err.message.length > 0) ? err.message : object.i18n('Payment processing failed. Please try again.');
+                                    window.alert(errMsg);
+                                    
+                                });
+                                
+                            }
                             
                         }
                         
@@ -8562,7 +8596,11 @@
                 
             }
             
-            locallyPanel.classList.remove('hidden_panel');
+            if (locallyPanel != null) {
+                
+                locallyPanel.classList.remove('hidden_panel');
+                
+            }
             if (stripeKonbiniPanel != null) {
                 
                 stripeKonbiniPanel.classList.add('hidden_panel');
@@ -8595,7 +8633,11 @@
                 
             }
             
-            locallyPanel.classList.add('hidden_panel');
+            if (locallyPanel != null) {
+                
+                locallyPanel.classList.add('hidden_panel');
+                
+            }
             if (locallyPanel != null && object._selectedPaymentMethod == 'locally') {
                 
                 locallyPanel.classList.remove('hidden_panel');
@@ -8822,7 +8864,22 @@
         const post_data = storeage.getObject('post_data');
         const confirmVerificationCode = storeage.getObject('confirmVerificationCode');
         const saved_booking_completed_panel = storeage.getHTML('saved_booking_completed_panel');
-        post_data.payToken = object._callback_stripe.payment_intent;
+        if (!post_data || typeof post_data !== 'object' || !saved_booking_completed_panel) {
+            
+            storeage.removeItem('booking_data');
+            storeage.removeItem('post_data');
+            storeage.removeItem('confirmVerificationCode');
+            storeage.removeItem('saved_booking_completed_panel');
+            storeage.removeItem('saved_durationStay_panel');
+            object._callback_stripe = false;
+            return false;
+            
+        }
+        if (object._callback_stripe && object._callback_stripe.payment_intent) {
+            
+            post_data.payToken = object._callback_stripe.payment_intent;
+            
+        }
         
         let sendVerificationCode = false;
         if (parseInt(confirmVerificationCode) === 1) {
@@ -9695,6 +9752,14 @@
         }
         
         
+        var payPalErrorMessage = document.createElement("div");
+        payPalErrorMessage.id = "booking-package_paypal_error";
+        payPalErrorMessage.setAttribute("role", "alert");
+        payPalErrorMessage.classList.add("hidden_panel");
+        payPalErrorMessage.style.color = "#fa755a";
+        payPalErrorMessage.style.marginBottom = "8px";
+        payPalPanel.appendChild(payPalErrorMessage);
+        
         var submit_payment = document.createElement("div");
         submit_payment.id = "paypal-button";
         payPalPanel.appendChild(submit_payment);
@@ -9707,11 +9772,23 @@
             
         }
         
-        paypal.Buttons({
+        if (typeof paypal === 'undefined' || typeof paypal.Buttons !== 'function') {
+            
+            object._console.error('PayPal SDK is not loaded.');
+            return;
+            
+        }
+        
+        var formValidationFailed = false;
+        var renderPromise = paypal.Buttons({
             
             createOrder: function(data, actions) {
                 
-               var total = 0;
+                formValidationFailed = false;
+                payPalErrorMessage.textContent = '';
+                payPalErrorMessage.classList.add('hidden_panel');
+                
+                var total = 0;
                 var goodsList = object.getGoodsList();
                 
                 if (calendarAccount.type == "hotel") {
@@ -9751,20 +9828,32 @@
                 object._console.log(post);
                 if (post != false) {
                     
+                    var currencyCode = String(currency || '').toUpperCase();
+                    var amountPayload = {
+                        value: total,
+                    };
+                    if (currencyCode !== '') {
+                        
+                        amountPayload.currency_code = currencyCode;
+                        
+                    }
                     return actions.order.create({
                         purchase_units: [{
-                            amount: {
-                                value: total,
-                                /**currency_code: currency.toUpperCase(),**/
-                            }
+                            amount: amountPayload
                         }],
                         intent: 'CAPTURE',
                     });
                 
                 } else {
                     
+                    formValidationFailed = true;
                     object.showUnfilled(formPanelList);
-                    return {transactions: []};
+                    if (actions && typeof actions.reject === 'function') {
+                        
+                        return actions.reject();
+                        
+                    }
+                    return Promise.reject(new Error('Form validation failed.'));
                     
                 }
                 
@@ -9775,10 +9864,39 @@
                 object._console.log(data);
                 callback(data);
                 
+            },
+            onError: function(err) {
+                
+                var bookingBlockPanel = document.getElementById("bookingBlockPanel");
+                if (bookingBlockPanel != null) {
+                    
+                    bookingBlockPanel.classList.add('hidden_panel');
+                    
+                }
+                if (formValidationFailed === true) {
+                    
+                    formValidationFailed = false;
+                    return;
+                    
+                }
+                object._console.error(err);
+                var errMessage = (err && typeof err.message === 'string' && err.message.length > 0) ? err.message : object.i18n('Payment processing failed. Please try again.');
+                payPalErrorMessage.textContent = errMessage;
+                payPalErrorMessage.classList.remove('hidden_panel');
+                
             }
             
             
         }).render('#paypal-button');
+        if (renderPromise && typeof renderPromise.catch === 'function') {
+            
+            renderPromise.catch(function(err) {
+                
+                object._console.error(err);
+                
+            });
+            
+        }
         
     }
     
@@ -9843,6 +9961,13 @@
         const calendarAccount = object._calendarAccount;
         const storeage = new Booking_Package_sessionStorage(object._debug, object._prefix);
         
+        var payPayErrorMessage = document.createElement('div');
+        payPayErrorMessage.id = 'booking-package_stripe_paypay_error';
+        payPayErrorMessage.setAttribute('role', 'alert');
+        payPayErrorMessage.classList.add('hidden_panel');
+        payPayErrorMessage.style.color = '#fa755a';
+        payPayErrorMessage.style.marginBottom = '8px';
+        
         var payPayButton = document.createElement('button');
         //payPayButton.classList.add("returnButton");
         payPayButton.classList.add("book_now_button");
@@ -9852,8 +9977,16 @@
         stripePayPayPanel.id = "booking-package_pay_with_stripe_paypay";
         stripePayPayPanel.classList.add("hidden_panel");
         stripePayPayPanel.classList.add('bottomBarPanel');
+        stripePayPayPanel.appendChild(payPayErrorMessage);
         stripePayPayPanel.appendChild(payPayButton);
         cartPanel.appendChild(stripePayPayPanel);
+        
+        if (typeof Stripe !== 'function') {
+            
+            object._console.error('Stripe SDK is not loaded.');
+            return;
+            
+        }
         
         const stripe = Stripe(stripe_public_key);
         var total = 0;
@@ -9869,13 +10002,15 @@
             var valueList = {};
             var verificationCode = null;
             var verificationToken = null;
+            payPayErrorMessage.textContent = '';
+            payPayErrorMessage.classList.add('hidden_panel');
             var post = object.verifyForm("stripe", object._nonce, object._action, calendarData.date, schedule, courseList, formData, formPanelList, inputData, valueList, selectedOptions);
             object._console.log(formData);
             object._console.log(inputData);
             
             if (object._bookingVerificationCode !== false) {
                 
-                object._console.error('_bookingVerificationCode = ' + this._bookingVerificationCode);
+                object._console.error('_bookingVerificationCode = ' + object._bookingVerificationCode);
                 if (post !== false) {
                     
                     object._console.log(post);
@@ -9895,16 +10030,27 @@
                         
                     });
                     
+                } else {
+                    
+                    object.showUnfilled(formPanelList);
+                    
                 }
                 
             } else {
                 
-                object.isReCAPTCHA_v3(function() {
+                if (post !== false) {
                     
-                    paypay_via_stripe(post, stripe_public_key);
+                    object.isReCAPTCHA_v3(function() {
+                        
+                        paypay_via_stripe(post, stripe_public_key);
+                        
+                    });
                     
-                });
-                
+                } else {
+                    
+                    object.showUnfilled(formPanelList);
+                    
+                }
                 
             }
             
@@ -9912,7 +10058,7 @@
                 
                 const return_url = new URL(window.location.href);
                 return_url.searchParams.set('callback_stripe', '1');
-                object.intentForStripe('intentForStripePayPay', post, formPanelList, function(client) {
+                object.intentForStripe('intentForStripePayPay', post, formPanelList, async function(client) {
                     
                     if (client === false) {
                         
@@ -9921,37 +10067,122 @@
                     }
                     
                     object._console.log(client);
-                    event.preventDefault();
-                    // Set the clientSecret of the PaymentIntent
-                    const { error } = stripe.confirmPayment({
-                        clientSecret: client.client_secret,
-                        confirmParams: {
-                            payment_method_data: {
-                            type: 'paypay',
-                        },
-                        // Return URL where the customer should be redirected after the authorization
-                        return_url: return_url.toString(),
-                        },
-                    });
-                    
-                    if (error) {
-                        // Inform the customer that there was an error.
-                        const errorElement = document.getElementById('error-message');
-                        errorElement.textContent = result.error.message;
+                    if (event && typeof event.preventDefault === 'function') {
+                        
+                        event.preventDefault();
+                        
                     }
+                    
+                    var bookingBlockPanel = document.getElementById("bookingBlockPanel");
+                    var bookingPost = object.verifyForm("sendBooking", object._nonce, object._action, calendarData.date, schedule, courseList, formData, formPanelList, inputData, valueList, selectedOptions);
+                    if (bookingPost === false) {
+                        
+                        if (bookingBlockPanel != null) {
+                            
+                            bookingBlockPanel.classList.add('hidden_panel');
+                            
+                        }
+                        object.showUnfilled(formPanelList);
+                        return null;
+                        
+                    }
+                    bookingPost.stripe_paypay = 1;
+                    if (verificationCode != null && verificationToken != null) {
+                        
+                        bookingPost.verificationCode = verificationCode;
+                        bookingPost.verificationToken = verificationToken;
+                        
+                    }
+                    if (object._wp_rest_nonce != null) {
+                        
+                        bookingPost.booking_package_wp_rest_nonce = object._wp_rest_nonce;
+                        
+                    }
+                    bookingPost.payType = 'stripe';
+                    bookingPost.payToken = client.id;
                     
                     var result = {token: {id: client.id}, paymentName: 'stripe', stripePayPay: {stripe_public_key: stripe_public_key, client_secret: client.client_secret}};
                     object._console.log(result);
                     storeage.setObject('booking_data', result);
-                    var post = object.verifyForm("sendBooking", object._nonce, object._action, calendarData.date, schedule, courseList, formData, formPanelList, inputData, valueList, selectedOptions);
-                    post.stripe_paypay = 1;
-                    if (verificationCode != null && verificationToken != null) {
+                    storeage.setObject('confirmVerificationCode', (object._bookingVerificationCode !== false && bookingPost.stripe === 1) ? 1 : 0);
+                    storeage.setObject('post_data', bookingPost);
+                    var liveInputFormPanel = document.getElementById('booking-package_inputFormPanel');
+                    if (liveInputFormPanel != null) {
                         
-                        post.verificationCode = verificationCode;
-                        post.verificationToken = verificationToken;
+                        var clonedInputFormPanel = liveInputFormPanel.cloneNode(true);
+                        var clonedPaymentMethod = clonedInputFormPanel.querySelector('#booking-package_paymentMethod');
+                        if (clonedPaymentMethod && clonedPaymentMethod.parentNode) {
+                            
+                            clonedPaymentMethod.parentNode.removeChild(clonedPaymentMethod);
+                            
+                        }
+                        var clonedPaymentPanel = clonedInputFormPanel.querySelector('#paymentPanel');
+                        if (clonedPaymentPanel && clonedPaymentPanel.parentNode) {
+                            
+                            clonedPaymentPanel.parentNode.removeChild(clonedPaymentPanel);
+                            
+                        }
+                        clonedInputFormPanel.classList.add('hidden_panel');
+                        storeage.setHTML('saved_booking_completed_panel', clonedInputFormPanel);
                         
                     }
-                    object.createdBookingCompletedPanel(post, 'stripe', client, formPanelList, valueList, selectedOptions);
+                    if (calendarAccount.type === 'hotel') {
+                        
+                        var liveDurationStayPanel = document.getElementById('booking-package_durationStay');
+                        if (liveDurationStayPanel != null) {
+                            
+                            var clonedDurationStayPanel = liveDurationStayPanel.cloneNode(true);
+                            clonedDurationStayPanel.classList.add('hidden_panel');
+                            storeage.setHTML('saved_durationStay_panel', clonedDurationStayPanel);
+                            
+                        }
+                        
+                    }
+                    
+                    var confirmResult = null;
+                    try {
+                        
+                        // Set the clientSecret of the PaymentIntent
+                        confirmResult = await stripe.confirmPayment({
+                            clientSecret: client.client_secret,
+                            confirmParams: {
+                                payment_method_data: {
+                                    type: 'paypay',
+                                },
+                                // Return URL where the customer should be redirected after the authorization
+                                return_url: return_url.toString(),
+                            },
+                        });
+                        
+                    } catch (err) {
+                        
+                        confirmResult = { error: err };
+                        
+                    }
+                    
+                    var error = (confirmResult && confirmResult.error) ? confirmResult.error : null;
+                    if (error) {
+                        
+                        storeage.removeItem('booking_data');
+                        storeage.removeItem('post_data');
+                        storeage.removeItem('confirmVerificationCode');
+                        storeage.removeItem('saved_booking_completed_panel');
+                        storeage.removeItem('saved_durationStay_panel');
+                        // Inform the customer that there was an error.
+                        if (bookingBlockPanel != null) {
+                            
+                            bookingBlockPanel.classList.add('hidden_panel');
+                            
+                        }
+                        var errorMessage = (typeof error.message === 'string' && error.message.length > 0) ? error.message : object.i18n('Payment processing failed. Please try again.');
+                        payPayErrorMessage.textContent = errorMessage;
+                        payPayErrorMessage.classList.remove('hidden_panel');
+                        window.alert(errorMessage);
+                        return null;
+                        
+                    }
+                    
+                    object.createdBookingCompletedPanel(bookingPost, 'stripe', client, formPanelList, valueList, selectedOptions);
                     
                 });
                 
@@ -9996,10 +10227,18 @@
             var post = object.verifyForm("stripe", object._nonce, object._action, calendarData.date, schedule, courseList, formData, formPanelList, inputData, valueList, selectedOptions);
             object._console.log(formData);
             object._console.log(inputData);
+            if (post === false) {
+                
+                object.showUnfilled(formPanelList);
+                return null;
+                
+            }
             const name = object.getName(formData, inputData);
             const email = object.getEmail(formData, inputData);
             if (name === false || email === false) {
                 
+                object.showUnfilled(formPanelList);
+                window.alert(object.i18n('Please enter your name and email address.'));
                 return null;
                 
             }
@@ -10062,6 +10301,13 @@
         
         
         object._console.log('total = ' + total);
+        
+        if (typeof Stripe !== 'function') {
+            
+            object._console.error('Stripe SDK is not loaded.');
+            return;
+            
+        }
         
         var stripe = Stripe(stripe_public_key);
         var elements = stripe.elements();
@@ -10153,13 +10399,17 @@
                     
                     object._console.log(result);
                     var bookingBlockPanel = document.getElementById("bookingBlockPanel");
-                    bookingBlockPanel.classList.add('hidden_panel');
+                    if (bookingBlockPanel != null) {
+                        
+                        bookingBlockPanel.classList.add('hidden_panel');
+                        
+                    }
                     
-                    if (result.error) {
+                    if (result && result.error) {
                         
                         window.alert(result.error.message);
                         
-                    } else {
+                    } else if (result && result.paymentIntent) {
                         // The payment has been processed!
                         if (result.paymentIntent.status === 'succeeded'|| result.paymentIntent.status == 'requires_capture') {
                             
@@ -10172,6 +10422,18 @@
                         }
                         
                     }
+                    
+                }).catch(function(err) {
+                    
+                    object._console.error(err);
+                    var bookingBlockPanel = document.getElementById("bookingBlockPanel");
+                    if (bookingBlockPanel != null) {
+                        
+                        bookingBlockPanel.classList.add('hidden_panel');
+                        
+                    }
+                    var errMsg = (err && typeof err.message === 'string' && err.message.length > 0) ? err.message : object.i18n('Payment processing failed. Please try again.');
+                    window.alert(errMsg);
                     
                 });
                 
@@ -10388,7 +10650,11 @@
                     ).then(function(confirmResult) {
                         
                         var bookingBlockPanel = document.getElementById("bookingBlockPanel");
-                        bookingBlockPanel.classList.add('hidden_panel');
+                        if (bookingBlockPanel != null) {
+                            
+                            bookingBlockPanel.classList.add('hidden_panel');
+                            
+                        }
                         
                         if (confirmResult.error) {
                             
@@ -10411,6 +10677,12 @@
                                         callback(ev);
                                         
                                     }
+                                }).catch(function(err) {
+                                    
+                                    object._console.error(err);
+                                    var errMsg = (err && typeof err.message === 'string' && err.message.length > 0) ? err.message : object.i18n('Payment processing failed. Please try again.');
+                                    window.alert(errMsg);
+                                    
                                 });
                                 
                             } else {
@@ -10420,6 +10692,19 @@
                                 
                             }
                         }
+                    }).catch(function(err) {
+                        
+                        object._console.error(err);
+                        var bookingBlockPanel = document.getElementById("bookingBlockPanel");
+                        if (bookingBlockPanel != null) {
+                            
+                            bookingBlockPanel.classList.add('hidden_panel');
+                            
+                        }
+                        ev.complete('fail');
+                        var errMsg = (err && typeof err.message === 'string' && err.message.length > 0) ? err.message : object.i18n('Payment processing failed. Please try again.');
+                        window.alert(errMsg);
+                        
                     });
                     
                 }
@@ -10469,6 +10754,7 @@
     Booking_Package.prototype.getTotalAmount = function() {
         
         const object = this;
+        const calendarAccount = object._calendarAccount;
         const goodsList = object.getGoodsList();
         let amount = 0;
         let taxes = 0;
@@ -10577,9 +10863,28 @@
                 */
                 object._console.log(response);
                 object.setNewNonce(response);
-                if (response.status === false) {
+                if (!response || response.status === false || !response.client_secret) {
                     
-                    bookingBlockPanel.classList.add("hidden_panel");
+                    if (bookingBlockPanel != null) {
+                        
+                        bookingBlockPanel.classList.add("hidden_panel");
+                        
+                    }
+                    var intentErrorMessage = '';
+                    if (response && response.error && typeof response.error.message === 'string' && response.error.message.length > 0) {
+                        
+                        intentErrorMessage = response.error.message;
+                        
+                    } else if (response && typeof response.message === 'string' && response.message.length > 0) {
+                        
+                        intentErrorMessage = response.message;
+                        
+                    } else {
+                        
+                        intentErrorMessage = object.i18n('Payment processing failed. Please try again.');
+                        
+                    }
+                    window.alert(intentErrorMessage);
                     callback(false);
                     return;
                     

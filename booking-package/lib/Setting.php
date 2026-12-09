@@ -97,6 +97,8 @@
 				'deleteBookingData'                     => array( 'edit_others_posts' => false, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
 				'getMembers'                            => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
 				$this->prefix . 'getDownloadCSV'        => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
+				'searchBookedCustomers'                 => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
+				'getDownloadSearchedCSV'                => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
 				'getUsersBookedList'                    => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
 				'createUser'                            => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
 				'updateUser'                            => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => true ), 
@@ -118,6 +120,9 @@
                 'updatePaidSubscription'                => array( 'edit_others_posts' => false, $this->prefix . 'manager' => false, $this->prefix . 'editor' => false ), 
 				
 				'setting'                               => array( 'edit_others_posts' => false, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
+				'getBlockEmailLists'                    => array( 'edit_others_posts' => false, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
+				'addBlockEmail'                         => array( 'edit_others_posts' => false, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
+				'deleteBlockEmail'                      => array( 'edit_others_posts' => false, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
 				'updateMemberSetting'                   => array( 'edit_others_posts' => false, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
 				'deleteCalendarAccount'                 => array( 'edit_others_posts' => false, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
 				'updateCss'                             => array( 'edit_others_posts' => false, $this->prefix . 'manager' => false, $this->prefix . 'editor' => false ), 
@@ -335,7 +340,7 @@
                         ),
                         1 => array(
                             'key' => 'expirationDateFromMonth',
-                            'name' => __('From', 'booking-package') . ': ',
+                            'name' => __('From:', 'booking-package'),
                             'value' => null,
                             'inputType' => 'SELECT',
                             'isExtensionsValid' => 1, 
@@ -365,7 +370,7 @@
                         ),
                         4 => array(
                             'key' => 'expirationDateToMonth',
-                            'name' => __('To', 'booking-package') . ': ',
+                            'name' => __('To:', 'booking-package'),
                             'value' => null,
                             'inputType' => 'SELECT',
                             'isExtensionsValid' => 1, 
@@ -699,6 +704,7 @@
                             '1825' => sprintf(__('%d years', 'booking-package'), 5), 
                         )
                     ), 
+                    'saveIpAddress' => array('name' => __('Record Client IP Address on Bookings', 'booking-package'), 'value' => '0', 'isExtensionsValid' => 0, 'inputLimit' => 2, 'inputType' => 'CHECK', 'valueList' => array('1' => __('Enabled', 'booking-package'))), 
                     'ajax_url' => array('name' => __('AJAX URL for Public Page', 'booking-package'), 'value' => 'top', 'isExtensionsValid' => 0, 'inputLimit' => 1, 'inputType' => 'SELECT', 'valueList' => 
                     array(
                         /** 'ajax' => plugins_url() . '/booking-package/ajax.php', **/
@@ -712,60 +718,6 @@
                     'lineBreakCodesInCsv' => array('name' => __('CSV File Line Break Code', 'booking-package'), 'value' => 'LF', 'isExtensionsValid' => 0, 'inputLimit' => 2, 'inputType' => 'RADIO', 'valueList' => array('LF' => 'LF', 'CRLF' => 'CRLF')),
                     
                     'googleAnalytics' => array('name' => __('Tracking ID for Google Analytics', 'booking-package'), 'deprecated' => true, 'value' => '', 'isExtensionsValid' => 0, 'inputLimit' => 1, 'inputType' => 'TEXT'), 
-                    
-                    'customizeStatus' => array(
-                        'key' => 'customizeStatus', 
-                        'name' => __('Color Settings for Booking Status', 'booking-package'), 
-                        'disabled' => 0, 
-                        'value' => '1', 
-                        'inputLimit' => 2, 
-                        'inputType' => 'MULTIPLE_FIELDS', 
-                        'isExtensionsValid' => 0, 
-                        'option' => 0,
-                        'valueList' => array(
-                            0 => array(
-                                'key' => 'statusFontColor',
-                                'name' => __('Font Color', 'booking-package') . ': ',
-                                'value' => '#fff',
-                                'inputType' => 'COLOR',
-                                'className' => 'multiple_fields_margin_top',
-                                'isExtensionsValid' => 0, 
-                                'actions' => null,
-                                'valueList' => array(),
-                            ),
-                            1 => array(
-                                'key' => 'statusBackgroundColorForApproved',
-                                'name' => __('Approved Background Color', 'booking-package') . ': ',
-                                'value' => '#98c878',
-                                'inputType' => 'COLOR',
-                                'className' => 'multiple_fields_margin_top',
-                                'isExtensionsValid' => 0, 
-                                'actions' => null,
-                                'valueList' => array(),
-                            ),
-                            2 => array(
-                                'key' => 'statusBackgroundColorForPending',
-                                'name' => __('Pending Background Color', 'booking-package') . ': ',
-                                'value' => '#f06767',
-                                'inputType' => 'COLOR',
-                                'className' => 'multiple_fields_margin_top',
-                                'isExtensionsValid' => 0, 
-                                'actions' => null,
-                                'valueList' => array(),
-                            ),
-                            3 => array(
-                                'key' => 'statusBackgroundColorForCanceled',
-                                'name' => __('Canceled Background Color', 'booking-package') . ': ',
-                                'value' => '#f0c267',
-                                'inputType' => 'COLOR',
-                                'className' => 'multiple_fields_margin_top',
-                                'isExtensionsValid' => 0, 
-                                'actions' => null,
-                                'valueList' => array(),
-                            ),
-                        ),
-                    ), 
-                    
                     
                 ),
                 "Design" => array(
@@ -2370,7 +2322,7 @@
                         ),
                         1 => array(
                             'key' => 'expirationDateFromMonth',
-                            'name' => __('From', 'booking-package') . ' ',
+                            'name' => __('From:', 'booking-package') . ' ',
                             'value' => null,
                             'inputType' => 'SELECT',
                             'isExtensionsValid' => 0, 
@@ -2400,7 +2352,7 @@
                         ),
                         4 => array(
                             'key' => 'expirationDateToMonth',
-                            'name' => __('To', 'booking-package') . ' ',
+                            'name' => __('To:', 'booking-package') . ' ',
                             'value' => null,
                             'inputType' => 'SELECT',
                             'isExtensionsValid' => 0, 
@@ -2503,14 +2455,14 @@
             }
             
             $addSubscriptions = array(
-                'name' => array('name' => __('Name', 'booking-package'), 'type' => 'both', 'gen' => 'both', 'value' => '', 'inputLimit' => 1, 'inputType' => 'TEXT', 'isExtensionsValid' => 1, 'isExtensionsValidPanel' => 1, 'valueList' => '', 'filterHookKey' => 'dynamicTextModification'),
+                'name' => array('name' => __('Name', 'booking-package'), 'type' => 'both', 'gen' => 'both', 'value' => '', 'inputLimit' => 1, 'inputType' => 'TEXT', 'isExtensionsValid' => 1, 'isExtensionsValidPanel' => 0, 'valueList' => '', 'filterHookKey' => 'dynamicTextModification'),
                 'active' => array('name' => __('Status', 'booking-package'), 'type' => 'both', 'gen' => 'both', 'value' => '', 'inputLimit' => 2, 'inputType' => 'CHECK', 'isExtensionsValid' => 0, 'isExtensionsValidPanel' => 1, 'valueList' => array('true' => __('Enabled', 'booking-package')), 'actions' => null),
-                'type' => array('name' => __('Type', 'booking-package'), 'type' => 'both', 'gen' => '1', 'value' => '', 'inputLimit' => 2, 'inputType' => 'RADIO', 'isExtensionsValid' => 1, 'isExtensionsValidPanel' => 1, 'valueList' => array('tax' => __('Tax', 'booking-package'), 'surcharge' => __('Extra Charge', 'booking-package')), 'option' => 1, 'optionsList' => array('tax' => 1, 'method' => 1), 'actions' => null),
-                'tax' => array('name' => __('Tax', 'booking-package'), 'type' => 'tax', 'gen' => 'both', 'value' => '', 'inputLimit' => 2, 'inputType' => 'RADIO', 'isExtensionsValid' => 1, 'isExtensionsValidPanel' => 1, 'valueList' => array('tax_exclusive' => __('Tax-exclusive pricing', 'booking-package'), 'tax_inclusive' => __('Tax-inclusive pricing', 'booking-package')), 'actions' => null, 'valueClasses' => array('tax_exclusive' => 'tax_exclusive', 'tax_inclusive' => 'tax_inclusive'), 'disabled' => 1),
-                'method' => array('name' => __('Calculation Method', 'booking-package'), 'type' => 'tax', 'gen' => 'both', 'value' => '', 'inputLimit' => 2, 'inputType' => 'RADIO', 'isExtensionsValid' => 1, 'isExtensionsValidPanel' => 1, 'valueList' => array('addition' => __('Add Fixed Amount', 'booking-package'), 'multiplication' => __('Apply Percentage', 'booking-package')), 'actions' => null, 'valueClasses' => array('addition' => 'calculationMethod', 'multiplication' => 'calculationMethod')),
-                'target' => array('name' => __('Target', 'booking-package'), 'type' => 'both', 'gen' => 'both', 'value' => '', 'inputLimit' => 2, 'inputType' => 'RADIO', 'isExtensionsValid' => 1, 'isExtensionsValidPanel' => 1, 'valueList' => array('room' => __('Per Room', 'booking-package'), 'guest' => __('Per Guest', 'booking-package')), 'actions' => null, 'valueClasses' => array('room' => 'target_room', 'guest' => 'target_guest')),
-                'scope' => array('name' => __('Pricing Basis', 'booking-package'), 'type' => 'both', 'gen' => 'both', 'value' => '', 'inputLimit' => 2, 'inputType' => 'RADIO', 'isExtensionsValid' => 1, 'isExtensionsValidPanel' => 1, 'valueList' => array('day' => __('Per Day', 'booking-package'), 'booking' => __('Per Booking', 'booking-package'), 'bookingEachGuests' => __('Per Booking (Multiply by Total Guests)', 'booking-package')), 'actions' => null),
-                'value' => array('name' => __('Value', 'booking-package'), 'type' => 'both', 'gen' => 'both', 'value' => '', 'inputLimit' => 1, 'inputType' => 'TEXT', 'isExtensionsValid' => 1, 'isExtensionsValidPanel' => 1, 'valueList' => '', 'actions' => null),
+                'type' => array('name' => __('Type', 'booking-package'), 'type' => 'both', 'gen' => '1', 'value' => '', 'inputLimit' => 2, 'inputType' => 'RADIO', 'isExtensionsValid' => 1, 'isExtensionsValidPanel' => 0, 'valueList' => array('tax' => __('Tax', 'booking-package'), 'surcharge' => __('Extra Charge', 'booking-package')), 'option' => 1, 'optionsList' => array('tax' => 1, 'method' => 1), 'actions' => null),
+                'tax' => array('name' => __('Tax', 'booking-package'), 'type' => 'tax', 'gen' => 'both', 'value' => '', 'inputLimit' => 2, 'inputType' => 'RADIO', 'isExtensionsValid' => 1, 'isExtensionsValidPanel' => 0, 'valueList' => array('tax_exclusive' => __('Tax-exclusive pricing', 'booking-package'), 'tax_inclusive' => __('Tax-inclusive pricing', 'booking-package')), 'actions' => null, 'valueClasses' => array('tax_exclusive' => 'tax_exclusive', 'tax_inclusive' => 'tax_inclusive'), 'disabled' => 1),
+                'method' => array('name' => __('Calculation Method', 'booking-package'), 'type' => 'tax', 'gen' => 'both', 'value' => '', 'inputLimit' => 2, 'inputType' => 'RADIO', 'isExtensionsValid' => 1, 'isExtensionsValidPanel' => 0, 'valueList' => array('addition' => __('Add Fixed Amount', 'booking-package'), 'multiplication' => __('Apply Percentage', 'booking-package')), 'actions' => null, 'valueClasses' => array('addition' => 'calculationMethod', 'multiplication' => 'calculationMethod')),
+                'target' => array('name' => __('Target', 'booking-package'), 'type' => 'both', 'gen' => 'both', 'value' => '', 'inputLimit' => 2, 'inputType' => 'RADIO', 'isExtensionsValid' => 1, 'isExtensionsValidPanel' => 0, 'valueList' => array('room' => __('Per Room', 'booking-package'), 'guest' => __('Per Guest', 'booking-package')), 'actions' => null, 'valueClasses' => array('room' => 'target_room', 'guest' => 'target_guest')),
+                'scope' => array('name' => __('Pricing Basis', 'booking-package'), 'type' => 'both', 'gen' => 'both', 'value' => '', 'inputLimit' => 2, 'inputType' => 'RADIO', 'isExtensionsValid' => 1, 'isExtensionsValidPanel' => 0, 'valueList' => array('day' => __('Per Day', 'booking-package'), 'booking' => __('Per Booking', 'booking-package'), 'bookingEachGuests' => __('Per Booking (Multiply by Total Guests)', 'booking-package')), 'actions' => null),
+                'value' => array('name' => __('Value', 'booking-package'), 'type' => 'both', 'gen' => 'both', 'value' => '', 'inputLimit' => 1, 'inputType' => 'TEXT', 'isExtensionsValid' => 1, 'isExtensionsValidPanel' => 0, 'valueList' => '', 'actions' => null),
                 'expirationDate' => array(
                     'key' => 'expirationDate', 
                     'name' => __('Expiration Date', 'booking-package'), 
@@ -2522,6 +2474,7 @@
                     'inputLimit' => 2, 
                     'inputType' => 'MULTIPLE_FIELDS', 
                     'isExtensionsValid' => 1, 
+                    'isExtensionsValidPanel' => 0, 
                     'option' => 0,
                     'actions' => null,
                     'valueList' => array(
@@ -2536,7 +2489,7 @@
                         ),
                         1 => array(
                             'key' => 'expirationDateFromMonth',
-                            'name' => __('From', 'booking-package') . ': ',
+                            'name' => __('From:', 'booking-package'),
                             'value' => null,
                             'inputType' => 'SELECT',
                             'isExtensionsValid' => 1, 
@@ -2566,7 +2519,7 @@
                         ),
                         4 => array(
                             'key' => 'expirationDateToMonth',
-                            'name' => __('To', 'booking-package') . ': ',
+                            'name' => __('To:', 'booking-package'),
                             'value' => null,
                             'inputType' => 'SELECT',
                             'isExtensionsValid' => 1, 
@@ -4214,57 +4167,340 @@
             
         }
         
-        public function addBlockEmail($email, $schedule) {
+        public static function normalizeIp($ip) {
+            
+            if (!is_string($ip)) {
+                
+                return null;
+                
+            }
+            $ip = trim($ip);
+            if ($ip === '' || filter_var($ip, FILTER_VALIDATE_IP) === false) {
+                
+                return null;
+                
+            }
+            $packed = @inet_pton($ip);
+            if ($packed === false) {
+                
+                return null;
+                
+            }
+            if (strlen($packed) === 16 && substr($packed, 0, 12) === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff") {
+                
+                $packed = substr($packed, 12, 4);
+                
+            }
+            $normalized = inet_ntop($packed);
+            return ($normalized !== false) ? $normalized : null;
+            
+        }
+        
+        public static function getNormalizedClientIp() {
+            
+            $ip = '';
+            if (isset($_SERVER['REMOTE_ADDR']) && is_string($_SERVER['REMOTE_ADDR'])) {
+                
+                $ip = trim(wp_unslash($_SERVER['REMOTE_ADDR']));
+                
+            }
+            $ip = apply_filters('booking_package_client_ip', $ip);
+            return self::normalizeIp($ip);
+            
+        }
+        
+        public static function normalizeIpOrCidr($input) {
+            
+            if (!is_string($input)) {
+                
+                return array('valid' => false, 'reason' => 'format', 'value' => null);
+                
+            }
+            $input = trim($input);
+            if ($input === '') {
+                
+                return array('valid' => false, 'reason' => 'format', 'value' => null);
+                
+            }
+            if (strpos($input, '/') === false) {
+                
+                $normalized = self::normalizeIp($input);
+                if ($normalized === null) {
+                    
+                    return array('valid' => false, 'reason' => 'format', 'value' => null);
+                    
+                }
+                return array('valid' => true, 'reason' => null, 'value' => $normalized);
+                
+            }
+            $parts = explode('/', $input);
+            if (count($parts) !== 2) {
+                
+                return array('valid' => false, 'reason' => 'format', 'value' => null);
+                
+            }
+            $baseIp = trim($parts[0]);
+            $prefixStr = trim($parts[1]);
+            if (!preg_match('/^\d+$/', $prefixStr)) {
+                
+                return array('valid' => false, 'reason' => 'format', 'value' => null);
+                
+            }
+            $normalizedBase = self::normalizeIp($baseIp);
+            if ($normalizedBase === null) {
+                
+                return array('valid' => false, 'reason' => 'format', 'value' => null);
+                
+            }
+            $packed = @inet_pton($normalizedBase);
+            if ($packed === false) {
+                
+                return array('valid' => false, 'reason' => 'format', 'value' => null);
+                
+            }
+            $prefix = intval($prefixStr);
+            $len = strlen($packed);
+            if ($len === 4) {
+                
+                if ($prefix < 8 || $prefix > 32) {
+                    
+                    return array('valid' => false, 'reason' => 'range', 'value' => null);
+                    
+                }
+                
+            } else if ($len === 16) {
+                
+                if ($prefix < 16 || $prefix > 128) {
+                    
+                    return array('valid' => false, 'reason' => 'range', 'value' => null);
+                    
+                }
+                
+            } else {
+                
+                return array('valid' => false, 'reason' => 'format', 'value' => null);
+                
+            }
+            $fullBytes = intval(floor($prefix / 8));
+            $remBits = $prefix % 8;
+            $masked = str_repeat("\x00", $len);
+            for ($i = 0; $i < $len; $i++) {
+                
+                if ($i < $fullBytes) {
+                    
+                    $masked[$i] = $packed[$i];
+                    
+                } else if ($i === $fullBytes && $remBits > 0) {
+                    
+                    $maskByte = (0xFF << (8 - $remBits)) & 0xFF;
+                    $masked[$i] = chr(ord($packed[$i]) & $maskByte);
+                    
+                }
+                
+            }
+            $networkIp = inet_ntop($masked);
+            if ($networkIp === false) {
+                
+                return array('valid' => false, 'reason' => 'format', 'value' => null);
+                
+            }
+            return array('valid' => true, 'reason' => null, 'value' => $networkIp . '/' . $prefix);
+            
+        }
+        
+        public static function ipMatchesRule($clientIp, $rule) {
+            
+            $normalizedClient = self::normalizeIp($clientIp);
+            if ($normalizedClient === null || !is_string($rule)) {
+                
+                return false;
+                
+            }
+            $clientPacked = @inet_pton($normalizedClient);
+            if ($clientPacked === false) {
+                
+                return false;
+                
+            }
+            $rule = trim($rule);
+            if ($rule === '') {
+                
+                return false;
+                
+            }
+            if (strpos($rule, '/') === false) {
+                
+                $normalizedRule = self::normalizeIp($rule);
+                if ($normalizedRule === null) {
+                    
+                    return false;
+                    
+                }
+                $rulePacked = @inet_pton($normalizedRule);
+                return ($rulePacked !== false && $clientPacked === $rulePacked);
+                
+            }
+            $parts = explode('/', $rule, 2);
+            $baseIp = trim($parts[0]);
+            $prefixStr = trim($parts[1]);
+            if (!preg_match('/^\d+$/', $prefixStr)) {
+                
+                return false;
+                
+            }
+            $normalizedBase = self::normalizeIp($baseIp);
+            if ($normalizedBase === null) {
+                
+                return false;
+                
+            }
+            $rulePacked = @inet_pton($normalizedBase);
+            if ($rulePacked === false || strlen($rulePacked) !== strlen($clientPacked)) {
+                
+                return false;
+                
+            }
+            $len = strlen($clientPacked);
+            $minBits = ($len === 4) ? 8 : (($len === 16) ? 16 : 0);
+            $maxBits = $len * 8;
+            $prefix = intval($prefixStr);
+            if ($minBits === 0 || $prefix < $minBits || $prefix > $maxBits) {
+                
+                return false;
+                
+            }
+            $fullBytes = intval(floor($prefix / 8));
+            $remBits = $prefix % 8;
+            if ($fullBytes > 0 && substr($clientPacked, 0, $fullBytes) !== substr($rulePacked, 0, $fullBytes)) {
+                
+                return false;
+                
+            }
+            if ($remBits > 0) {
+                
+                $maskByte = (0xFF << (8 - $remBits)) & 0xFF;
+                if ((ord($clientPacked[$fullBytes]) & $maskByte) !== (ord($rulePacked[$fullBytes]) & $maskByte)) {
+                    
+                    return false;
+                    
+                }
+                
+            }
+            return true;
+            
+        }
+        
+        public function addBlockEmail($email, $schedule, $type = 'auto') {
             
             global $wpdb;
             $lastKey = null;
-            $email = sanitize_text_field(trim($email));
-            if (!is_email($email)) {
-                return array('status' => 'error', 'message' => __('Invalid email format.', 'booking-package'));
+            if (!is_string($email)) {
+                
+                return array('status' => 'error', 'message' => __('Invalid IP address or email format.', 'booking-package'));
+                
+            }
+            if ($type !== null && !is_string($type)) {
+                
+                return array('status' => 'error', 'message' => __('Invalid block type.', 'booking-package'));
+                
+            }
+            $value = sanitize_text_field(trim($email));
+            $type = is_string($type) ? strtolower(trim(sanitize_text_field($type))) : 'auto';
+            if ($type !== 'email' && $type !== 'ip') {
+                
+                $type = is_email($value) ? 'email' : 'ip';
+                
+            }
+            if ($type === 'email') {
+                
+                if (!is_email($value)) {
+                    
+                    return array('status' => 'error', 'message' => __('Invalid email format.', 'booking-package'));
+                    
+                }
+                $value = strtolower($value);
+                
+            } else {
+                
+                $parsed = self::normalizeIpOrCidr($value);
+                if ($parsed['valid'] !== true) {
+                    
+                    if ($parsed['reason'] === 'range') {
+                        
+                        return array('status' => 'error', 'message' => __('CIDR prefix length must be between 8 and 32 for IPv4, or between 16 and 128 for IPv6.', 'booking-package'));
+                        
+                    }
+                    return array('status' => 'error', 'message' => __('Invalid IP address or CIDR format.', 'booking-package'));
+                    
+                }
+                $value = $parsed['value'];
+                $currentIp = self::getNormalizedClientIp();
+                if ($currentIp !== null && self::ipMatchesRule($currentIp, $value)) {
+                    
+                    return array('status' => 'error', 'message' => __('You cannot block your own current IP address.', 'booking-package'));
+                    
+                }
+                
             }
             $dateFormat = intval(get_option($this->prefix."dateFormat", 0));
 			$positionOfWeek = get_option($this->prefix."positionOfWeek", "before");
 			$date = date("U");
 			$table_name = $wpdb->prefix . "booking_package_block_list";
             $sql = $wpdb->prepare(
-                "SELECT `key` FROM `" . $table_name . "` WHERE `value` = %s;", 
-                array($email)
+                "SELECT `key` FROM `" . $table_name . "` WHERE `type` = %s AND `value` = %s;", 
+                array($type, $value)
             );
 			$row = $wpdb->get_row($sql, ARRAY_A);
 			
 			if (is_null($row)) {
                 
-                $wpdb->insert(
+                $inserted = $wpdb->insert(
                     $table_name, 
                     array(
-                        'type' => 'email', 
-                        'value' => $email, 
+                        'type' => $type, 
+                        'value' => $value, 
                         'date' => intval($date),
                     ), 
                     array('%s', '%s', '%d')
                 );
+                if ($inserted === false) {
+                    
+                    return array('status' => 'error', 'message' => __('Failed to add to the block list.', 'booking-package'));
+                    
+                }
                 $lastKey = $wpdb->insert_id;
                 $date = $schedule->dateFormat($dateFormat, $positionOfWeek, $date, '', true, true, 'text');
                 $blocskList = $this->getBlockEmailLists($schedule);
-                return array('status' => 'success', 'key' => $lastKey, 'email' => $email, 'date' => $date, 'blocskList' => $blocskList);
+                return array('status' => 'success', 'key' => $lastKey, 'type' => $type, 'email' => $value, 'value' => $value, 'date' => $date, 'blocskList' => $blocskList);
                 
 			}
 			
-			return array('status' => 'error', 'message' => sprintf(__('You have already added the "%s".', 'booking-package'), $email));
+			return array('status' => 'error', 'message' => sprintf(__('You have already added the "%s".', 'booking-package'), $value));
 			
         }
         
         public function deleteBlockEmail($key, $schedule) {
             
+            if (!is_scalar($key) || !is_numeric($key) || intval($key) <= 0) {
+                
+                return array('status' => 'error', 'message' => __('Invalid block list key.', 'booking-package'));
+                
+            }
+            
             global $wpdb;
             $table_name = $wpdb->prefix . "booking_package_block_list";
-            $wpdb->delete(
+            $deleted = $wpdb->delete(
     			$table_name, 
     			array(
     				'key' => intval($key)
     			), 
     			array('%d')
     		);
+            if ($deleted === false) {
+                
+                return array('status' => 'error', 'message' => __('Failed to delete from the block list.', 'booking-package'));
+                
+            }
             
             return $this->getBlockEmailLists($schedule);
             

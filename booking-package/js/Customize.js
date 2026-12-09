@@ -187,21 +187,29 @@
                 css += '#customizeButtonPanel' +  ' .' + key + " {\n";
                 css += (function(buttons) {
                     
-                    var css = '';
+                    var innerCss = '';
                     for (var name in buttons) {
                         
                         var value = buttons[name];
-                        css += "\t" + name + ": " + value + ";\n";
+                        innerCss += "\t" + name + ": " + value + ";\n";
                         
                     }
                     
-                    return css;
+                    return innerCss;
                     
                 })(customizeButtons[key]);
                 css += "}\n";
                 
             }
-            var css = document.getElementById('booking-package_customizeButtons').innerHTML = css;
+            var styleElement = document.getElementById('booking-package_customizeButtons');
+            if (styleElement == null) {
+                
+                styleElement = document.createElement('style');
+                styleElement.id = 'booking-package_customizeButtons';
+                document.head.appendChild(styleElement);
+                
+            }
+            styleElement.textContent = css;
             
         };
         setCustomizeCss(customizeButtons);
@@ -291,7 +299,7 @@
                         var styles = customizeButtons[key];
                         for (var name in styles) {
                             
-                            style += name.trim() + ': ' + styles[name].trim() + ";\n";
+                            style += String(name).trim() + ': ' + String(styles[name]).trim() + ";\n";
                             
                         }
                         
@@ -321,7 +329,7 @@
                     
                     if (object._wpEditor[key + ':hover'] == null) {
                         
-                        object._wpEditor[key + ':hover'] = getStyle(key + ':hover', customizeButtons);
+                        textareaHover.value = getStyle(key + ':hover', customizeButtons);
                         object._wpEditor[key + ':hover'] = wp.codeEditor.initialize(textareaHover, settings);
                         
                     } else {
@@ -410,6 +418,11 @@
                     hoverClass.classList.remove('selectedButton');
                     textareaPanel.classList.remove('hidden_panel');
                     textareaHoverPanel.classList.add('hidden_panel');
+                    if (object._wpEditor[key] && object._wpEditor[key].codemirror) {
+                        
+                        object._wpEditor[key].codemirror.refresh();
+                        
+                    }
                     
                 };
                 
@@ -420,6 +433,11 @@
                     mainClass.classList.remove('selectedButton');
                     textareaPanel.classList.add('hidden_panel');
                     textareaHoverPanel.classList.remove('hidden_panel');
+                    if (object._wpEditor[key + ':hover'] && object._wpEditor[key + ':hover'].codemirror) {
+                        
+                        object._wpEditor[key + ':hover'].codemirror.refresh();
+                        
+                    }
                     
                 };
                 

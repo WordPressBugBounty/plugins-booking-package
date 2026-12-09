@@ -3,7 +3,7 @@
 Plugin Name: Booking Package
 Plugin URI:  https://saasproject.net/plans/
 Description: Booking Package is a high-performance booking calendar system that anyone can easily use.
-Version:     1.7.52
+Version:     1.7.53
 Author:      SAASPROJECT Booking Package
 Author URI:  https://saasproject.net/
 License:     GPL2
@@ -28,7 +28,7 @@ Domain Path: /languages
 	
 	class BOOKING_PACKAGE {
 		
-		public $db_version = "1.2.1";
+		public $db_version = "1.2.2";
 		
 		public $plugin_version = 0;
 		
@@ -71,6 +71,16 @@ Domain Path: /languages
 		private $setting = null;
 		
 		private $isExtensionsValid = null;
+		
+		public $setupWizardTestMode = 0;
+		
+		private $setupWizardInstance = null;
+		
+		private $enable_upgrade_banner = true;
+		
+		private $upgrade_banner_dismiss_cookie = 'bp_upgrade_banner_dismissed';
+		
+		private $upgrade_banner_dismiss_days = 7;
 		
 		public $currencies = array();
 		
@@ -117,10 +127,6 @@ Domain Path: /languages
 		public $notificationsForUser = 0;
 		
 		public $guestLimitsPerTimeSlot = 0;
-		
-		public $setupWizardTestMode = 0;
-		
-		private $setupWizardInstance = null;
 		
 		public $install_addon = 0;
 		
@@ -255,7 +261,7 @@ Domain Path: /languages
 			add_action('wp_print_footer_scripts', array($this, 'add_footer_scripts'), 5);
 			add_action('admin_post_booking-package-activate-subscription', array($this, 'activatePaidSubscription'));
 			add_action('admin_post_install_booking_package_addon', array($this, 'handle_addon_auto_install'));
-			
+			add_action('admin_init', array($this, 'addPrivacyPolicyContent'));
 			
 			$this->setupWizardInstance = new booking_package_setup_wizard($this, $this->setting, $this->prefix, $this->plugin_name, $this->action_control, $this->currencies, $this->userRoleName, $this->setupWizardTestMode);
 			$this->setupWizardInstance->registerHooks();
@@ -344,6 +350,12 @@ Domain Path: /languages
 				
 			}
 			
+			if (isset($_POST['mode']) && $_POST['mode'] == 'booking_package_downloadSearchedCSV') {
+				
+				add_action('admin_init', array($this, 'downloadSearchedCSV'));
+				
+			}
+			
 		}
 		
 		public function session_start() {
@@ -356,6 +368,50 @@ Domain Path: /languages
                 
             }
             **/
+			
+		}
+		
+		public function addPrivacyPolicyContent() {
+			
+			if (!function_exists('wp_add_privacy_policy_content')) {
+
+				return;
+
+			}
+			
+			$retentionPeriod = intval(get_option($this->prefix . 'dataRetentionPeriod', 0));
+			if ($retentionPeriod > 0) {
+				
+				$retentionText = sprintf(
+					__('Booking records and associated customer personal data are retained for %d days according to the site administrator\'s Customer Data Retention Period setting, after which expired records are automatically deleted.', 'booking-package'),
+					$retentionPeriod
+				);
+				
+			} else {
+				
+				$retentionText = __('Booking records and associated customer personal data are retained indefinitely until deleted by the site administrator, unless a specific Customer Data Retention Period is configured in Booking Package settings.', 'booking-package');
+				
+			}
+			
+			$saveIpAddress = intval(get_option($this->prefix . 'saveIpAddress', 0));
+			$ipPolicyText = '';
+			if ($saveIpAddress === 1) {
+				
+				$ipPolicyText = '<p>' . esc_html__('To help prevent fraudulent or spam bookings, we also record your IP address when you submit a booking.', 'booking-package') . '</p>';
+				
+			}
+			
+			$content = '<h2>' . esc_html__('What personal data we collect through Booking Package', 'booking-package') . '</h2>'
+				. '<p>' . esc_html__('When you make a booking on this site, we collect the personal information you enter in the booking form, such as your name, email address, phone number, postal address, and any additional custom fields configured by the site administrator, together with your booking schedule and selected services.', 'booking-package') . '</p>'
+				. $ipPolicyText
+				. '<h2>' . esc_html__('How long we retain your booking data', 'booking-package') . '</h2>'
+				. '<p>' . esc_html($retentionText) . '</p>'
+				. '<h2>' . esc_html__('Third-party online payment processors', 'booking-package') . '</h2>'
+				. '<p>' . esc_html__('If you choose an online payment method (such as Stripe, PayPal, or another configured payment gateway), the data required to process and verify your payment (including transaction details and billing information) is transmitted to the respective payment provider and handled in accordance with their privacy policy.', 'booking-package') . '</p>'
+				. '<h2>' . esc_html__('Your rights to access or delete your booking data', 'booking-package') . '</h2>'
+				. '<p>' . esc_html__('You may contact the site administrator to request access to, correction of, or deletion of your personal data stored in booking records. Administrators can search, review, export, update, or permanently delete your booking records from the WordPress dashboard.', 'booking-package') . '</p>';
+			
+			wp_add_privacy_policy_content('Booking Package', wp_kses_post($content));
 			
 		}
 		
@@ -687,12 +743,12 @@ Domain Path: /languages
 			$manager = $this->prefix . 'manager';
 			$editor = $this->prefix . 'editor';
 			$plugin_name = $this->plugin_name.'_admin';
-			$manager_cap = 'manage_categories';
-			$editor_cap = 'manage_categories';
-			if (current_user_can('manage_categories') === true) {
+			$manager_cap = 'edit_others_posts';
+			$editor_cap = 'edit_others_posts';
+			if (current_user_can('edit_others_posts') === true) {
 				
-				$manager_cap = 'manage_categories';
-				$editor_cap = 'manage_categories';
+				$manager_cap = 'edit_others_posts';
+				$editor_cap = 'edit_others_posts';
 				
 				
 			} else if (current_user_can($manager) === true && !is_null(get_role($manager))) {
@@ -702,7 +758,7 @@ Domain Path: /languages
 				
 			} else if (current_user_can($editor) === true && !is_null(get_role($editor))) {
 				
-				$manager_cap = 'manage_categories';
+				$manager_cap = 'edit_others_posts';
 				$editor_cap = $editor;
 				
 			}
@@ -1132,6 +1188,7 @@ Domain Path: /languages
 					unset($myBookingDetails['resultOfGoogleCalendar']);
 					unset($myBookingDetails['resultModeOfGoogleCalendar']);
 					unset($myBookingDetails['payToken']);
+					unset($myBookingDetails['ipAddress']);
 					
 					
 					$verifyCancellation = $schedule->verifyCancellation($myBookingDetails, $user['status']);
@@ -1568,19 +1625,31 @@ Domain Path: /languages
 				
 			}
 			
+			$calendarCurrency = (isset($localize_script['currency']) && is_string($localize_script['currency'])) ? strtolower(trim($localize_script['currency'])) : '';
 			$new_paymentMethod = array();
 			for ($i = 0; $i < count($paymentMethod); $i++) {
 				
 				if ($paymentMethod[$i] == 'stripe' || $paymentMethod[$i] == 'stripe_konbini' || $paymentMethod[$i] == 'stripe_paypay') {
 					
+					if (($paymentMethod[$i] == 'stripe_konbini' || $paymentMethod[$i] == 'stripe_paypay') && $calendarCurrency !== 'jpy') {
+						
+						continue;
+						
+					}
+					
 					$stripe_active = get_option($this->prefix . 'stripe_active', 0);
 					$stripe_public_key = get_option($this->prefix . "stripe_public_key", null);
-					if (!empty($stripe_public_key) && intval($stripe_active) === 1) {
+					$stripe_secret_key = get_option($this->prefix . "stripe_secret_key", null);
+					if (!empty($stripe_public_key) && !empty($stripe_secret_key) && intval($stripe_active) === 1) {
 						
 						array_push($new_paymentMethod, $paymentMethod[$i]);
 						$localize_script['stripe_active'] = 1;
 						$localize_script['stripe_public_key'] = $stripe_public_key;
-						wp_enqueue_script('stripe_checkout_v3_js', 'https://js.stripe.com/v3/');
+						if (is_ssl()) {
+							
+							wp_enqueue_script('stripe_checkout_v3_js', 'https://js.stripe.com/v3/');
+							
+						}
 						
 					} else {
 						
@@ -1590,8 +1659,10 @@ Domain Path: /languages
 					
 				} else if ($paymentMethod[$i] == 'paypal') {
 					
+					$paypal_active = get_option($this->prefix . 'paypal_active', 0);
 					$paypal_public_key = get_option($this->prefix . "paypal_client_id", null);
-					if (!empty($paypal_public_key)) {
+					$paypal_secret_key = get_option($this->prefix . "paypal_secret_key", null);
+					if (!empty($paypal_public_key) && !empty($paypal_secret_key) && intval($paypal_active) === 1) {
 						
 						$localePayPal = 'locale=en_US';
 						if ($this->locale == 'ja') {
@@ -1680,6 +1751,16 @@ Domain Path: /languages
 				
 				$localize_script['stripe_active'] = 0;
 				unset($localize_script['stripe_public_key']);
+				$localize_script['paymentMethod'] = array_values(array_diff(
+					$localize_script['paymentMethod'],
+					array('stripe', 'stripe_konbini', 'stripe_paypay')
+				));
+				if (count($localize_script['paymentMethod']) === 0) {
+					
+					$localize_script['paymentMethod'] = array('locally');
+					
+				}
+				wp_dequeue_script('stripe_checkout_v3_js');
 				$html .= '<div class="booking_package_nonce_error">An SSL connection is required to use Stripe payments.</div>';
 				
 			}
@@ -2208,6 +2289,12 @@ Domain Path: /languages
 			
 			$subscriptionRenewalFailedText = $setting->subscriptionRenewalFailed('html', true);
 			print $subscriptionRenewalFailedText;
+			$showUpgradeBanner = $this->shouldShowUpgradeBanner();
+			if ($showUpgradeBanner === true) {
+				
+				$this->upgradeBanner('booked_customers');
+				
+			}
 			?>
 			
 			<style id="booking_pacage_booked_customers_style"></style>
@@ -2216,13 +2303,20 @@ Domain Path: /languages
 				<div class="">
 					<div class="top_bar">
 						<?php
-						#$this->upgradeButton(true);
+						echo '<div id="bp_booked_customers_upgrade_slot" class="hidden_panel">';
+						if ($showUpgradeBanner === false) {
+							
+							$this->upgradeButton(true);
+							
+						}
+						echo '</div>';
 						?>
 					</div>
 					<div class="<?php print $update_class; ?>settings-error notice is-dismissible" id="res" style="<?php print $updated_style; ?>"></div>
 					
 					<div id="select_package" class="">
 						<div id="calendarPage"></div>
+						<div id="searchBookedCustomersPage" class="hidden_panel"></div>
 					</div>
 					
 					<div id="editPanel" class="edit_modal hidden_panel">
@@ -2405,12 +2499,18 @@ Domain Path: /languages
 			wp_enqueue_style('Control.css', plugin_dir_url( __FILE__ ).'css/Control.css', array(), $this->get_plugin_asset_version('css/Control.css') );
 			wp_enqueue_style('Control_for_madia_css', plugin_dir_url( __FILE__ ).'css/Control_for_madia.css', array(), $this->get_plugin_asset_version('css/Control_for_madia.css') );
 			wp_enqueue_style('Material_Icons', 'https://fonts.googleapis.com/css?family=Material+Icons');
-            wp_add_inline_style("Control.css", $this->getFontFaceStyle());
+            wp_add_inline_style("Control.css", $this->getFontFaceStyle() . "\n" . $this->getCustomizeStatus(true));
 			$this->install_panel();
 			if (is_null($this->setupWizardInstance) === false) {
 
 				$this->setupWizardInstance->renderRelaunchBanner();
 
+			}
+			$showUpgradeBanner = $this->shouldShowUpgradeBanner();
+			if ($showUpgradeBanner === true) {
+				
+				$this->upgradeBanner('users');
+				
 			}
 			
 			?>
@@ -2439,15 +2539,30 @@ Domain Path: /languages
 								<div class="actionButtonPanelRight">
 									<button id="add_member" type="button" class="w3tc-button-save button-primary" style="margin-right: 10px;"><?php _e("Add New User", 'booking-package'); ?></button>
 									<?php
-									$this->upgradeButton(true);
+									if ($showUpgradeBanner === false) {
+										
+										$this->upgradeButton(true);
+										
+									} else {
+										
+										echo '<span id="bp_legacy_upgrade_slot" class="bp-legacy-upgrade-slot"></span>';
+										
+									}
 									?>
 								</div>
 							</div>
 							
 							<table id="member_list_table" class="wp-list-table widefat fixed striped">
+								<thead>
+									<tr>
+										<th class="col-user-id">ID</th>
+										<th class="col-user-login"><?php _e("Username", 'booking-package'); ?></th>
+										<th class="col-user-email"><?php _e("Email", 'booking-package'); ?></th>
+										<th class="col-user-registered"><?php _e("Registered", 'booking-package'); ?></th>
+									</tr>
+								</thead>
 								<tbody id="member_list_tbody">
 								<?php
-									print "<tr><td>ID</td><td>" . __("Username", 'booking-package') . "</td><td>" . __("Email", 'booking-package') . "</td><td>" . __("Registered", 'booking-package') . "</td></tr>\n";
 									$users_data = array();
 									foreach ((array) $users as $key => $user) {
 										
@@ -2632,7 +2747,11 @@ Domain Path: /languages
 						<div class="actionButtonPanelRight">
 							<button id="add_member" type="button" class="w3tc-button-save button-primary" style="margin-right: 10px;"><?php _e("Add New User", 'booking-package'); ?></button>
 							<?php
-							$this->upgradeButton(true);
+							if ($showUpgradeBanner === false) {
+								
+								$this->upgradeButton(true);
+								
+							}
 							?>
 						</div>
 					</div>
@@ -2966,6 +3085,12 @@ Domain Path: /languages
 				$this->setupWizardInstance->renderRelaunchBanner();
 
 			}
+			$showUpgradeBanner = $this->shouldShowUpgradeBanner();
+			if ($showUpgradeBanner === true) {
+				
+				$this->upgradeBanner('calendar_accounts');
+				
+			}
 			
 			?>
 			
@@ -2984,7 +3109,15 @@ Domain Path: /languages
 							<button id="add_new_calendar" type="button" class="w3tc-button-save button-primary" style="margin-right: 10px;"><?php _e("Add Booking Calendar", 'booking-package'); ?></button>
 							<button id="create_clone" type="button" class="w3tc-button-save button-primary" style="margin-right: 10px;"><?php _e("Copy Booking Calendar", 'booking-package'); ?></button>
 							<?php
-								$this->upgradeButton(true);
+								if ($showUpgradeBanner === false) {
+									
+									$this->upgradeButton(true);
+									
+								} else {
+									
+									echo '<span id="bp_legacy_upgrade_slot" class="bp-legacy-upgrade-slot"></span>';
+									
+								}
 							?>
 						</div>
 						<table id="calendar_list_table" class="wp-list-table widefat fixed striped"></table>
@@ -3062,28 +3195,15 @@ Domain Path: /languages
 						<div id="media_title_for_schedule" class="media_frame_title">
 							<h1 id="edit_title_for_schedule"></h1>
 						</div>
-						<div id="media_router_for_schedule" class="media_frame_router">
-							<!--
-							<table class="tableNameList">
-								
-								<tr>
-									<th>No</th>
-									<td class="timeTd">Time</td>
-									<td id="deadlineTime" class="td_width_100_px">Booking Deadline</td>
-									<td>Title</td>
-									<td class="td_width_50_px">Capacities</td>
-									<td id="remainder" class="td_width_100_px hidden_panel">Remaining</td>
-									<td id="stop" class="td_width_50_px"><div class="deletePanel">Stop</div></td>
-									<td id="allScheduleDelete" class="td_width_50_px"><div class="deletePanel">Delete</div></td>
-								</tr>
-								
-							</table>
-							-->
-						</div>
-						<div id='incompletelyDeletedScheduleAlertPanel' class='hidden_panel'>
-							<?php 
-								printf( __('This time slot is currently blocked and will not be automatically recreated. To allow recreation based on the "%s", use the \'Delete Instance\' option instead.', 'booking-package'), __('Weekly schedule templates', 'booking-package') );
-							?> 
+						<div id="media_router_for_schedule" class="media_frame_router"></div>
+						<div id='incompletelyDeletedScheduleAlertPanel' class='hidden_panel' role='alert'>
+							<span class='material-icons bp-schedule-alert-icon' aria-hidden='true'>warning</span>
+							<div class='bp-schedule-alert-message'>
+								<?php 
+									printf( __('This time slot is currently blocked and will not be automatically recreated. To allow recreation based on the "%s", use the \'Delete Instance\' option instead.', 'booking-package'), __('Weekly schedule templates', 'booking-package') );
+								?>
+							</div>
+							<button type='button' class='bp-schedule-alert-close' aria-label='<?php echo esc_attr( __('Close', 'booking-package') ); ?>'>&times;</button>
 						</div>
 						<div id="media_frame_content_for_schedule">
 							<!--
@@ -3384,7 +3504,7 @@ Domain Path: /languages
 												
 											?>
 										</label>
-										<p id="deletePublishedSchedules_freePlan" class="hidden_panel freePlan">
+										<p id="deletePublishedSchedules_freePlan" class="hidden_panel freePlan extensionsValid">
 											<?php echo __("Paid plan subscription required.", 'booking-package'); ?>
 										</p>
 									</td>
@@ -3469,7 +3589,7 @@ Domain Path: /languages
 								
 								if ($isExtensionsValid !== true) {
 									
-									print "<span class='extensionsValid' style='margin-right: 1em;'>" . __("Paid plan subscription required.", 'booking-package') . "</span>";
+									print "<span class='extensionsValid extensionsValid--inline'>" . __("Paid plan subscription required.", 'booking-package') . "</span>";
 									
 								}
 								
@@ -3495,37 +3615,40 @@ Domain Path: /languages
 							<div class="labelTitle" style="border-top: 0;"><?php echo __("Time", 'booking-package'); ?></div>
 							<div>
 								<span class="fromPanel">
-								<?php
-									if ($this->locale != 'ja') {
-										
-										print '<span class="from">' . __("From:", 'booking-package') . '</span>';
-										
-									}
-								?>
-								<input type="time" id="read_from_on_time" value="00:00" min="00:00" max="23:59" pattern="[0-9]{2}:[0-9]{2}" required>
-								<?php
-								if ($this->locale == 'ja') {
-									
-									print '<span class="from">' . __("From:", 'booking-package') . '</span>';
-									
-								}
-								?>
-								
-								<?php
-									if ($this->locale != 'ja') {
-										
-										print '<span class="to">' . __("To:", 'booking-package') . '</span>';
-										
-									}
+									<span class="bp-time-range-item">
+									<?php
+										if ($this->locale != 'ja') {
+											
+											print '<span class="from">' . __("From:", 'booking-package') . '</span>';
+											
+										}
+									?>
+									<input type="time" id="read_from_on_time" value="00:00" min="00:00" max="23:59" pattern="[0-9]{2}:[0-9]{2}" required>
+									<?php
+										if ($this->locale == 'ja') {
+											
+											print '<span class="from">' . __("From:", 'booking-package') . '</span>';
+											
+										}
+									?>
+									</span>
+									<span class="bp-time-range-item">
+									<?php
+										if ($this->locale != 'ja') {
+											
+											print '<span class="to">' . __("To:", 'booking-package') . '</span>';
+											
+										}
 									?>
 									<input type="time" id="read_to_on_time" value="00:00" min="00:00" max="23:59" pattern="[0-9]{2}:[0-9]{2}" required>
 									<?php
-									if ($this->locale == 'ja') {
-										
-										print '<span class="to">' . __("To:", 'booking-package') . '</span>';
-										
-									}
-								?>
+										if ($this->locale == 'ja') {
+											
+											print '<span class="to">' . __("To:", 'booking-package') . '</span>';
+											
+										}
+									?>
+									</span>
 								</span>
 							</div>
 							<div class="labelTitle"><?php echo __("Interval", 'booking-package'); ?></div>
@@ -3616,10 +3739,10 @@ Domain Path: /languages
 						</div>
 						<div class="inputPanel" style="border-width: 0; margin-bottom: 0;">
 							<div id="selectionSchedule_hours" class="selectBlock">
-								<div data-key="time" class="items" style="cursor: auto;">
+								<div data-key="time" class="items">
 									<?php echo __("Time", 'booking-package'); ?>: 
 									<span><input type="time" id="change_booking_time" value="00:00" min="00:00" max="23:59" pattern="[0-9]{2}:[0-9]{2}" required style="cursor: pointer;"></span>
-									<div id="saved_time_slot_notice" class="hidden_panel" style="margin: 0.4em 0 0 0; font-size: 1em; font-weight: normal; color: #d63638;">
+									<div id="saved_time_slot_notice" class="hidden_panel">
 										<?php echo __("The time of a saved time slot cannot be changed.", 'booking-package'); ?>
 									</div>
 								</div>
@@ -3669,7 +3792,7 @@ Domain Path: /languages
 							</div>
 						</div>
 						<div class="buttonPanel">
-							<button id="selectionScheduleResetButton" class="media-button button-primary button-large media-button-insert deleteButton" style="margin-right: 1em;"><?php echo __("Reset", 'booking-package'); ?></button>
+							<button id="selectionScheduleResetButton" class="media-button button-primary button-large media-button-insert deleteButton"><?php echo __("Reset", 'booking-package'); ?></button>
 							<button id="selectionScheduleButton" class="media-button button-primary button-large media-button-insert"><?php echo __("Apply", 'booking-package'); ?></button>
 						</div>
 					</div>
@@ -3747,7 +3870,7 @@ Domain Path: /languages
 							</div>
 						</div>
 						<div class="buttonPanel">
-							<button id="selectionScheduleResetButton" class="media-button button-primary button-large media-button-insert deleteButton" style="margin-right: 1em;"><?php echo __("Reset", 'booking-package'); ?></button>
+							<button id="selectionScheduleResetButton" class="media-button button-primary button-large media-button-insert deleteButton"><?php echo __("Reset", 'booking-package'); ?></button>
 							<button id="selectionScheduleButton" class="media-button button-primary button-large media-button-insert"><?php echo __("Apply", 'booking-package'); ?></button>
 						</div>
 					</div>
@@ -3955,8 +4078,14 @@ Domain Path: /languages
 							</div>
 							<div id="blockEmailListsPanel" class="hidden_panel">
 								<div class="title"><?php _e("Blocks List", 'booking-package'); ?></div>
+								<p class="description"><?php _e("Add email addresses or IP addresses (IPv4, IPv6, or CIDR such as 203.0.113.0/24) to prevent unwanted or spam bookings from the booking form. Bookings created by administrators in the dashboard are not affected.", 'booking-package'); ?></p>
+								<p class="description"><?php _e('Note: To record and view customer IP addresses on bookings, enable "Record Client IP Address on Bookings" in the Setting tab.', 'booking-package'); ?></p>
 								<div class="addValuePanel">
-									<input id="<?php print $this->prefix; ?>newEmail" type="text" class="regular-text" placeholder="<?php _e("Block an email address", 'booking-package'); ?>">
+									<select id="<?php print $this->prefix; ?>blockType">
+										<option value="email"><?php _e("Email", 'booking-package'); ?></option>
+										<option value="ip"><?php _e("IP Address", 'booking-package'); ?></option>
+									</select>
+									<input id="<?php print $this->prefix; ?>newEmail" type="text" class="regular-text" placeholder="<?php _e("Email address or IP address / CIDR (e.g. 203.0.113.0/24)", 'booking-package'); ?>">
 									<button id="<?php print $this->prefix; ?>addBlockEmail" class="w3tc-button-save button-primary"><?php _e("Add", 'booking-package'); ?></button>
 								</div>
 								<table class="wp-list-table widefat fixed striped">
@@ -4049,7 +4178,7 @@ Domain Path: /languages
 											<th scope="row">Accept authors as users</th>
 											<td>
 												<div class="valuePanel">
-													<div class="extensionsValid">Paid plan subscription required.</div>
+													<div class="extensionsValid"><?php _e("Paid plan subscription required.", 'booking-package'); ?></div>
 													<label>
 														<input data-value="1" id="accept_authors_as_users" type="checkbox" value="1">
 														<span class="radio_title">Enabled</span>
@@ -5158,19 +5287,44 @@ Domain Path: /languages
 			
 			if ($_POST['mode'] == 'addBlockEmail') {
 				
-				$response = $setting->addBlockEmail($_POST['email'], $schedule);
+				if (isset($_POST['type']) && !is_string($_POST['type'])) {
+					
+					$response = array('status' => 'error', 'message' => __('Invalid block type.', 'booking-package'));
+					
+				} else {
+					
+					$blockType = isset($_POST['type']) ? sanitize_text_field(wp_unslash($_POST['type'])) : 'auto';
+					$blockValue = (isset($_POST['email']) && is_string($_POST['email'])) ? wp_unslash($_POST['email']) : '';
+					$response = $setting->addBlockEmail($blockValue, $schedule, $blockType);
+					
+				}
 				
 			}
 			
 			if ($_POST['mode'] == 'deleteBlockEmail') {
 				
-				$response = $setting->deleteBlockEmail($_POST['key'], $schedule);
+				if (!isset($_POST['key']) || !is_scalar($_POST['key']) || !is_numeric($_POST['key']) || intval($_POST['key']) <= 0) {
+					
+					$response = array('status' => 'error', 'message' => __('Invalid block list key.', 'booking-package'));
+					
+				} else {
+					
+					$deleteKey = intval($_POST['key']);
+					$response = $setting->deleteBlockEmail($deleteKey, $schedule);
+					
+				}
 				
 			}
 			
 			if (is_null($this->setupWizardInstance) === false && $this->setupWizardInstance->isWizardMode($mode)) {
 				
 				$response = $this->setupWizardInstance->handleAjax($mode, $schedule);
+				
+			}
+			
+			if ($_POST['mode'] == 'searchBookedCustomers') {
+				
+				$response = $schedule->searchBookedCustomers();
 				
 			}
 			
@@ -5212,6 +5366,48 @@ Domain Path: /languages
 				if ($characterCodeOfDownloadFile != 'UTF-8' && function_exists('mb_convert_encoding')) {
 					
 					$str = mb_convert_encoding($data['csv'], $characterCodeOfDownloadFile, 'UTF-8');
+					
+				}
+				
+				echo $str;
+				die();
+				
+			}
+			
+		}
+		
+		public function downloadSearchedCSV() {
+			
+			$setting = $this->setting;
+			if ($setting->verifyPermissionRules('getDownloadSearchedCSV') === false) {
+				
+				wp_die(__('You are not allowed to access this part of the site.'), 403);
+				
+			}
+			
+			$nonce = isset($_POST['nonce']) ? sanitize_text_field(wp_unslash($_POST['nonce'])) : '';
+			if (!wp_verify_nonce($nonce, $this->action_control . "_download")) {
+				
+				wp_die('Security check', 403);
+				
+			} else {
+				
+				$characterCodeOfDownloadFile = get_option($this->prefix . "characterCodeOfDownloadFile", "UTF-8");
+				if (ob_get_length()) {
+					
+					ob_end_clean();
+					
+				}
+				
+				nocache_headers();
+				header("Content-Type: application/octet-stream");
+				header("Content-Disposition: attachment; filename=\"SearchedList.csv\"");
+				$schedule = new booking_package_schedule($this->prefix, $this->plugin_name, $this->currencies, $this->userRoleName);
+				$data = $schedule->getDownloadSearchedCSV();
+				$str = isset($data['csv']) ? $data['csv'] : '';
+				if ($characterCodeOfDownloadFile != 'UTF-8' && function_exists('mb_convert_encoding')) {
+					
+					$str = mb_convert_encoding($str, $characterCodeOfDownloadFile, 'UTF-8');
 					
 				}
 				
@@ -5656,6 +5852,56 @@ Domain Path: /languages
 			echo '<form id="booking_package_paid_subscription" action="' . esc_url(BOOKING_PACKAGE_UPGRRADE_URL) . '" method="post" style="" ' . $hidden_class . '>';
 			echo '<input id="upgradeSubmit" type="submit" class="media-button button-primary button-large media-button-insert" value="' . __('Get a Paid Subscription', 'booking-package') . '">';
 			echo '</form>';
+			
+		}
+		
+		private function shouldShowUpgradeBanner(){
+			
+			if ($this->enable_upgrade_banner !== true) {
+				
+				return false;
+				
+			}
+			if (isset($_COOKIE[$this->upgrade_banner_dismiss_cookie]) && (string) $_COOKIE[$this->upgrade_banner_dismiss_cookie] === '1') {
+				
+				return false;
+				
+			}
+			return true;
+			
+		}
+		
+		public function upgradeBanner($target = ''){
+			
+			$isExtensionsValid = $this->getExtensionsValid(true, false);
+			if ($isExtensionsValid === true) {
+				
+				return null;
+				
+			}
+			
+			if ($this->is_owner_site == 0) {
+				
+				return false;
+				
+			}
+			
+			$dismissMaxAge = max(1, intval($this->upgrade_banner_dismiss_days)) * DAY_IN_SECONDS;
+			$dismissLabel = __('Hide for 7 days', 'booking-package');
+			echo '<div id="bp_upgrade_banner" class="bp-upgrade-banner" data-dismiss-cookie="' . esc_attr($this->upgrade_banner_dismiss_cookie) . '" data-dismiss-max-age="' . esc_attr((string) $dismissMaxAge) . '" data-target="' . esc_attr($target) . '">';
+			echo '<div class="bp-upgrade-banner__content">';
+			echo '<div class="bp-upgrade-banner__text">';
+			echo '<strong class="bp-upgrade-banner__title">' . esc_html( __('Upgrade to a Paid Subscription', 'booking-package') ) . '</strong>';
+			echo '<span class="bp-upgrade-banner__desc">' . esc_html( __('Access Stripe & PayPal payments, multi-tier pricing, and advanced service, guest, and option controls.', 'booking-package') ) . '</span>';
+			echo '</div>';
+			echo '</div>';
+			echo '<div class="bp-upgrade-banner__actions">';
+			echo '<form id="booking_package_paid_subscription" action="' . esc_url(BOOKING_PACKAGE_UPGRRADE_URL) . '" method="post">';
+			echo '<input id="upgradeSubmit" type="submit" class="button button-primary bp-upgrade-banner__button" value="' . esc_attr( __('Get a Paid Subscription', 'booking-package') ) . '">';
+			echo '</form>';
+			echo '<button type="button" id="bp_upgrade_banner_dismiss" class="bp-upgrade-banner__dismiss" aria-label="' . esc_attr($dismissLabel) . '" title="' . esc_attr($dismissLabel) . '">' . esc_html($dismissLabel) . '</button>';
+			echo '</div>';
+			echo '</div>';
 			
 		}
 		
@@ -6377,46 +6623,29 @@ Domain Path: /languages
 			
 		}
 		
-		public function getCustomizeStatus($admin, $list) {
+		public function getCustomizeStatus($admin, $list = array()) {
 			
-			$customizeStatus = array();
-			for ($i = 0; $i < count($list['booking_package_customizeStatus']['valueList']); $i++) {
-				
-				$status = $list['booking_package_customizeStatus']['valueList'][$i];
-				$customizeStatus[$status['key']] = $status['value'];
-				
-			}
+			$approvedColor = '#98c878';
+			$pendingColor = '#f06767';
+			$canceledColor = '#f0c267';
 			
 			$styles = '';
 			if ($admin === true) {
 				
-				$styles .= '#reservation_usersPanel .bookedCustomerPanel {color: ' . $customizeStatus['booking_package_statusFontColor'] . " !important;}\n";
-	            $styles .= '#reservation_usersPanel .visitorApprovedPanel {background-color: ' . $customizeStatus['booking_package_statusBackgroundColorForApproved'] . " !important;}\n";
-	            $styles .= '#reservation_usersPanel .visitorPendingPanel {background-color: ' . $customizeStatus['booking_package_statusBackgroundColorForPending'] . " !important;}\n";
-	            $styles .= '#reservation_usersPanel .visitorCanceledPanel {background-color: ' . $customizeStatus['booking_package_statusBackgroundColorForCanceled'] . " !important;}\n";
-	            $styles .= '#inputFormPanel .visitorApprovedPanel {background-color: ' . $customizeStatus['booking_package_statusBackgroundColorForApproved'] . " !important; color: " . $customizeStatus['booking_package_statusFontColor'] . " !important;}\n";
-	            $styles .= '#inputFormPanel .visitorPendingPanel {background-color: ' . $customizeStatus['booking_package_statusBackgroundColorForPending'] . " !important; color: " . $customizeStatus['booking_package_statusFontColor'] . " !important;}\n";
-	            $styles .= '#inputFormPanel .visitorCanceledPanel {background-color: ' . $customizeStatus['booking_package_statusBackgroundColorForCanceled'] . " !important; color: " . $customizeStatus['booking_package_statusFontColor'] . " !important;}\n";
-	            $styles .= '#dialogPanel .approvedLabel {background-color: ' . $customizeStatus['booking_package_statusBackgroundColorForApproved'] . " !important; color: " . $customizeStatus['booking_package_statusFontColor'] . " !important;}\n";
-	            $styles .= '#dialogPanel .pendingLabel {background-color: ' . $customizeStatus['booking_package_statusBackgroundColorForPending'] . " !important; color: " . $customizeStatus['booking_package_statusFontColor'] . " !important;}\n";
-	            $styles .= '#dialogPanel .canceledLabel {background-color: ' . $customizeStatus['booking_package_statusBackgroundColorForCanceled'] . " !important; color: " . $customizeStatus['booking_package_statusFontColor'] . " !important;}\n";
-	            $styles .= '#calendarPage .approvedCount {color: ' . $customizeStatus['booking_package_statusBackgroundColorForApproved'] . " !important;}\n";
-	            $styles .= '#calendarPage .pendingCount {color: ' . $customizeStatus['booking_package_statusBackgroundColorForPending'] . " !important;}\n";
-	            $styles .= '#calendarPage .canceledCount {color: ' . $customizeStatus['booking_package_statusBackgroundColorForCanceled'] . " !important;}\n";
-	            $styles .= "#reservation_usersPanel .approvedLabel {background-color: " . $customizeStatus['booking_package_statusBackgroundColorForApproved'] . " !important; border-color: " . $customizeStatus['booking_package_statusBackgroundColorForApproved'] . " !important; color: " . $customizeStatus['booking_package_statusFontColor'] . " !important;}\n";
-	            $styles .= "#reservation_usersPanel .pendingLabel {background-color: " . $customizeStatus['booking_package_statusBackgroundColorForPending'] . " !important;border-color: " . $customizeStatus['booking_package_statusBackgroundColorForPending'] . " !important;  color: " . $customizeStatus['booking_package_statusFontColor'] . " !important;}\n";
-	            $styles .= "#reservation_usersPanel .canceledLabel {background-color: " . $customizeStatus['booking_package_statusBackgroundColorForCanceled'] . " !important;border-color: " . $customizeStatus['booking_package_statusBackgroundColorForCanceled'] . " !important;  color: " . $customizeStatus['booking_package_statusFontColor'] . " !important;}\n";
+				$styles .= ":root {--bp-status-approved: " . $approvedColor . "; --bp-status-pending: " . $pendingColor . "; --bp-status-canceled: " . $canceledColor . ";}\n";
+				$styles .= "#reservation_usersPanel .approvedLabel {background-color: #e6f4ea !important; background-color: color-mix(in srgb, " . $approvedColor . " 18%, #ffffff) !important; border-color: #c3e2cb !important; border-color: color-mix(in srgb, " . $approvedColor . " 42%, #ffffff) !important; color: #155724 !important; color: color-mix(in srgb, " . $approvedColor . " 72%, #000000) !important;}\n";
+				$styles .= "#reservation_usersPanel .pendingLabel {background-color: #f8d7da !important; background-color: color-mix(in srgb, " . $pendingColor . " 18%, #ffffff) !important; border-color: #f1b7bd !important; border-color: color-mix(in srgb, " . $pendingColor . " 42%, #ffffff) !important; color: #721c24 !important; color: color-mix(in srgb, " . $pendingColor . " 72%, #000000) !important;}\n";
+				$styles .= "#reservation_usersPanel .canceledLabel {background-color: #fff3cd !important; background-color: color-mix(in srgb, " . $canceledColor . " 18%, #ffffff) !important; border-color: #f5dfa2 !important; border-color: color-mix(in srgb, " . $canceledColor . " 42%, #ffffff) !important; color: #856404 !important; color: color-mix(in srgb, " . $canceledColor . " 72%, #000000) !important;}\n";
 				
 			} else {
 				
-				$styles .= "#booking-package_myBookingHistoryTable .approvedLabel {background-color: " . $customizeStatus['booking_package_statusBackgroundColorForApproved'] . "; border-color: " . $customizeStatus['booking_package_statusBackgroundColorForApproved'] . "; color: " . $customizeStatus['booking_package_statusFontColor'] . ";}\n";
-	            $styles .= "#booking-package_myBookingHistoryTable .pendingLabel {background-color: " . $customizeStatus['booking_package_statusBackgroundColorForPending'] . "; border-color: " . $customizeStatus['booking_package_statusBackgroundColorForPending'] . "; color: " . $customizeStatus['booking_package_statusFontColor'] . ";}\n";
-	            $styles .= "#booking-package_myBookingHistoryTable .canceledLabel {background-color: " . $customizeStatus['booking_package_statusBackgroundColorForCanceled'] . "; border-color: " . $customizeStatus['booking_package_statusBackgroundColorForCanceled'] . "; color: " . $customizeStatus['booking_package_statusFontColor'] . ";}\n";
+				$styles .= "#booking-package_myBookingHistoryTable .approvedLabel {background-color: #e6f4ea; background-color: color-mix(in srgb, " . $approvedColor . " 18%, #ffffff); border-color: #c3e2cb; border-color: color-mix(in srgb, " . $approvedColor . " 42%, #ffffff); color: #155724; color: color-mix(in srgb, " . $approvedColor . " 72%, #000000);}\n";
+				$styles .= "#booking-package_myBookingHistoryTable .pendingLabel {background-color: #f8d7da; background-color: color-mix(in srgb, " . $pendingColor . " 18%, #ffffff); border-color: #f1b7bd; border-color: color-mix(in srgb, " . $pendingColor . " 42%, #ffffff); color: #721c24; color: color-mix(in srgb, " . $pendingColor . " 72%, #000000);}\n";
+				$styles .= "#booking-package_myBookingHistoryTable .canceledLabel {background-color: #fff3cd; background-color: color-mix(in srgb, " . $canceledColor . " 18%, #ffffff); border-color: #f5dfa2; border-color: color-mix(in srgb, " . $canceledColor . " 42%, #ffffff); color: #856404; color: color-mix(in srgb, " . $canceledColor . " 72%, #000000);}\n";
 				
 			}
 			
-            
-            return $styles;
+			return $styles;
 			
 		}
 		
@@ -6941,6 +7170,39 @@ Domain Path: /languages
 				$dictionary['The user was not found.'] = __('The user was not found.', 'booking-package');
 				$dictionary['Payment Method'] = __('Payment Method', 'booking-package');
 				$dictionary['Payment ID'] = __('Payment ID', 'booking-package');
+				$dictionary['Search Bookings'] = __('Search Bookings', 'booking-package');
+				$dictionary['Search'] = __('Search', 'booking-package');
+				$dictionary['Clear'] = __('Clear', 'booking-package');
+				$dictionary['Calendar'] = __('Calendar', 'booking-package');
+				$dictionary['Service'] = __('Service', 'booking-package');
+				$dictionary['Amount'] = __('Amount', 'booking-package');
+				$dictionary['Payment'] = __('Payment', 'booking-package');
+				$dictionary['Back to Calendar'] = __('Back to Calendar', 'booking-package');
+				$dictionary['All Calendars'] = __('All Calendars', 'booking-package');
+				$dictionary['Current Calendar'] = __('Current Calendar', 'booking-package');
+				$dictionary['Search by name, email, username, IP address, or booking ID'] = __('Search by name, email, username, IP address, or booking ID', 'booking-package');
+				$dictionary['ID'] = __('ID', 'booking-package');
+				$dictionary['Time'] = __('Time', 'booking-package');
+				$dictionary['Booking Date'] = __('Booking Date', 'booking-package');
+				$dictionary['Calendar / Service'] = __('Calendar / Service', 'booking-package');
+				$dictionary['Customer'] = __('Customer', 'booking-package');
+				$dictionary['Amount / Payment'] = __('Amount / Payment', 'booking-package');
+				$dictionary['Status'] = __('Status', 'booking-package');
+				$dictionary['Details'] = __('Details', 'booking-package');
+				$dictionary['No matching bookings found.'] = __('No matching bookings found.', 'booking-package');
+				$dictionary['Previous'] = __('Previous', 'booking-package');
+				$dictionary['Next'] = __('Next', 'booking-package');
+				$dictionary['Page %s of %s'] = __('Page %s of %s', 'booking-package');
+				$dictionary['%s results found'] = __('%s results found', 'booking-package');
+				$dictionary['All Statuses'] = __('All Statuses', 'booking-package');
+				$dictionary['Approved'] = __('Approved', 'booking-package');
+				$dictionary['Pending'] = __('Pending', 'booking-package');
+				$dictionary['Canceled'] = __('Canceled', 'booking-package');
+				$dictionary['Local Payment'] = __('Local Payment', 'booking-package');
+				$dictionary['IP Address'] = __('IP Address', 'booking-package');
+				$dictionary['Form Fields'] = __('Form Fields', 'booking-package');
+				$dictionary['Guests'] = __('Guests', 'booking-package');
+				$dictionary['Date'] = __('Date', 'booking-package');
 				
 			} else if ($mode == "schedule_page") {
 				
@@ -7073,7 +7335,7 @@ Domain Path: /languages
 				$dictionary['Enable This Item'] = __('Enable This Item', 'booking-package');
 				$dictionary['Title of "%s"'] = __('Title of "%s"', 'booking-package');
 				$dictionary['Pay with Stripe'] = __('Pay with Stripe', 'booking-package');
-				$dictionary['Pay at Convenience Store (via Stripe)'] = __('Pay at Convenience Store (via Stripe)', 'booking-package');
+				$dictionary['Pay at Convenience Store'] = __('Pay at Convenience Store', 'booking-package');
 				$dictionary['Reset'] = __("Reset", 'booking-package');
 				$dictionary['%s labels'] = __("%s labels", 'booking-package');
 				$dictionary['CSS class selector:'] = __("CSS class selector:", 'booking-package');
@@ -7110,8 +7372,9 @@ Domain Path: /languages
 				
 			} else if ($mode == "setting_page") {
 				
-				$dictionary['My billing'] = __('My billing', 'booking-package');
-				$dictionary['Cancel My Subscription'] = __('Cancel My Subscription', 'booking-package');
+				$dictionary['Email Address'] = __('Email Address', 'booking-package');
+				$dictionary['Manage Billing'] = __('Manage Billing', 'booking-package');
+				$dictionary['Cancel Subscription'] = __('Cancel Subscription', 'booking-package');
 				$dictionary['Update Subscription'] = __("Update Subscription", 'booking-package');
 				$dictionary['Value'] = __('Value', 'booking-package');
 				$dictionary['Type'] = __('Type', 'booking-package');
@@ -7133,6 +7396,7 @@ Domain Path: /languages
 				$dictionary['Design'] = __('Design', 'booking-package');
 				$dictionary['Date'] = __('Date', 'booking-package');
 				$dictionary['Email'] = __('Email', 'booking-package');
+				$dictionary['IP Address'] = __('IP Address', 'booking-package');
 				$dictionary['Refresh Token'] = __('Refresh Token', 'booking-package');
 				$dictionary['Active'] = __('Active', 'booking-package');
 				$dictionary['Renewal Failed'] = __('Renewal Failed', 'booking-package');

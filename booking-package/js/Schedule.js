@@ -71,6 +71,7 @@ document.addEventListener('DOMContentLoaded', function() {
         this._enabledStaff = 0;
         this._themes = 0;
         this._customizeLayouts = 0;
+        this._optionDeleteButtonStyle = 'button'; // 'button' | 'icon' (change to 'icon' to restore trash icon)
         this._element = new Booking_Package_Elements(schedule_data.debug);
         this._numberFormatter = false;
         if (parseInt(schedule_data.numberFormatter) === 1) {
@@ -1030,8 +1031,287 @@ document.addEventListener('DOMContentLoaded', function() {
 	    }
 	    
     	object.getAccountScheduleData(month, day, year, account, 1);
-    	
+    	object.initTabScrollControls(tabFrame);
 	    
+    };
+    
+    SCHEDULE.prototype.initTabScrollControls = function(tabFrame) {
+        
+        if (tabFrame == null) {
+            
+            return;
+            
+        }
+        
+        var wrapper = tabFrame.firstElementChild;
+        if (wrapper == null) {
+            
+            return;
+            
+        }
+        
+        var menuList = wrapper.querySelector('.menuList');
+        if (menuList == null) {
+            
+            return;
+            
+        }
+        
+        if (typeof tabFrame._updateTabScrollButtons === 'function') {
+            
+            var existingViewport = wrapper.querySelector('.bp_tab_scroll_viewport');
+            if (existingViewport != null) {
+                
+                existingViewport.scrollLeft = 0;
+                
+            }
+            tabFrame._updateTabScrollButtons();
+            if (typeof window.requestAnimationFrame === 'function') {
+                
+                window.requestAnimationFrame(tabFrame._updateTabScrollButtons);
+                
+            }
+            return;
+            
+        }
+        
+        wrapper.classList.add('bp_tab_scroll_wrapper');
+        wrapper.style.overflowX = 'hidden';
+        
+        var viewport = document.createElement('div');
+        viewport.className = 'bp_tab_scroll_viewport';
+        wrapper.insertBefore(viewport, menuList);
+        viewport.appendChild(menuList);
+        
+        var prevBtn = document.createElement('button');
+        prevBtn.type = 'button';
+        prevBtn.className = 'bp_tab_scroll_btn bp_tab_scroll_prev hidden_panel';
+        prevBtn.setAttribute('aria-label', 'Scroll tabs left');
+        var prevIcon = document.createElement('span');
+        prevIcon.className = 'material-icons';
+        prevIcon.textContent = 'chevron_left';
+        prevBtn.appendChild(prevIcon);
+        
+        var nextBtn = document.createElement('button');
+        nextBtn.type = 'button';
+        nextBtn.className = 'bp_tab_scroll_btn bp_tab_scroll_next hidden_panel';
+        nextBtn.setAttribute('aria-label', 'Scroll tabs right');
+        var nextIcon = document.createElement('span');
+        nextIcon.className = 'material-icons';
+        nextIcon.textContent = 'chevron_right';
+        nextBtn.appendChild(nextIcon);
+        
+        wrapper.insertBefore(prevBtn, viewport);
+        wrapper.appendChild(nextBtn);
+        
+        var updateTabScrollButtons = function() {
+            
+            var hasOverflow = viewport.scrollWidth > viewport.clientWidth + 2;
+            var canScrollLeft = hasOverflow && viewport.scrollLeft > 2;
+            var canScrollRight = hasOverflow && (viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - 2);
+            
+            if (canScrollLeft === true) {
+                
+                prevBtn.classList.remove('hidden_panel');
+                
+            } else {
+                
+                prevBtn.classList.add('hidden_panel');
+                
+            }
+            
+            if (canScrollRight === true) {
+                
+                nextBtn.classList.remove('hidden_panel');
+                
+            } else {
+                
+                nextBtn.classList.add('hidden_panel');
+                
+            }
+            
+        };
+        
+        prevBtn.addEventListener('click', function() {
+            
+            var step = Math.max(200, Math.floor(viewport.clientWidth * 0.6));
+            viewport.scrollBy({ left: -step, behavior: 'smooth' });
+            
+        });
+        
+        nextBtn.addEventListener('click', function() {
+            
+            var step = Math.max(200, Math.floor(viewport.clientWidth * 0.6));
+            viewport.scrollBy({ left: step, behavior: 'smooth' });
+            
+        });
+        
+        viewport.addEventListener('scroll', updateTabScrollButtons, { passive: true });
+        window.addEventListener('resize', updateTabScrollButtons);
+        if (typeof window.ResizeObserver === 'function') {
+            
+            var ro = new window.ResizeObserver(updateTabScrollButtons);
+            ro.observe(viewport);
+            ro.observe(menuList);
+            tabFrame._tabScrollResizeObserver = ro;
+            
+        }
+        
+        tabFrame._updateTabScrollButtons = updateTabScrollButtons;
+        updateTabScrollButtons();
+        if (typeof window.requestAnimationFrame === 'function') {
+            
+            window.requestAnimationFrame(updateTabScrollButtons);
+            
+        }
+        
+    };
+    
+    SCHEDULE.prototype.initWeekdayTabScrollControls = function(menuPanel, scroller) {
+        
+        if (menuPanel == null || scroller == null) {
+            
+            return;
+            
+        }
+        
+        if (typeof menuPanel._updateWeekdayScrollButtons === 'function') {
+            
+            menuPanel._updateWeekdayScrollButtons();
+            if (typeof window.requestAnimationFrame === 'function') {
+                
+                window.requestAnimationFrame(menuPanel._updateWeekdayScrollButtons);
+                
+            }
+            return;
+            
+        }
+        
+        var prevBtn = document.createElement('button');
+        prevBtn.type = 'button';
+        prevBtn.className = 'bp_tab_scroll_btn bp_tab_scroll_prev hidden_panel';
+        prevBtn.setAttribute('aria-label', 'Scroll weekdays left');
+        var prevIcon = document.createElement('span');
+        prevIcon.className = 'material-icons';
+        prevIcon.textContent = 'chevron_left';
+        prevBtn.appendChild(prevIcon);
+        
+        var nextBtn = document.createElement('button');
+        nextBtn.type = 'button';
+        nextBtn.className = 'bp_tab_scroll_btn bp_tab_scroll_next hidden_panel';
+        nextBtn.setAttribute('aria-label', 'Scroll weekdays right');
+        var nextIcon = document.createElement('span');
+        nextIcon.className = 'material-icons';
+        nextIcon.textContent = 'chevron_right';
+        nextBtn.appendChild(nextIcon);
+        
+        menuPanel.insertBefore(prevBtn, scroller);
+        menuPanel.appendChild(nextBtn);
+        
+        var updateWeekdayScrollButtons = function() {
+            
+            var hasOverflow = scroller.scrollWidth > scroller.clientWidth + 2;
+            var canScrollLeft = hasOverflow && scroller.scrollLeft > 2;
+            var canScrollRight = hasOverflow && (scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 2);
+            
+            if (canScrollLeft === true) {
+                
+                prevBtn.classList.remove('hidden_panel');
+                
+            } else {
+                
+                prevBtn.classList.add('hidden_panel');
+                
+            }
+            
+            if (canScrollRight === true) {
+                
+                nextBtn.classList.remove('hidden_panel');
+                
+            } else {
+                
+                nextBtn.classList.add('hidden_panel');
+                
+            }
+            
+        };
+        
+        var scrollActiveWeekdayIntoView = function(activeEl) {
+            
+            if (activeEl == null) {
+                
+                updateWeekdayScrollButtons();
+                return;
+                
+            }
+            
+            if (scroller.scrollWidth > scroller.clientWidth + 2) {
+                
+                var targetLeft = activeEl.offsetLeft - Math.max(40, Math.floor((scroller.clientWidth - activeEl.offsetWidth) / 2));
+                if (targetLeft < 0) {
+                    
+                    targetLeft = 0;
+                    
+                }
+                if (typeof scroller.scrollTo === 'function') {
+                    
+                    scroller.scrollTo({ left: targetLeft, behavior: 'smooth' });
+                    
+                } else {
+                    
+                    scroller.scrollLeft = targetLeft;
+                    
+                }
+                
+            } else {
+                
+                scroller.scrollLeft = 0;
+                
+            }
+            
+            updateWeekdayScrollButtons();
+            if (typeof window.requestAnimationFrame === 'function') {
+                
+                window.requestAnimationFrame(updateWeekdayScrollButtons);
+                
+            }
+            
+        };
+        
+        prevBtn.addEventListener('click', function() {
+            
+            var step = Math.max(160, Math.floor(scroller.clientWidth * 0.6));
+            scroller.scrollBy({ left: -step, behavior: 'smooth' });
+            
+        });
+        
+        nextBtn.addEventListener('click', function() {
+            
+            var step = Math.max(160, Math.floor(scroller.clientWidth * 0.6));
+            scroller.scrollBy({ left: step, behavior: 'smooth' });
+            
+        });
+        
+        scroller.addEventListener('scroll', updateWeekdayScrollButtons, { passive: true });
+        window.addEventListener('resize', updateWeekdayScrollButtons);
+        if (typeof window.ResizeObserver === 'function') {
+            
+            var ro = new window.ResizeObserver(updateWeekdayScrollButtons);
+            ro.observe(menuPanel);
+            ro.observe(scroller);
+            menuPanel._weekdayScrollResizeObserver = ro;
+            
+        }
+        
+        menuPanel._updateWeekdayScrollButtons = updateWeekdayScrollButtons;
+        menuPanel._scrollActiveWeekdayIntoView = scrollActiveWeekdayIntoView;
+        updateWeekdayScrollButtons();
+        if (typeof window.requestAnimationFrame === 'function') {
+            
+            window.requestAnimationFrame(updateWeekdayScrollButtons);
+            
+        }
+        
     };
     
     SCHEDULE.prototype.createCalendar = function(calendarData, month, day, year, account) {
@@ -1604,6 +1884,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (callback.publishingDate != null) {
                 
                 var publishingDatePanel = object.create('div', callback.publishingDate.date, null, null, null, 'publishingDatePanel', null);
+                publishingDatePanel.title = callback.publishingDate.date;
                 dayPanel.appendChild(publishingDatePanel);
                 
             }
@@ -2044,10 +2325,17 @@ document.addEventListener('DOMContentLoaded', function() {
         var edit_title = document.getElementById("edit_title_for_schedule");
         edit_title.textContent = calendar.formatBookingDate(month, day, year, null, null, null, week, 'text');
         
-        document.getElementById("media_router_for_schedule").classList.remove("hidden_panel");
+        var mediaRouterForPublic = document.getElementById("media_router_for_schedule");
+        if (mediaRouterForPublic != null) {
+            if (mediaRouterForPublic.children.length > 0) {
+                mediaRouterForPublic.classList.remove("hidden_panel");
+            } else {
+                mediaRouterForPublic.classList.add("hidden_panel");
+            }
+            mediaRouterForPublic.classList.add("media_left_zero");
+        }
         document.getElementById("menu_panel_for_schedule").setAttribute("class", "media_frame_menu hidden_panel");
         document.getElementById("media_title_for_schedule").classList.add("media_left_zero");
-        document.getElementById("media_router_for_schedule").classList.add("media_left_zero");
         document.getElementById("media_frame_content_for_schedule").setAttribute("class", "media_left_zero");
         document.getElementById("frame_toolbar_for_schedule").setAttribute("class", "media_frame_toolbar media_left_zero");
         
@@ -2078,10 +2366,18 @@ document.addEventListener('DOMContentLoaded', function() {
         var media_menu = document.getElementById("media_menu_for_schedule");
         media_menu.textContent = null;
         
-        document.getElementById("media_router_for_schedule").classList.remove("hidden_panel");
-        document.getElementById("menu_panel_for_schedule").setAttribute("class", "media_frame_menu");
+        var mediaRouterForTemplate = document.getElementById("media_router_for_schedule");
+        if (mediaRouterForTemplate != null) {
+            if (mediaRouterForTemplate.children.length > 0) {
+                mediaRouterForTemplate.classList.remove("hidden_panel");
+            } else {
+                mediaRouterForTemplate.classList.add("hidden_panel");
+            }
+            mediaRouterForTemplate.classList.remove("media_left_zero");
+        }
+        var menuPanel = document.getElementById("menu_panel_for_schedule");
+        menuPanel.setAttribute("class", "media_frame_menu");
         document.getElementById("media_title_for_schedule").classList.remove("media_left_zero");
-        document.getElementById("media_router_for_schedule").classList.remove("media_left_zero");
         document.getElementById("media_frame_content_for_schedule").setAttribute("class", "");
         document.getElementById("frame_toolbar_for_schedule").setAttribute("class", "media_frame_toolbar");
         
@@ -2103,6 +2399,11 @@ document.addEventListener('DOMContentLoaded', function() {
                 var key = this.getAttribute("data-key");
                 edit_title.textContent = object._i18n.get("Every %s", [object._i18n.get(weekList[key])]);
                 this.setAttribute("class", "media_active");
+                if (typeof menuPanel._scrollActiveWeekdayIntoView === 'function') {
+                    
+                    menuPanel._scrollActiveWeekdayIntoView(this);
+                    
+                }
                 document.getElementById("media_frame_content_for_schedule").textContent = null;
                 object.getTemplateSchedule(key, account);
                 
@@ -2113,16 +2414,36 @@ document.addEventListener('DOMContentLoaded', function() {
             
         }
         
+        var initialActiveTab = null;
         if (weekKey != null) {
             
             var key = parseInt(weekKey);
             edit_title.textContent = object._i18n.get("Every %s", [object._i18n.get(weekList[key])]);
             weekPanelList[key].setAttribute("class", "media_active");
+            initialActiveTab = weekPanelList[key];
             object.getTemplateSchedule(key, account);
             
         }
         
         object.editPanelShow(true);
+        object.initWeekdayTabScrollControls(menuPanel, media_menu);
+        if (initialActiveTab != null && typeof menuPanel._scrollActiveWeekdayIntoView === 'function') {
+            
+            if (typeof window.requestAnimationFrame === 'function') {
+                
+                window.requestAnimationFrame(function() {
+                    
+                    menuPanel._scrollActiveWeekdayIntoView(initialActiveTab);
+                    
+                });
+                
+            } else {
+                
+                menuPanel._scrollActiveWeekdayIntoView(initialActiveTab);
+                
+            }
+            
+        }
         
     };
     
@@ -2385,10 +2706,17 @@ document.addEventListener('DOMContentLoaded', function() {
         var edit_title = document.getElementById("edit_title_for_schedule");
         edit_title.textContent = object._i18n.get('Multiple Days');
         
-        document.getElementById("media_router_for_schedule").classList.remove("hidden_panel");
+        var mediaRouterForPublic = document.getElementById("media_router_for_schedule");
+        if (mediaRouterForPublic != null) {
+            if (mediaRouterForPublic.children.length > 0) {
+                mediaRouterForPublic.classList.remove("hidden_panel");
+            } else {
+                mediaRouterForPublic.classList.add("hidden_panel");
+            }
+            mediaRouterForPublic.classList.add("media_left_zero");
+        }
         document.getElementById("menu_panel_for_schedule").setAttribute("class", "media_frame_menu hidden_panel");
         document.getElementById("media_title_for_schedule").classList.add("media_left_zero");
-        document.getElementById("media_router_for_schedule").classList.add("media_left_zero");
         document.getElementById("media_frame_content_for_schedule").setAttribute("class", "media_left_zero");
         document.getElementById("frame_toolbar_for_schedule").setAttribute("class", "media_frame_toolbar media_left_zero");
         
@@ -3071,37 +3399,47 @@ document.addEventListener('DOMContentLoaded', function() {
         tdRemaining.classList.add('hidden_panel');
          * **/
         
-        var th = object.create('td', 'No', null, null, null, null, null);
-        var tdTime = object.create('td', object._i18n.get('Time'), null, null, null, null, null);
-        var tdDeadlineTime = object.create('td', object._i18n.get('Booking Deadline'), null, 'deadlineTime', null, null, null);
-        var tdTitle = object.create('td', object._i18n.get('Title'), null, null, null, null, null);
-        var tdCapacities = object.create('td', object._i18n.get('Available Slots'), null, null, null, null, null);
-        var tdRemaining = object.create('td', object._i18n.get('Remaining Slots'), null, 'remainder', null, null, null);
-        var stopSlots = object.create('div', object._i18n.get('Paused'), null, null, null, 'deletePanel', null);
-        var tdStop = object.create('td', null, [stopSlots], 'stop', null, null, null);
-        var deleteSlots = object.create('div', object._i18n.get('Delete'), null, null, null, 'deletePanel', null);
-        var tdDelete = object.create('td', null, [deleteSlots], 'allScheduleDelete', null, null, null);
+        var labelTime = object._i18n.get('Time');
+        var labelDeadline = object._i18n.get('Booking Deadline');
+        var labelTitle = object._i18n.get('Title');
+        var labelCapacities = object._i18n.get('Available Slots');
+        var labelRemaining = object._i18n.get('Remaining Slots');
+        var labelPaused = object._i18n.get('Paused');
+        var labelDelete = object._i18n.get('Delete');
         
-        var thead = object.create('thead', null, [th, tdTime, tdDeadlineTime, tdTitle, tdCapacities], null, 'width: 100%; background: #fff; position: sticky; top: 0; left: 0; z-index: 1;', null, null);
+        var th = object.create('th', 'No', null, null, null, 'col_no', null);
+        var tdTime = object.create('td', labelTime, null, null, null, 'timeTd', null);
+        var tdDeadlineTime = object.create('td', labelDeadline, null, 'deadlineTime', null, 'td_width_100_px', null);
+        var tdTitle = object.create('td', labelTitle, null, null, null, 'col_title', null);
+        var tdCapacities = object.create('td', labelCapacities, null, null, null, 'td_width_50_px col_capacity', null);
+        var tdRemaining = object.create('td', labelRemaining, null, 'remainder', null, 'td_width_50_px col_remaining', null);
+        var stopSlots = object.create('div', labelPaused, null, null, null, 'deletePanel', null);
+        var tdStop = object.create('td', null, [stopSlots], 'stop', null, 'td_width_50_px col_action', null);
+        var deleteSlots = object.create('div', labelDelete, null, null, null, 'deletePanel', null);
+        var tdDelete = object.create('td', null, [deleteSlots], 'allScheduleDelete', null, 'td_width_50_px col_action', null);
         
-        
+        var theadCells = [th, tdTime, tdDeadlineTime, tdTitle, tdCapacities];
+        var tableModeClass = 'bp-slots-mode-template';
         if (mode == 'getPublishedTimeSlots') {
             
-            thead.appendChild(tdRemaining);
+            theadCells.push(tdRemaining);
+            tableModeClass = 'bp-slots-mode-published';
             //tdRemaining.classList.remove('hidden_panel');
             
         }
-        thead.appendChild(tdStop);
-        thead.appendChild(tdDelete);
+        theadCells.push(tdStop);
+        theadCells.push(tdDelete);
+        var theadRow = object.create('tr', null, theadCells, null, null, null, null);
+        var thead = object.create('thead', null, [theadRow], null, null, null, null);
         
         var tbody = document.createElement('tbody');
-        var table = object.create('table', null, [thead, tbody], 'time_slots_table', 'border: 0;', 'widefat fixed striped', null);
+        var table = object.create('table', null, [thead, tbody], 'time_slots_table', 'border: 0;', 'widefat fixed striped ' + tableModeClass, null);
         media_frame_content.appendChild(table);
         
         
         for (var i = 0; i < 300; i++) {
             
-            var th = object.create('th', (i + 1), null, null, null, null, null);
+            var th = object.create('th', (i + 1), null, null, null, 'bp-slot-no', null);
             var hourBlock = object.create('div', '', null, null, null, 'hour', {select: i} );
             hourBlock.onclick = function(event){
                 
@@ -3122,7 +3460,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 
             };
             
-            var timeTd = object.create('td', null, [timePanel, hourBlock], 'time_slot_id_' + i, null, 'timeTd', null);
+            var timeTd = object.create('td', null, [timePanel, hourBlock], 'time_slot_id_' + i, null, 'timeTd bp-slot-time', {label: labelTime});
             /**
             timeTd.onclick = function(event) {
                 
@@ -3134,7 +3472,7 @@ document.addEventListener('DOMContentLoaded', function() {
             };
             **/
             var deadlineTimeBlock = object.create('div', 'access_time', null, null, null, 'material-icons noTime', {select: i} );
-            var deadlineTimeTd = object.create('td', null, [deadlineTimeBlock], null, null, 'td_width_100_px', null);
+            var deadlineTimeTd = object.create('td', null, [deadlineTimeBlock], null, null, 'td_width_100_px bp-slot-deadline', {label: labelDeadline});
             deadlineTimeBlock.onclick = function(){
                 
                 object._console.log(this);
@@ -3147,10 +3485,10 @@ document.addEventListener('DOMContentLoaded', function() {
             
             var titleBox = object.create('input', null, null, null, null, 'regular-text title_text_box', null);
             titleBox.type = "text";
-            var titleTd = object.create('td', null, [titleBox], null, null, null, null);
+            var titleTd = object.create('td', null, [titleBox], null, null, 'bp-slot-title', {label: labelTitle});
             
             var capacityBlock = object.create('div', 'person_add', null, null, null, 'material-icons noPerson', {select: i} );
-            var capacityTd = object.create('td', null, [capacityBlock], null, null, 'td_width_50_px', null);
+            var capacityTd = object.create('td', null, [capacityBlock], null, null, 'td_width_50_px bp-slot-capacity', {label: labelCapacities});
             capacityBlock.onclick = function(event){
                 
                 object._console.log(this);
@@ -3161,7 +3499,7 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             
             var remainderBlock = object.create('div', 'person_add', null, null, null, 'material-icons noPerson', {select: i} );
-            var remainderTd = object.create('td', null, [remainderBlock], null, null, 'td_width_50_px', null);
+            var remainderTd = object.create('td', null, [remainderBlock], null, null, 'td_width_50_px bp-slot-remaining', {label: labelRemaining});
             remainderBlock.onclick = function(event){
                 
                 object._console.log(this);
@@ -3194,13 +3532,13 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
                 
             };
-            var stopTd = object.create('td', null, [checkBox], null, null, 'td_width_50_px', null);
+            var stopTd = object.create('td', null, [checkBox], null, null, 'td_width_50_px bp-slot-stop', {label: labelPaused});
             
             var deletekBox = document.createElement("input");
             deletekBox.name = "check_" + i;
             deletekBox.type = "checkbox";
             deletekBox.value = "true";
-            var deleteTd = object.create('td', null, [deletekBox], null, null, 'td_width_50_px', null);
+            var deleteTd = object.create('td', null, [deletekBox], null, null, 'td_width_50_px bp-slot-delete', {label: labelDelete});
             
             var tr = object.create('tr', null, [th, timeTd, deadlineTimeTd, titleTd, capacityTd, remainderTd, stopTd, deleteTd], 'time_slots_' + i, null, null, null);
             tbody.appendChild(tr);
@@ -3563,6 +3901,22 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         
         var items = {};
+        var values = {};
+        function syncAccordionState() {
+            for (var itemKey in items) {
+                if (itemKey === 'time') {
+                    continue;
+                }
+                var isExpanded = values[itemKey] != null && values[itemKey].classList.contains("openAnimation");
+                if (isExpanded) {
+                    items[itemKey].classList.add("is-open");
+                    items[itemKey].setAttribute("aria-expanded", "true");
+                } else {
+                    items[itemKey].classList.remove("is-open");
+                    items[itemKey].setAttribute("aria-expanded", "false");
+                }
+            }
+        }
         var itemsList = selectionSchedule.getElementsByClassName("items");
         for (var i = 0; i < itemsList.length; i++) {
             
@@ -3632,12 +3986,12 @@ document.addEventListener('DOMContentLoaded', function() {
                     }
                     
                 }
+                syncAccordionState();
                 
             };
             
         }
         
-        var values = {};
         var valuesList = selectionSchedule.getElementsByClassName("selectPanel");
         for (var i = 0; i < valuesList.length; i++) {
             
@@ -3733,12 +4087,14 @@ document.addEventListener('DOMContentLoaded', function() {
                         }
                         
                     }
+                    syncAccordionState();
                     
                 };
                 
             }
             
         }
+        syncAccordionState();
         
         selectionSchedule.classList.remove("hidden_panel");
         if (default_key == "time" && isSavedSlot !== true) {
@@ -4381,7 +4737,7 @@ document.addEventListener('DOMContentLoaded', function() {
             
             var rank_up_button = object.create('div', 'expand_less', null, null, null, 'material-icons rank_up_down_button', {key: key});
             var content_name = object.create('div', staffList[key]['name'], null, null, null, 'content_name', null);
-            var contentPanel = object.create('div', null, [rank_up_button, content_name], null, null, 'content_block', null);
+            var contentPanel = object.create('div', null, [content_name], null, null, 'content_block', null);
             if(staffList[key]["active"] != "true"){
                 
                 content_name.classList.add("dnd_content_unactive");
@@ -4391,7 +4747,7 @@ document.addEventListener('DOMContentLoaded', function() {
             var rank_down_button = object.create('div', 'expand_more', null, null, null, 'material-icons rank_up_down_button', {key: key});
             var editLabel = object.create('label', object._i18n.get("Edit"), null, null, null, 'dnd_edit', {key: key} );
             var deleteLabel = object.create('label', object._i18n.get("Delete"), null, null, null, 'dnd_delete', {key: key} );
-            var optionPanel = object.create('div', null, [rank_down_button, editLabel, deleteLabel], null, null, 'content_block dnd_optionBox', null);
+            var optionPanel = object.create('div', null, [rank_up_button, rank_down_button, editLabel, deleteLabel], null, null, 'content_block dnd_optionBox', null);
             var column = object.create('div', null, [contentPanel, optionPanel], null, null, 'dnd_column', {key: key} );
             columns[key] = column;
             original_columns['key_' + key] = column;
@@ -4656,8 +5012,8 @@ document.addEventListener('DOMContentLoaded', function() {
             
             var rank_up_button = object.create('div', 'expand_less', null, null, null, 'material-icons rank_up_down_button', {key: key});
             var content_name = object.create('div', guestsList[key]['name'], null, null, null, 'content_name', null);
-            var content_id = object.create('label', ' - ID: ' + guestsList[key]['key'], null, null, null, '', null);
-            var contentPanel = object.create('div', null, [rank_up_button, content_name, content_id], null, null, 'content_block', null);
+            var content_id = object.create('label', 'ID: ' + guestsList[key]['key'], null, null, null, '', null);
+            var contentPanel = object.create('div', null, [content_name, content_id], null, null, 'content_block', null);
             if(guestsList[key]["active"] != "true"){
                 
                 content_name.classList.add("dnd_content_unactive");
@@ -4667,7 +5023,7 @@ document.addEventListener('DOMContentLoaded', function() {
             var rank_down_button = object.create('div', 'expand_more', null, null, null, 'material-icons rank_up_down_button', {key: key});
             var editLabel = object.create('label', object._i18n.get("Edit"), null, null, null, 'dnd_edit', {key: key} );
             var deleteLabel = object.create('label', object._i18n.get("Delete"), null, null, null, 'dnd_delete', {key: key} );
-            var optionPanel = object.create('div', null, [rank_down_button, editLabel, deleteLabel], null, null, 'content_block dnd_optionBox', null);
+            var optionPanel = object.create('div', null, [rank_up_button, rank_down_button, editLabel, deleteLabel], null, null, 'content_block dnd_optionBox', null);
             var column = object.create('div', null, [contentPanel, optionPanel], null, null, 'dnd_column', {key: key} );
             columns[key] = column;
             original_columns['key_' + key] = column;
@@ -4890,8 +5246,8 @@ document.addEventListener('DOMContentLoaded', function() {
             
             var rank_up_button = object.create('div', 'expand_less', null, null, null, 'material-icons rank_up_down_button', {key: key});
             var content_name = object.create('div', formDataList[key]['name'], null, null, null, 'content_name', null);
-            var content_id = object.create('label', ' - ID: ' + formDataList[key]['id'], null, null, null, '', null);
-            var contentPanel = object.create('div', null, [rank_up_button, content_name, content_id], null, null, 'content_block', null);
+            var content_id = object.create('label', 'ID: ' + formDataList[key]['id'], null, null, null, '', null);
+            var contentPanel = object.create('div', null, [content_name, content_id], null, null, 'content_block', null);
             if (formDataList[key].required == 'true' || formDataList[key].required == 'true_frontEnd') {
                 
                 contentPanel.classList.add("dnd_required");
@@ -4907,7 +5263,7 @@ document.addEventListener('DOMContentLoaded', function() {
             var rank_down_button = object.create('div', 'expand_more', null, null, null, 'material-icons rank_up_down_button', {key: key});
             var editLabel = object.create('label', object._i18n.get("Edit"), null, null, null, 'dnd_edit', {key: key} );
             var deleteLabel = object.create('label', object._i18n.get("Delete"), null, null, null, 'dnd_delete', {key: key} );
-            var optionPanel = object.create('div', null, [rank_down_button, editLabel, deleteLabel], null, null, 'content_block dnd_optionBox', null);
+            var optionPanel = object.create('div', null, [rank_up_button, rank_down_button, editLabel, deleteLabel], null, null, 'content_block dnd_optionBox', null);
             var column = object.create('div', null, [contentPanel, optionPanel], null, null, 'dnd_column', {key: key} );
             columns[key] = column;
             original_columns['key_' + key] = column;
@@ -5255,8 +5611,8 @@ document.addEventListener('DOMContentLoaded', function() {
             
             var rank_up_button = object.create('div', 'expand_less', null, null, null, 'material-icons rank_up_down_button', {key: key});
             var content_name = object.create('div', courseList[key]['name'], null, null, null, 'content_name', null);
-            var content_id = object.create('label', ' - ID: ' + courseList[key]['key'], null, null, null, '', null);
-            var contentPanel = object.create('div', null, [rank_up_button, content_name, content_id], null, null, 'content_block', null);
+            var content_id = object.create('label', 'ID: ' + courseList[key]['key'], null, null, null, '', null);
+            var contentPanel = object.create('div', null, [content_name, content_id], null, null, 'content_block', null);
             if(courseList[key]["active"] != "true"){
                 
                 content_name.classList.add("dnd_content_unactive");
@@ -5290,7 +5646,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 this.select();
                 
             }
-            var optionPanel = object.create('div', null, [rank_down_button, editLabel, copyLabel, deleteLabel, shortCode, urlQuery], null, null, 'content_block dnd_optionBox', null);
+            var optionPanel = object.create('div', null, [rank_up_button, rank_down_button, editLabel, copyLabel, deleteLabel, shortCode, urlQuery], null, null, 'content_block dnd_optionBox', null);
             var column = object.create('div', null, [contentPanel, optionPanel], null, null, 'dnd_column', {key: key} );
             column.setAttribute("draggable", "true");
             columns[key] = column;
@@ -5577,7 +5933,7 @@ document.addEventListener('DOMContentLoaded', function() {
             
             var rank_up_button = object.create('div', 'expand_less', null, null, null, 'material-icons rank_up_down_button', {key: key});
             var content_name = object.create('div', taxes[key]['name'], null, null, null, 'content_name', null);
-            var contentPanel = object.create('div', null, [rank_up_button, content_name], null, null, 'content_block', null);
+            var contentPanel = object.create('div', null, [content_name], null, null, 'content_block', null);
             if(taxes[key]["active"] != "true"){
                 
                 content_name.classList.add("dnd_content_unactive");
@@ -5587,7 +5943,7 @@ document.addEventListener('DOMContentLoaded', function() {
             var rank_down_button = object.create('div', 'expand_more', null, null, null, 'material-icons rank_up_down_button', {key: key});
             var editLabel = object.create('label', object._i18n.get("Edit"), null, null, null, 'dnd_edit', {key: key} );
             var deleteLabel = object.create('label', object._i18n.get("Delete"), null, null, null, 'dnd_delete', {key: key} );
-            var optionPanel = object.create('div', null, [rank_down_button, editLabel, deleteLabel], null, null, 'content_block dnd_optionBox', null);
+            var optionPanel = object.create('div', null, [rank_up_button, rank_down_button, editLabel, deleteLabel], null, null, 'content_block dnd_optionBox', null);
             var column = object.create('div', null, [contentPanel, optionPanel], null, null, 'dnd_column', {key: key} );
             column.setAttribute("draggable", "true");
             columns[key] = column;
@@ -5822,7 +6178,7 @@ document.addEventListener('DOMContentLoaded', function() {
             
             var rank_up_button = object.create('div', 'expand_less', null, null, null, 'material-icons rank_up_down_button', {key: key});
             var content_name = object.create('div', extraCharges[key]['name'], null, null, null, 'content_name', null);
-            var contentPanel = object.create('div', null, [rank_up_button, content_name], null, null, 'content_block', null);
+            var contentPanel = object.create('div', null, [content_name], null, null, 'content_block', null);
             if(extraCharges[key]["active"] != "true"){
                 
                 content_name.classList.add("dnd_content_unactive");
@@ -5832,7 +6188,7 @@ document.addEventListener('DOMContentLoaded', function() {
             var rank_down_button = object.create('div', 'expand_more', null, null, null, 'material-icons rank_up_down_button', {key: key});
             var editLabel = object.create('label', object._i18n.get("Edit"), null, null, null, 'dnd_edit', {key: key} );
             var deleteLabel = object.create('label', object._i18n.get("Delete"), null, null, null, 'dnd_delete', {key: key} );
-            var optionPanel = object.create('div', null, [rank_down_button, editLabel, deleteLabel], null, null, 'content_block dnd_optionBox', null);
+            var optionPanel = object.create('div', null, [rank_up_button, rank_down_button, editLabel, deleteLabel], null, null, 'content_block dnd_optionBox', null);
             var column = object.create('div', null, [contentPanel, optionPanel], null, null, 'dnd_column', {key: key} );
             column.setAttribute("draggable", "true");
             columns[key] = column;
@@ -6065,8 +6421,8 @@ document.addEventListener('DOMContentLoaded', function() {
             
             var rank_up_button = object.create('div', 'expand_less', null, null, null, 'material-icons rank_up_down_button', {key: key});
             var content_name = object.create('div', taxes[key]['name'], null, null, null, 'content_name', null);
-            var content_id = object.create('label', ' - ID: ' + taxes[key]['key'], null, null, null, '', null);
-            var contentPanel = object.create('div', null, [rank_up_button, content_name, content_id], null, null, 'content_block', null);
+            var content_id = object.create('label', 'ID: ' + taxes[key]['key'], null, null, null, '', null);
+            var contentPanel = object.create('div', null, [content_name, content_id], null, null, 'content_block', null);
             if(taxes[key]["active"] != "true"){
                 
                 content_name.classList.add("dnd_content_unactive");
@@ -6076,7 +6432,7 @@ document.addEventListener('DOMContentLoaded', function() {
             var rank_down_button = object.create('div', 'expand_more', null, null, null, 'material-icons rank_up_down_button', {key: key});
             var editLabel = object.create('label', object._i18n.get("Edit"), null, null, null, 'dnd_edit', {key: key} );
             var deleteLabel = object.create('label', object._i18n.get("Delete"), null, null, null, 'dnd_delete', {key: key} );
-            var optionPanel = object.create('div', null, [rank_down_button, editLabel, deleteLabel], null, null, 'content_block dnd_optionBox', null);
+            var optionPanel = object.create('div', null, [rank_up_button, rank_down_button, editLabel, deleteLabel], null, null, 'content_block dnd_optionBox', null);
             var column = object.create('div', null, [contentPanel, optionPanel], null, null, 'dnd_column', {key: key} );
             column.setAttribute("draggable", "true");
             columns[key] = column;
@@ -6314,8 +6670,8 @@ document.addEventListener('DOMContentLoaded', function() {
             
             var rank_up_button = object.create('div', 'expand_less', null, null, null, 'material-icons rank_up_down_button', {key: key});
             var content_name = object.create('div', options[key]['name'], null, null, null, 'content_name', null);
-            var content_id = object.create('label', ' - ID: ' + options[key]['key'], null, null, null, '', null);
-            var contentPanel = object.create('div', null, [rank_up_button, content_name, content_id], null, null, 'content_block', null);
+            var content_id = object.create('label', 'ID: ' + options[key]['key'], null, null, null, '', null);
+            var contentPanel = object.create('div', null, [content_name, content_id], null, null, 'content_block', null);
             if(options[key]["active"] != "true"){
                 
                 content_name.classList.add("dnd_content_unactive");
@@ -6325,7 +6681,7 @@ document.addEventListener('DOMContentLoaded', function() {
             var rank_down_button = object.create('div', 'expand_more', null, null, null, 'material-icons rank_up_down_button', {key: key});
             var editLabel = object.create('label', object._i18n.get("Edit"), null, null, null, 'dnd_edit', {key: key} );
             var deleteLabel = object.create('label', object._i18n.get("Delete"), null, null, null, 'dnd_delete', {key: key} );
-            var optionPanel = object.create('div', null, [rank_down_button, editLabel, deleteLabel], null, null, 'content_block dnd_optionBox', null);
+            var optionPanel = object.create('div', null, [rank_up_button, rank_down_button, editLabel, deleteLabel], null, null, 'content_block dnd_optionBox', null);
             var column = object.create('div', null, [contentPanel, optionPanel], null, null, 'dnd_column', {key: key} );
             column.setAttribute("draggable", "true");
             columns[key] = column;
@@ -6695,8 +7051,11 @@ document.addEventListener('DOMContentLoaded', function() {
         };
         
         var label = object.create('button', object._i18n.get('Labels'), null, null, null, 'selectedButton', {key: 'label'} );
+        label.type = 'button';
         var button = object.create('button', object._i18n.get('Buttons'), null, null, null, null, {key: 'button'} );
+        button.type = 'button';
         var layout = object.create('button', object._i18n.get('Layouts'), null, null, null, null, {key: 'layout'} );
+        layout.type = 'button';
         var toggleButtonPanel = document.createElement('div');
         var buttons = [label, button, layout];
         toggleButtonPanel.id = 'toggleButtonPanelOnCustomize1';
@@ -8476,11 +8835,12 @@ document.addEventListener('DOMContentLoaded', function() {
         var cancelButton = object.createButton(null, 'margin-right: 10px;', 'w3tc-button-save button-primary', null, object._i18n.get("Cancel") );
         var buttonPanel = object.create('div', null, [saveButton, cancelButton], null, null, 'bottomButtonPanel', null);
         addPanel.appendChild(buttonPanel);
-        if (parseInt(account.isExtensionsValid) === 0 && mode == 'addOptionsForHotel') {
+        var isAddPaidOnlyPanel = (mode === 'addOptionsForHotel' || mode === 'addTaxes' || mode === 'addTax' || mode === 'addExtraCharge');
+        if (account != null && parseInt(account.isExtensionsValid) === 0 && isAddPaidOnlyPanel) {
             
             saveButton.disabled = true;
-            var extensionsValidPanel = object.create('div', object._i18n.get("Paid plan subscription required."), null, null, null, 'extensionsValid', null);
-            buttonPanel.insertAdjacentElement("afterbegin", extensionsValidPanel);
+            var extensionsValidPanel = object.create('div', object._i18n.get("Paid plan subscription required."), null, null, null, 'extensionsValid extensionsValid--inline', null);
+            buttonPanel.appendChild(extensionsValidPanel);
             
         }
         
@@ -8499,6 +8859,11 @@ document.addEventListener('DOMContentLoaded', function() {
         
         saveButton.onclick = function(event){
         	
+        	if (account != null && parseInt(account.isExtensionsValid) === 0 && (mode === 'addOptionsForHotel' || mode === 'addTaxes' || mode === 'addTax' || mode === 'addExtraCharge')) {
+        	    
+        	    return false;
+        	    
+        	}
         	var response = null;
         	
         	var postData = {mode: mode, nonce: object.nonce, action: object.action};
@@ -9592,11 +9957,12 @@ document.addEventListener('DOMContentLoaded', function() {
         var cancelButton = object.createButton(null, null, 'w3tc-button-save button-primary', null, object._i18n.get("Cancel") );
         var buttonPanel = object.create('div', null, [saveButton, cancelButton], null, null, 'bottomButtonPanel', null);
         addPanel.appendChild(buttonPanel);
-        if (parseInt(account.isExtensionsValid) === 0 && mode == 'updateOptionsForHotel') {
+        var isUpdatePaidOnlyPanel = (mode === 'updateOptionsForHotel' || mode === 'updateTaxes' || mode === 'updateTax' || mode === 'updateExtraCharge');
+        if (account != null && parseInt(account.isExtensionsValid) === 0 && isUpdatePaidOnlyPanel) {
             
             saveButton.disabled = true;
-            var extensionsValidPanel = object.create('div', object._i18n.get("Paid plan subscription required."), null, null, null, 'extensionsValid', null);
-            buttonPanel.insertAdjacentElement("afterbegin", extensionsValidPanel);
+            var extensionsValidPanel = object.create('div', object._i18n.get("Paid plan subscription required."), null, null, null, 'extensionsValid extensionsValid--inline', null);
+            buttonPanel.appendChild(extensionsValidPanel);
             
         }
         
@@ -9642,12 +10008,12 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         
         object._console.log(columns);
-        object._console.log("height = " + height);
-        columnsPanel.style.height = height + "px";
+        columnsPanel.style.height = '';
         
         cancelButton.onclick = function(event){
         	
         	columnsPanel.removeChild(addPanel);
+        	columnsPanel.style.height = '';
         	columns[key].setAttribute("class", "dnd_column ui-sortable-handle");
         	callback('cancel');
         	
@@ -9655,6 +10021,11 @@ document.addEventListener('DOMContentLoaded', function() {
         
         saveButton.onclick = function(event){
         	
+        	if (account != null && parseInt(account.isExtensionsValid) === 0 && (mode === 'updateOptionsForHotel' || mode === 'updateTaxes' || mode === 'updateTax' || mode === 'updateExtraCharge')) {
+        	    
+        	    return false;
+        	    
+        	}
         	var response = null;
         	var postData = {mode: mode, nonce: object.nonce, action: object.action};
         	if(account != null){
@@ -9813,6 +10184,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     if (json['status'] != 'error') {
                         
                         mainPanel.style.height = null;
+                        columnsPanel.style.height = '';
                         object._console.log(json);
                         callback(json);
                         object.loadingPanel.setAttribute("class", "hidden_panel");
@@ -11000,7 +11372,13 @@ document.addEventListener('DOMContentLoaded', function() {
             object._console.log(options);
             
             var addButton = object.create('div', object._i18n.get("Add"), null, null, null, 'addLink', null);
-            var table = object.create('table', null, null, null, null, 'table_option wp-list-table widefat fixed striped', null);
+            var simpleTableClass = 'table_option wp-list-table widefat fixed striped bp-option-table--simple';
+            if (object._optionDeleteButtonStyle !== 'icon') {
+                
+                simpleTableClass += ' bp-option-delete-mode--button';
+                
+            }
+            var table = object.create('table', null, null, null, null, simpleTableClass, null);
             valuePanel.appendChild(addButton);
             valuePanel.appendChild(table);
             inputData[inputName] = {};
@@ -11033,29 +11411,60 @@ document.addEventListener('DOMContentLoaded', function() {
             
             object._console.log(options);
             var addButton = object.create('div', object._i18n.get("Add"), null, null, null, 'addLink', null);
-            valuePanel.appendChild(addButton);
-            if (parseInt(account.isExtensionsValid) == 0 && input.isExtensionsValidPanel != null && parseInt(input.isExtensionsValidPanel) == 0) {
+            var isHotelOptionsExtra = (account != null && account.type === 'hotel' && input.optionsType != null && (input.optionsType.adult != null || input.optionsType.child != null || input.optionsType.room != null));
+            if (parseInt(account.isExtensionsValid) == 0 && input.isExtensionsValidPanel != null && parseInt(input.isExtensionsValidPanel) == 0 && isHotelOptionsExtra === false) {
                 
                 var extensionsValidPanel = document.createElement("div");
-                extensionsValidPanel.classList.add("freePlan");
-                extensionsValidPanel.textContent = object._i18n.get('Paid plan subscription required.', [object._i18n.get(input.name)]);
+                extensionsValidPanel.classList.add("extensionsValid", "freePlan");
+                extensionsValidPanel.textContent = object._i18n.get('Paid plan subscription required.');
                 valuePanel.appendChild(extensionsValidPanel);
                 
             }
-            
-            var table = object.create('table', null, null, null, null, 'table_option wp-list-table widefat fixed striped', null);
-            valuePanel.appendChild(table);
+            valuePanel.appendChild(addButton);
             
             var titleList = input.titleList;
             var optionsType = input.optionsType;
+            var extraTableClasses = ['table_option', 'wp-list-table', 'widefat', 'fixed', 'striped', 'bp-extra-table'];
+            if (object._optionDeleteButtonStyle !== 'icon') {
+                
+                extraTableClasses.push('bp-option-delete-mode--button');
+                
+            }
+            if (optionsType != null) {
+                
+                if (optionsType.cost_1 != null && optionsType.time != null) {
+                    
+                    extraTableClasses.push('bp-extra-table--service');
+                    
+                } else if (optionsType.number != null) {
+                    
+                    extraTableClasses.push('bp-extra-table--guest');
+                    if (account != null && account.type === 'hotel' && optionsType.prices != null) {
+                        
+                        extraTableClasses.push('bp-extra-table--guest-hotel');
+                        
+                    }
+                    
+                } else if (optionsType.adult != null || optionsType.child != null || optionsType.room != null) {
+                    
+                    extraTableClasses.push('bp-extra-table--hotel-option');
+                    
+                }
+                
+            }
+            
+            var table = object.create('table', null, null, null, null, extraTableClasses.join(' '), null);
+            valuePanel.appendChild(table);
+            
             object._console.log(optionsType);
-            var tr = object.create('tr', null, null, null, null, 'tr_option', null);
+            var tr = object.create('tr', null, null, null, null, 'tr_option tr_option_header', null);
             table.appendChild(tr);
             for (var key in titleList) {
                 
                 object._console.log(key);
                 object._console.log(optionsType[key]);
                 var td = object.create('td', titleList[key], null, null, null, 'td_option', null);
+                td.setAttribute('data-field', key);
                 tr.appendChild(td);
                 if (optionsType[key].target != 'both' && optionsType[key].target != account.type) {
                     
@@ -11066,6 +11475,7 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             
             var td = object.create('td', null, null, null, null, 'td_delete td_option', null);
+            td.setAttribute('data-field', 'delete');
             tr.appendChild(td);
             inputData[inputName] = {};
             var tr_index = 0;
@@ -11280,8 +11690,9 @@ document.addEventListener('DOMContentLoaded', function() {
             
             object._console.log(input.value);
             inputData[inputName] = {FIX_CALENDAR: null};
+            var fixCalendarRow = object.create('div', null, null, null, null, 'bp-fix-calendar-row', null);
             var monthSelectBox = document.createElement("select");
-            monthSelectBox.setAttribute("style", "margin-right: 1em;");
+            monthSelectBox.classList.add('bp-fix-calendar-month');
             var monthFullName = [object._i18n.get('January'), object._i18n.get('February'), object._i18n.get('March'), object._i18n.get('April'), object._i18n.get('May'), object._i18n.get('June'), object._i18n.get('July'), object._i18n.get('August'), object._i18n.get('September'), object._i18n.get('October'), object._i18n.get('November'), object._i18n.get('December')];
             for (var i = 0; i < monthFullName.length; i++) {
                 
@@ -11298,14 +11709,14 @@ document.addEventListener('DOMContentLoaded', function() {
                 
             }
             
-            valuePanel.appendChild(monthSelectBox);
+            fixCalendarRow.appendChild(monthSelectBox);
             inputData['monthForFixCalendar'] = monthSelectBox;
             
             var year = parseInt(new Date().getFullYear());
             var maxYear = year + 2;
             var selected = false;
             var yearSelectBox = document.createElement("select");
-            yearSelectBox.setAttribute("style", "margin-right: 1em;");
+            yearSelectBox.classList.add('bp-fix-calendar-year');
             for (var i = 0; i < 3; i++) {
                 
                 var valueYear = year + i;
@@ -11332,7 +11743,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 
             }
             
-            valuePanel.appendChild(yearSelectBox);
+            fixCalendarRow.appendChild(yearSelectBox);
             inputData['yearForFixCalendar'] = yearSelectBox;
             var valueName = object.create('span', object._i18n.get("Enable"), null, null, null, 'radio_title', null);
             var checkBox = document.createElement("input");
@@ -11344,8 +11755,9 @@ document.addEventListener('DOMContentLoaded', function() {
                 checkBox.checked = true;
                 
             }
-            var label = object.create('label', null, [checkBox, valueName], null, 'display: inline;', null, null);
-            valuePanel.appendChild(label);
+            var label = object.create('label', null, [checkBox, valueName], null, null, 'bp-fix-calendar-enable', null);
+            fixCalendarRow.appendChild(label);
+            valuePanel.appendChild(fixCalendarRow);
             inputData['enableFixCalendar'] = checkBox;
             
         } else if (input['inputType'] == "HOTEL_CHARGES") {
@@ -11355,22 +11767,25 @@ document.addEventListener('DOMContentLoaded', function() {
             valuePanel.id = 'setting_' + input.key;
             inputData[input.key] = {};
             var charges = input.valueList;
+            var hasLockedHotelCharge = false;
+            var chargesGrid = document.createElement("div");
+            chargesGrid.classList.add("bp-hotel-charges-grid");
             for (var i = 0; i < charges.length; i++) {
                 
                 var charge = charges[i];
                 object._console.log(charge);
                 var label = object.create('label', charge.name + ': ', null, null, null, 'chargeLabel', null);
-                valuePanel.appendChild(label);
+                chargesGrid.appendChild(label);
                 var cost = object._format.formatCost(charge.value, object._currency);
                 var costPanel = object.create('label', cost, null, 'costPanel_' + charge.key, null, 'chargeLabel', null);
-                valuePanel.appendChild(costPanel);
+                chargesGrid.appendChild(costPanel);
                 var textBox = document.createElement("input");
                 textBox.id = 'textBox_' + charge.key;
                 textBox.setAttribute('data-key', charge.key);
                 textBox.setAttribute("class", "regular-text");
                 textBox.type = "text";
                 textBox.disabled = disabled;
-                valuePanel.appendChild(textBox);
+                chargesGrid.appendChild(textBox);
                 textBox.value = charge.value;
                 inputData[charge.key] = {textBox: textBox};
                 inputData[input.key][charge.key] = textBox;
@@ -11386,9 +11801,10 @@ document.addEventListener('DOMContentLoaded', function() {
                     if (charge.key == 'hotelChargeOnDayBeforeNationalHoliday' || charge.key == 'hotelChargeOnNationalHoliday') {
                         
                         textBox.disabled = true;
-                        textBox.setAttribute('style', 'color: #ff4646;');
                         textBox.setAttribute('data-disabled', 1);
-                        textBox.value = object._i18n.get("Paid plan subscription required.");
+                        textBox.classList.add('bp-pro-locked-input');
+                        textBox.setAttribute('title', object._i18n.get("Paid plan subscription required."));
+                        hasLockedHotelCharge = true;
                         
                     }
                     
@@ -11408,6 +11824,16 @@ document.addEventListener('DOMContentLoaded', function() {
                 
             }
             
+            valuePanel.appendChild(chargesGrid);
+            if (hasLockedHotelCharge === true && !(parseInt(input.isExtensionsValid) == 1 && isExtensionsValid == 0)) {
+                
+                var hotelChargeNotice = document.createElement("div");
+                hotelChargeNotice.classList.add("extensionsValid");
+                hotelChargeNotice.textContent = object._i18n.get("Paid plan subscription required.");
+                valuePanel.insertAdjacentElement("afterbegin", hotelChargeNotice);
+                
+            }
+            
             
         } else if (input['inputType'] == "MULTIPLE_FIELDS") {
             
@@ -11419,6 +11845,7 @@ document.addEventListener('DOMContentLoaded', function() {
             valuePanel.id = 'setting_' + input.key;
             inputData[inputName] = [];
             var fields = input.valueList;
+            var lockedMultipleFieldNames = [];
             for (var i = 0; i < fields.length; i++) {
                 
                 var fieldKey = i;
@@ -11584,9 +12011,29 @@ document.addEventListener('DOMContentLoaded', function() {
                     if (parseInt(field.isExtensionsValid) == 1 && isExtensionsValid == 0) {
                         
                         inputText.disabled = true;
-                        inputText.setAttribute('style', 'color: #ff4646;');
                         inputText.setAttribute('data-disabled', 1);
-                        inputText.value = object._i18n.get('Paid plan subscription required.');
+                        inputText.classList.add('bp-pro-locked-input');
+                        inputText.setAttribute('title', object._i18n.get('Paid plan subscription required.'));
+                        if (field.value == null || String(field.value) === '') {
+                            
+                            inputText.value = '';
+                            inputText.placeholder = '';
+                            
+                        }
+                        
+                        if (!(field.extensionsValidMessage != null && parseInt(field.extensionsValidMessage) == 1)) {
+                            
+                            if (field.name != null && String(field.name).trim() !== '') {
+                                
+                                lockedMultipleFieldNames.push(String(field.name).trim());
+                                
+                            } else {
+                                
+                                lockedMultipleFieldNames.push('');
+                                
+                            }
+                            
+                        }
                         
                     }
                     
@@ -11833,6 +12280,34 @@ document.addEventListener('DOMContentLoaded', function() {
                 
             }
             
+            if (lockedMultipleFieldNames.length > 0 && !(parseInt(input.isExtensionsValid) == 1 && isExtensionsValid == 0)) {
+                
+                var multipleFieldNotice = document.createElement("div");
+                multipleFieldNotice.classList.add("extensionsValid");
+                var nonEmptyLockedNames = lockedMultipleFieldNames.filter(function(name) {
+                    
+                    return name !== '';
+                    
+                });
+                var noticeText = object._i18n.get("Paid plan subscription required.");
+                if (nonEmptyLockedNames.length === 1) {
+                    
+                    noticeText = nonEmptyLockedNames[0] + ": " + noticeText;
+                    
+                } else if (nonEmptyLockedNames.length === 2) {
+                    
+                    noticeText = nonEmptyLockedNames.join(", ") + ": " + noticeText;
+                    
+                } else if (nonEmptyLockedNames.length >= 3) {
+                    
+                    noticeText = nonEmptyLockedNames[0] + " - " + nonEmptyLockedNames[nonEmptyLockedNames.length - 1] + ": " + noticeText;
+                    
+                }
+                multipleFieldNotice.textContent = noticeText;
+                valuePanel.insertAdjacentElement("afterbegin", multipleFieldNotice);
+                
+            }
+            
             object._console.log(inputData[inputName]);
             
         } else if (input['inputType'] == "SUBSCRIPTION") {
@@ -11896,21 +12371,123 @@ document.addEventListener('DOMContentLoaded', function() {
             
         } else if (input['inputType'] == "TIME_TO_PROVIDE") {
             
-            var menuList = object.create('div', null, null, null, 'grid-template-columns: auto; overflow: hidden;', 'menuList', null);
-            var content = object.create('div', null, null, null, null, 'content', null);
-            var overflow = object.create('div', null, [menuList, content], null, 'overflow-x: auto;', null, null);
-            valuePanel.appendChild(overflow);
+            var menuList = object.create('div', null, null, null, null, 'menuList', null);
+            var tabViewport = object.create('div', null, [menuList], null, null, 'bp_tab_scroll_viewport', null);
+            var prevBtn = document.createElement('button');
+            prevBtn.type = 'button';
+            prevBtn.className = 'bp_tab_scroll_btn bp_tab_scroll_prev hidden_panel';
+            prevBtn.setAttribute('aria-label', 'Scroll weekdays left');
+            var prevIcon = document.createElement('span');
+            prevIcon.className = 'material-icons';
+            prevIcon.textContent = 'chevron_left';
+            prevBtn.appendChild(prevIcon);
+            
+            var nextBtn = document.createElement('button');
+            nextBtn.type = 'button';
+            nextBtn.className = 'bp_tab_scroll_btn bp_tab_scroll_next hidden_panel';
+            nextBtn.setAttribute('aria-label', 'Scroll weekdays right');
+            var nextIcon = document.createElement('span');
+            nextIcon.className = 'material-icons';
+            nextIcon.textContent = 'chevron_right';
+            nextBtn.appendChild(nextIcon);
+            
+            var tabsWrap = object.create('div', null, [prevBtn, tabViewport, nextBtn], null, null, 'bp_time_provide_tabs_wrap', null);
+            var content = object.create('div', null, null, null, null, 'content bp_time_provide_content', null);
+            var timeProvidePanel = object.create('div', null, [tabsWrap, content], null, null, 'bp_time_provide_panel', null);
+            valuePanel.appendChild(timeProvidePanel);
+            
+            var updateTimeProvideTabButtons = function() {
+                
+                var hasOverflow = tabViewport.scrollWidth > tabViewport.clientWidth + 2;
+                var canScrollLeft = hasOverflow && tabViewport.scrollLeft > 2;
+                var canScrollRight = hasOverflow && (tabViewport.scrollLeft + tabViewport.clientWidth < tabViewport.scrollWidth - 2);
+                
+                if (canScrollLeft === true) {
+                    
+                    prevBtn.classList.remove('hidden_panel');
+                    
+                } else {
+                    
+                    prevBtn.classList.add('hidden_panel');
+                    
+                }
+                
+                if (canScrollRight === true) {
+                    
+                    nextBtn.classList.remove('hidden_panel');
+                    
+                } else {
+                    
+                    nextBtn.classList.add('hidden_panel');
+                    
+                }
+                
+            };
+            
+            var scrollTimeProvideTabIntoView = function(activeTab) {
+                
+                if (activeTab != null && tabViewport.scrollWidth > tabViewport.clientWidth + 2) {
+                    
+                    var targetLeft = activeTab.offsetLeft - Math.max(40, Math.floor((tabViewport.clientWidth - activeTab.offsetWidth) / 2));
+                    if (targetLeft < 0) {
+                        
+                        targetLeft = 0;
+                        
+                    }
+                    if (typeof tabViewport.scrollTo === 'function') {
+                        
+                        tabViewport.scrollTo({ left: targetLeft, behavior: 'smooth' });
+                        
+                    } else {
+                        
+                        tabViewport.scrollLeft = targetLeft;
+                        
+                    }
+                    
+                }
+                updateTimeProvideTabButtons();
+                if (typeof window.requestAnimationFrame === 'function') {
+                    
+                    window.requestAnimationFrame(updateTimeProvideTabButtons);
+                    
+                }
+                
+            };
+            
+            prevBtn.addEventListener('click', function() {
+                
+                var step = Math.max(160, Math.floor(tabViewport.clientWidth * 0.6));
+                tabViewport.scrollBy({ left: -step, behavior: 'smooth' });
+                
+            });
+            
+            nextBtn.addEventListener('click', function() {
+                
+                var step = Math.max(160, Math.floor(tabViewport.clientWidth * 0.6));
+                tabViewport.scrollBy({ left: step, behavior: 'smooth' });
+                
+            });
+            
+            tabViewport.addEventListener('scroll', updateTimeProvideTabButtons, { passive: true });
+            window.addEventListener('resize', updateTimeProvideTabButtons);
+            if (typeof window.ResizeObserver === 'function') {
+                
+                var timeProvideRo = new window.ResizeObserver(updateTimeProvideTabButtons);
+                timeProvideRo.observe(tabsWrap);
+                timeProvideRo.observe(tabViewport);
+                timeProvideRo.observe(menuList);
+                
+            }
             
             var weeks = [object._i18n.get("Sun"), object._i18n.get("Mon"), object._i18n.get("Tue"), object._i18n.get("Wed"), object._i18n.get("Thu"), object._i18n.get("Fri"), object._i18n.get("Sat"), object._i18n.get("Public Holiday")];
             var values = input.value;
             for (var day = 0; day < 8; day++) {
                 
-                var tab = object.create('div', weeks[day], null, "day_of_week_of_tab_by_" + day, 'margin: 1px -1px 0; grid-column-start: ' + (day + 1) + ';', null, {week: day} );
+                var tab = object.create('div', weeks[day], null, "day_of_week_of_tab_by_" + day, null, null, {week: day} );
                 var timeZone = object.create('div', null, null, "day_of_week_by_" + day, null, 'weekPanel', {week: day} );
                 if (day == 0) {
                     
                     tab.setAttribute("class", "menuItem active");
-                    tab.setAttribute("style", 'margin: 0px -1px 0; grid-column-start: ' + (day + 1) + ';');
                     timeZone.classList.remove("hidden_panel");
                     
                 } else {
@@ -11930,18 +12507,17 @@ document.addEventListener('DOMContentLoaded', function() {
                         if (selected != day) {
                             
                             tab.classList.remove("active");
-                            tab.setAttribute("style", 'margin: 1px -1px 0;; grid-column-start: ' + (day + 1) + ';');
                             timeZone.classList.add("hidden_panel");
                             
                         } else {
                             
                             tab.classList.add("active");
-                            tab.setAttribute("style", 'margin: 0px -1px 0;; grid-column-start: ' + (day + 1) + ';');
                             timeZone.classList.remove("hidden_panel");
                             
                         }
                         
                     }
+                    scrollTimeProvideTabIntoView(this);
                     
                 };
                 
@@ -12065,6 +12641,13 @@ document.addEventListener('DOMContentLoaded', function() {
                 
             }
             
+            updateTimeProvideTabButtons();
+            if (typeof window.requestAnimationFrame === 'function') {
+                
+                window.requestAnimationFrame(updateTimeProvideTabButtons);
+                
+            }
+            
             inputData[inputName] = {json: values};
             object._console.log(values);
             
@@ -12093,13 +12676,12 @@ document.addEventListener('DOMContentLoaded', function() {
         
         if (parseInt(input.isExtensionsValid) == 1 && isExtensionsValid == 0) {
             
-            var extensionsValidPanel = document.createElement("div");
-            extensionsValidPanel.classList.add("extensionsValid");
-            extensionsValidPanel.textContent = object._i18n.get("Paid plan subscription required.");
-            valuePanel.insertAdjacentElement("afterbegin", extensionsValidPanel);
-            if (input.isExtensionsValidPanel != null && parseInt(input.isExtensionsValidPanel) == 0) {
+            if (!(input.isExtensionsValidPanel != null && parseInt(input.isExtensionsValidPanel) == 0) && !valuePanel.querySelector(':scope > .extensionsValid')) {
                 
-                valuePanel.removeChild(extensionsValidPanel);
+                var extensionsValidPanel = document.createElement("div");
+                extensionsValidPanel.classList.add("extensionsValid");
+                extensionsValidPanel.textContent = object._i18n.get("Paid plan subscription required.");
+                valuePanel.insertAdjacentElement("afterbegin", extensionsValidPanel);
                 
             }
             
@@ -12142,7 +12724,7 @@ document.addEventListener('DOMContentLoaded', function() {
             object._console.log(input.optionsType);
             object._console.log(valueList);
             object._console.log('isExtensionsValid =' + isExtensionsValid);
-            var tr = object.create('tr', null, null, null, null, 'tr_option', null);
+            var tr = object.create('tr', null, null, null, null, 'tr_option tr_option_row', null);
             inputData[inputName][tr_index] = {};
             for (var key in input.optionsType) {
                 
@@ -12169,6 +12751,12 @@ document.addEventListener('DOMContentLoaded', function() {
                 object._console.log(input.optionsType[key]);
                 
                 var filedTd = object.create('td', null, null, null, null, 'td_option', null);
+                filedTd.setAttribute('data-field', key);
+                if (input.titleList != null && input.titleList[key] != null) {
+                    
+                    filedTd.setAttribute('data-label', input.titleList[key]);
+                    
+                }
                 if (input.optionsType != null && input.optionsType[key].target != 'both' && input.optionsType[key].target != account.type) {
                     
                     filedTd.classList.add('hidden_panel');
@@ -12217,9 +12805,17 @@ document.addEventListener('DOMContentLoaded', function() {
                         filedTd.appendChild(textBox);
                         if (parseInt(account.isExtensionsValid) === 0 && isExtensionsValidForOption == 1) {
                             
-                            textBox.setAttribute('style', 'color: #ff4646;');
                             textBox.disabled = true;
-                            textBox.value = object._i18n.get("Paid plan subscription required.");
+                            textBox.classList.add('bp-pro-locked-input');
+                            textBox.setAttribute('title', object._i18n.get("Paid plan subscription required."));
+                            if (!valuePanel.querySelector(':scope > .extensionsValid')) {
+                                
+                                var dayOfWeekNotice = document.createElement("div");
+                                dayOfWeekNotice.classList.add("extensionsValid");
+                                dayOfWeekNotice.textContent = object._i18n.get("Paid plan subscription required.");
+                                valuePanel.insertAdjacentElement("afterbegin", dayOfWeekNotice);
+                                
+                            }
                             
                         } else {
                             
@@ -12274,9 +12870,31 @@ document.addEventListener('DOMContentLoaded', function() {
                     filedTd.appendChild(textBox);
                     if (account.type === 'day' && key === 'price' && parseInt(account.isExtensionsValid) === 0) {
                         
-                        textBox.value = object._i18n.get('Paid plan subscription required.');
                         textBox.disabled = true;
-                        textBox.classList.add('extensionsValid');
+                        textBox.classList.add('bp-pro-locked-input');
+                        textBox.setAttribute('title', object._i18n.get('Paid plan subscription required.'));
+                        if (textBox.value === '') {
+                            
+                            textBox.placeholder = '';
+                            
+                        }
+                        if (!valuePanel.querySelector(':scope > .bp-extra-price-notice')) {
+                            
+                            var priceColLabel = (input.titleList != null && input.titleList.price != null) ? input.titleList.price : object._i18n.get("Extra Charge");
+                            var dayPriceNotice = document.createElement("div");
+                            dayPriceNotice.classList.add("extensionsValid", "bp-extra-price-notice");
+                            dayPriceNotice.textContent = priceColLabel + ": " + object._i18n.get("Paid plan subscription required.");
+                            if (table != null && table.parentNode === valuePanel) {
+                                
+                                table.insertAdjacentElement("beforebegin", dayPriceNotice);
+                                
+                            } else {
+                                
+                                valuePanel.insertAdjacentElement("afterbegin", dayPriceNotice);
+                                
+                            }
+                            
+                        }
                         
                     }
                     
@@ -12429,8 +13047,12 @@ document.addEventListener('DOMContentLoaded', function() {
                     
                 }
                 
-                var deleteButton = object.create('label', 'delete', null, null, null, 'material-icons deleteLink', {key: tr_index} );
+                var isOptionDeleteButton = (object._optionDeleteButtonStyle !== 'icon');
+                var deleteButton = isOptionDeleteButton
+                    ? object.create('label', object._i18n.get("Delete"), null, null, null, 'deleteLink bp-option-delete-btn', {key: tr_index} )
+                    : object.create('label', 'delete', null, null, null, 'material-icons deleteLink', {key: tr_index} );
                 var deleteTd = object.create('td', null, [deleteButton], null, null, 'td_delete td_option', null);
+                deleteTd.setAttribute('data-field', 'delete');
                 tr.appendChild(deleteTd);
                 table.appendChild(tr);
                 table_tr[tr_index] = tr;
@@ -12521,6 +13143,10 @@ document.addEventListener('DOMContentLoaded', function() {
             body.classList.remove("modal-open");
             this.editPanel.setAttribute("class", "hidden_panel");
             this.blockPanel.setAttribute("class", "hidden_panel");
+            var alertPanel = document.getElementById('incompletelyDeletedScheduleAlertPanel');
+            if (alertPanel != null) {
+                alertPanel.classList.add('hidden_panel');
+            }
             
         }
         

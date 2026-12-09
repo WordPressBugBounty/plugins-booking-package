@@ -87,10 +87,18 @@
             }
 
             #var_dump($payId);
-            $response = array('error' => "8002");
+            $response = array(
+                'status' => 'error',
+                'error' => "8002",
+                'message' => __('Unsupported payment method for cancellation.', 'booking-package'),
+            );
             if($payId == 'stripe' || $payId == 'stripe_paypay'){
                 
                 $response = $this->cancelStripe($payId, $secret, $chargeId);
+                
+            }else if($payId == 'stripe_konbini'){
+                
+                $response = $this->cancelStripe($payId, $secret, $chargeId, false);
                 
             }else if($payId == 'paypal'){
                 
@@ -128,9 +136,16 @@
                     'Authorization' => 'Basic ' . base64_encode($secret . ':')
                 )
             );
-            $response = wp_remote_request("https://api.stripe.com/v1/payment_intents", $args);
-            $httpCode = wp_remote_retrieve_response_code($response);
-            $response = json_decode(wp_remote_retrieve_body($response), true);
+            $raw = wp_remote_request("https://api.stripe.com/v1/payment_intents", $args);
+            if (is_wp_error($raw)) {
+                return array('status' => false, 'httpCode' => 0, 'error' => array('message' => $raw->get_error_message()));
+            }
+            $httpCode = intval(wp_remote_retrieve_response_code($raw));
+            $response = json_decode(wp_remote_retrieve_body($raw), true);
+            if ($httpCode >= 400 || $httpCode === 0 || !is_array($response) || empty($response['client_secret'])) {
+                $errMsg = (is_array($response) && isset($response['error']['message']) && is_string($response['error']['message'])) ? $response['error']['message'] : __('Payment processing failed. Please try again.', 'booking-package');
+                return array('status' => false, 'httpCode' => $httpCode, 'error' => array('message' => $errMsg));
+            }
             return $response;
             
         }
@@ -156,15 +171,33 @@
                     'Authorization' => 'Basic ' . base64_encode($secret . ':')
                 )
             );
-            $response = wp_remote_request("https://api.stripe.com/v1/payment_intents", $args);
-            $httpCode = wp_remote_retrieve_response_code($response);
-            $response = json_decode(wp_remote_retrieve_body($response), true);
+            $raw = wp_remote_request("https://api.stripe.com/v1/payment_intents", $args);
+            if (is_wp_error($raw)) {
+                return array('status' => false, 'httpCode' => 0, 'error' => array('message' => $raw->get_error_message()));
+            }
+            $httpCode = intval(wp_remote_retrieve_response_code($raw));
+            $response = json_decode(wp_remote_retrieve_body($raw), true);
+            if ($httpCode >= 400 || $httpCode === 0 || !is_array($response) || empty($response['client_secret'])) {
+                $errMsg = (is_array($response) && isset($response['error']['message']) && is_string($response['error']['message'])) ? $response['error']['message'] : __('Payment processing failed. Please try again.', 'booking-package');
+                return array('status' => false, 'httpCode' => $httpCode, 'error' => array('message' => $errMsg));
+            }
             return $response;
             
         }
         
         public function intentForStripePayPay($secret, $amont, $currency) {
             
+            if (!is_string($currency) || strtolower(trim($currency)) !== 'jpy') {
+                
+                return array(
+                    'status' => false,
+                    'error' => array(
+                        'message' => __('This payment method is only available in JPY.', 'booking-package'),
+                    ),
+                );
+                
+            }
+
             if (has_filter('booking_package_creditcard_intent_stripe_paypay')) {
                 return apply_filters('booking_package_creditcard_intent_stripe_paypay', $secret, $amont, $currency);
             }
@@ -183,15 +216,33 @@
                     'Authorization' => 'Basic ' . base64_encode($secret . ':')
                 )
             );
-            $response = wp_remote_request("https://api.stripe.com/v1/payment_intents", $args);
-            $httpCode = wp_remote_retrieve_response_code($response);
-            $response = json_decode(wp_remote_retrieve_body($response), true);
+            $raw = wp_remote_request("https://api.stripe.com/v1/payment_intents", $args);
+            if (is_wp_error($raw)) {
+                return array('status' => false, 'httpCode' => 0, 'error' => array('message' => $raw->get_error_message()));
+            }
+            $httpCode = intval(wp_remote_retrieve_response_code($raw));
+            $response = json_decode(wp_remote_retrieve_body($raw), true);
+            if ($httpCode >= 400 || $httpCode === 0 || !is_array($response) || empty($response['client_secret'])) {
+                $errMsg = (is_array($response) && isset($response['error']['message']) && is_string($response['error']['message'])) ? $response['error']['message'] : __('Payment processing failed. Please try again.', 'booking-package');
+                return array('status' => false, 'httpCode' => $httpCode, 'error' => array('message' => $errMsg));
+            }
             return $response;
             
         }
         
         public function intentForStripeKonbini($secret, $amont, $currency, $expiresDate) {
             
+            if (!is_string($currency) || strtolower(trim($currency)) !== 'jpy') {
+                
+                return array(
+                    'status' => false,
+                    'error' => array(
+                        'message' => __('This payment method is only available in JPY.', 'booking-package'),
+                    ),
+                );
+                
+            }
+
             if (has_filter('booking_package_creditcard_intent_stripe_konbini')) {
                 return apply_filters('booking_package_creditcard_intent_stripe_konbini', $secret, $amont, $currency, $expiresDate);
             }
@@ -219,9 +270,16 @@
                     'Authorization' => 'Basic ' . base64_encode($secret . ':')
                 )
             );
-            $response = wp_remote_request("https://api.stripe.com/v1/payment_intents", $args);
-            $httpCode = wp_remote_retrieve_response_code($response);
-            $response = json_decode(wp_remote_retrieve_body($response), true);
+            $raw = wp_remote_request("https://api.stripe.com/v1/payment_intents", $args);
+            if (is_wp_error($raw)) {
+                return array('status' => false, 'httpCode' => 0, 'error' => array('message' => $raw->get_error_message()));
+            }
+            $httpCode = intval(wp_remote_retrieve_response_code($raw));
+            $response = json_decode(wp_remote_retrieve_body($raw), true);
+            if ($httpCode >= 400 || $httpCode === 0 || !is_array($response) || empty($response['client_secret'])) {
+                $errMsg = (is_array($response) && isset($response['error']['message']) && is_string($response['error']['message'])) ? $response['error']['message'] : __('Payment processing failed. Please try again.', 'booking-package');
+                return array('status' => false, 'httpCode' => $httpCode, 'error' => array('message' => $errMsg));
+            }
             return $response;
             
         }
@@ -245,9 +303,16 @@
                 )
             );
             
-            $response = wp_remote_request("https://api.stripe.com/v1/payment_intents/" . $id, $args);
-            $httpCode = wp_remote_retrieve_response_code($response);
-            $response = json_decode(wp_remote_retrieve_body($response), true);
+            $raw = wp_remote_request("https://api.stripe.com/v1/payment_intents/" . $id, $args);
+            if (is_wp_error($raw)) {
+                return array('status' => false, 'httpCode' => 0, 'error' => array('message' => $raw->get_error_message()));
+            }
+            $httpCode = intval(wp_remote_retrieve_response_code($raw));
+            $response = json_decode(wp_remote_retrieve_body($raw), true);
+            if ($httpCode >= 400 || $httpCode === 0 || !is_array($response)) {
+                $errMsg = (is_array($response) && isset($response['error']['message']) && is_string($response['error']['message'])) ? $response['error']['message'] : __('Payment processing failed. Please try again.', 'booking-package');
+                return array('status' => false, 'httpCode' => $httpCode, 'error' => array('message' => $errMsg));
+            }
             return $response;
             
         }
@@ -294,9 +359,12 @@
                     'Authorization' => 'Basic ' . base64_encode($secret . ':')
                 )
             );
-            $response = wp_remote_request('https://api.stripe.com/v1/payment_intents/' . $token, $args);
-            $httpCode = wp_remote_retrieve_response_code($response);
-            $response = json_decode(wp_remote_retrieve_body($response), true);
+            $raw = wp_remote_request('https://api.stripe.com/v1/payment_intents/' . $token, $args);
+            if (is_wp_error($raw)) {
+                return array('code' => 0, 'error' => $raw->get_error_message());
+            }
+            $httpCode = intval(wp_remote_retrieve_response_code($raw));
+            $response = json_decode(wp_remote_retrieve_body($raw), true);
             
             /**
             $ch = curl_init();
@@ -318,7 +386,7 @@
             $id = isset($response['id']) ? $response['id'] : null;
             #var_dump($response);
             
-            if ($httpCode < 400) {
+            if ($httpCode > 0 && $httpCode < 400) {
                 
                 $status = isset($response['status']) ? $response['status'] : '';
                 $stripe_amount = isset($response['amount']) ? intval($response['amount']) : 0;
@@ -330,6 +398,7 @@
                     && in_array('konbini', $payment_method_types, true)
                     && (
                         $status === 'succeeded'
+                        || $status === 'requires_payment_method'
                         || ($status === 'requires_action' && isset($response['next_action']['konbini_display_details']))
                     )
                 );
@@ -425,7 +494,7 @@
             $response = array('error' => "8002");
             if($payId == 'paypal'){
 
-                $access_token = $this->getAccessTokenPayPal($public_key, $secret, $payment_live);
+                $access_token = has_filter('booking_package_creditcard_update_payment_paypal') ? $this->getAccessTokenPayPal($public_key, $secret, $payment_live) : '';
                 $response = $this->updatePaymentPayPal($chargeId, $bookingId, $access_token, $payment_live);
 
             } else if($payId == 'stripe' || $payId == 'stripe_paypay' || $payId == 'stripe_konbini'){
@@ -445,7 +514,11 @@
                     )
                 );
                 $res = wp_remote_request('https://api.stripe.com/v1/payment_intents/' . $chargeId, $args);
-                $response = json_decode(wp_remote_retrieve_body($res), true);
+                if (is_wp_error($res)) {
+                    $response = array('status' => 'error', 'error' => $res->get_error_message());
+                } else {
+                    $response = json_decode(wp_remote_retrieve_body($res), true);
+                }
 
             }
 
@@ -480,9 +553,15 @@
                     'Authorization' => 'Basic ' . base64_encode($public_key . ':' . $secret)
                 )
             );
-            $response = wp_remote_request($url, $args);
-            $httpCode = wp_remote_retrieve_response_code($response);
-            $response = json_decode(wp_remote_retrieve_body($response), true);
+            $raw = wp_remote_request($url, $args);
+            if (is_wp_error($raw)) {
+                return null;
+            }
+            $httpCode = intval(wp_remote_retrieve_response_code($raw));
+            $response = json_decode(wp_remote_retrieve_body($raw), true);
+            if ($httpCode >= 400 || $httpCode === 0 || !is_array($response)) {
+                return null;
+            }
             
             return isset($response['access_token']) ? $response['access_token'] : null;
             
@@ -508,15 +587,19 @@
             $args = array(
                 'method' => 'POST',
                 'timeout' => $this->request_timeout, 
+                'body' => '{}',
                 'headers' => array(
                     'content-type' => 'application/json',
                     'Authorization' => 'Bearer ' . $token
                 )
             );
-            $response = wp_remote_request($url, $args);
-            $httpCode = wp_remote_retrieve_response_code($response);
-            $response = json_decode(wp_remote_retrieve_body($response), true);
-            if ($httpCode >= 400 || !is_array($response)) {
+            $raw = wp_remote_request($url, $args);
+            if (is_wp_error($raw)) {
+                return array('error' => $raw->get_error_message(), 'httpCode' => 0, 'response' => null);
+            }
+            $httpCode = intval(wp_remote_retrieve_response_code($raw));
+            $response = json_decode(wp_remote_retrieve_body($raw), true);
+            if ($httpCode >= 400 || $httpCode === 0 || !is_array($response)) {
                 return array('error' => 'PayPal capture failed.', 'httpCode' => $httpCode, 'response' => $response);
             }
             /**
@@ -573,9 +656,11 @@
                     'Authorization' => 'Bearer ' . $token
                 )
             );
-            $response = wp_remote_request($url, $args);
-            $httpCode = wp_remote_retrieve_response_code($response);
-            $response = json_decode(wp_remote_retrieve_body($response), true);
+            $raw = wp_remote_request($url, $args);
+            if (!is_wp_error($raw)) {
+                $httpCode = intval(wp_remote_retrieve_response_code($raw));
+                $response = json_decode(wp_remote_retrieve_body($raw), true);
+            }
             
             /**
             $response = null;
@@ -624,9 +709,13 @@
             if ($expectedAmount !== null && $expectedCurrency !== null) {
                 
                 $preRaw = wp_remote_request($url, $args);
-                $preHttpCode = wp_remote_retrieve_response_code($preRaw);
+                if (is_wp_error($preRaw)) {
+                    $message['error'] = 'Payment through PayPal failed.';
+                    return $message;
+                }
+                $preHttpCode = intval(wp_remote_retrieve_response_code($preRaw));
                 $preResponse = json_decode(wp_remote_retrieve_body($preRaw), true);
-                if ($preHttpCode >= 400 || !is_array($preResponse)) {
+                if ($preHttpCode >= 400 || $preHttpCode === 0 || !is_array($preResponse)) {
                     $message['error'] = 'Payment through PayPal failed.';
                     return $message;
                 }
@@ -662,15 +751,19 @@
                 
             }
             
-            $response = wp_remote_request($url, $args);
-            $httpCode = wp_remote_retrieve_response_code($response);
-            $response = json_decode(wp_remote_retrieve_body($response), true);
+            $raw = wp_remote_request($url, $args);
+            if (is_wp_error($raw)) {
+                $message['error'] = 'Payment through PayPal failed.';
+                return $message;
+            }
+            $httpCode = intval(wp_remote_retrieve_response_code($raw));
+            $response = json_decode(wp_remote_retrieve_body($raw), true);
             
             $captureRecord = (isset($response['purchase_units'][0]['payments']['captures'][0]) && is_array($response['purchase_units'][0]['payments']['captures'][0])) ? $response['purchase_units'][0]['payments']['captures'][0] : null;
             $captureId = (is_array($captureRecord) && !empty($captureRecord['id'])) ? $captureRecord['id'] : '';
             $captureStatus = (is_array($captureRecord) && isset($captureRecord['status'])) ? strtoupper((string)$captureRecord['status']) : '';
             
-            if ($httpCode < 400 && isset($response['status']) && $response['status'] == 'COMPLETED' && !empty($captureId) && $captureStatus === 'COMPLETED') {
+            if ($httpCode > 0 && $httpCode < 400 && isset($response['status']) && $response['status'] == 'COMPLETED' && !empty($captureId) && $captureStatus === 'COMPLETED') {
                 
                 if ($expectedAmount !== null && $expectedCurrency !== null) {
                     
@@ -730,52 +823,19 @@
                 return apply_filters('booking_package_creditcard_update_payment_paypal', $id, $bookingId, $token, $payment_live);
             }
 
-            $sandbox = '';
-            if(intval($payment_live) == 0){
-                
-                $sandbox = 'sandbox.';
-                
-            }
-            
-            $url = "https://api.".$sandbox."paypal.com/v1/payments/payment/".$id;
-            $message = array();
-            $headers = array('Content-Type: application/json', 'Authorization: Bearer '.$token);
-            $params = array(array('op' => 'replace', 'path' => '/transactions/0/custom', 'value' => 'Booking ID ' . $bookingId));
-            
-            $args = array(
-                'method' => 'PATCH',
-                'timeout' => $this->request_timeout, 
-                'body' => json_encode($params),
-                'headers' => array(
-                    'content-type' => 'application/json',
-                    'Authorization' => 'Bearer ' . $token
-                )
+            // PayPal Orders API v2 does not support PATCH updates after capture,
+            // and Payments API v2 captures have no PATCH endpoint.
+            // Pre-capture order metadata is attached via addBookingIdOnPayPal() and
+            // Capture ID <-> Booking ID linkage is persisted in booking_package_booked_customers.
+            $message = array(
+                'httpCode' => 200,
+                'id' => $id,
+                'bookingId' => $bookingId,
+                'status' => 'skipped',
+                'message' => 'PayPal Orders API v2 does not support post-capture PATCH updates.',
             );
-            $response = wp_remote_request($url, $args);
-            $httpCode = wp_remote_retrieve_response_code($response);
-            $response = json_decode(wp_remote_retrieve_body($response), true);
             
-            /**
-            $response = null;
-            $ch = curl_init();
-			curl_setopt($ch, CURLOPT_URL, $url);
-			curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-			curl_setopt($ch, CURLOPT_CUSTOMREQUEST, 'PATCH');
-			curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($params));
-			
-			ob_start();
-			$response = curl_exec($ch);
-			$response = ob_get_contents();
-			ob_end_clean();
-			$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-			curl_close($ch);
-			**/
-			
-			$message['httpCode'] = $httpCode;
-			$message['id'] = $id;
-			$message['params'] = $params;
-			
-			return $message;
+            return $message;
             
         }
         
@@ -785,93 +845,91 @@
                 return apply_filters('booking_package_creditcard_refound_paypal', $id, $token, $payment_live);
             }
 
+            $message = array();
+            $captureId = trim((string) $id);
+            if (!preg_match('/^[A-Za-z0-9_-]+$/', $captureId)) {
+                
+                $message['status'] = 'error';
+                $message['httpCode'] = 400;
+                $message['message'] = 'Invalid PayPal capture ID.';
+                return $message;
+                
+            }
+            
+            if (empty($token)) {
+                
+                $message['status'] = 'error';
+                $message['httpCode'] = 401;
+                $message['message'] = 'PayPal access token is missing.';
+                return $message;
+                
+            }
+
             $sandbox = '';
-            if(intval($payment_live) == 0){
+            if (intval($payment_live) == 0) {
                 
                 $sandbox = 'sandbox.';
                 
             }
             
-            $url = "https://api.".$sandbox."paypal.com/v1/payments/sale/".$id;
-            $message = array();
-            $headers = array('content-type: application/json', 'Accept: application/json', 'Authorization: Bearer '.$token);
-            
+            $url = "https://api." . $sandbox . "paypal.com/v2/payments/captures/" . rawurlencode($captureId) . "/refund";
             $args = array(
-                'method' => 'GET',
-                'timeout' => $this->request_timeout, 
+                'method' => 'POST',
+                'timeout' => $this->request_timeout,
+                'body' => '{}',
                 'headers' => array(
-                    'content-type' => 'application/json',
+                    'Content-Type' => 'application/json',
+                    'Accept' => 'application/json',
                     'Authorization' => 'Bearer ' . $token
                 )
             );
-            $response = wp_remote_request($url, $args);
-            $httpCode = wp_remote_retrieve_response_code($response);
-            $response = json_decode(wp_remote_retrieve_body($response), true);
+            $rawResponse = wp_remote_request($url, $args);
+            if (is_wp_error($rawResponse)) {
+                
+                $message['status'] = 'error';
+                $message['httpCode'] = 0;
+                $message['message'] = $rawResponse->get_error_message();
+                return $message;
+                
+            }
             
-            /**
-            $response = null;
-            $ch = curl_init();
-			curl_setopt($ch, CURLOPT_URL, $url);
-			curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-			curl_setopt($ch, CURLOPT_POST, 0);
-			
-			ob_start();
-			$response = curl_exec($ch);
-			$response = ob_get_contents();
-			ob_end_clean();
-			$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-			curl_close($ch);
-			$response = json_decode($response, true);
-			**/
-			
-			if ($httpCode == 200) {
+            $httpCode = intval(wp_remote_retrieve_response_code($rawResponse));
+            $responseBody = json_decode(wp_remote_retrieve_body($rawResponse), true);
+            $message['httpCode'] = $httpCode;
+            $message['response'] = $responseBody;
+            
+            $refundStatus = (is_array($responseBody) && isset($responseBody['status'])) ? strtoupper((string) $responseBody['status']) : '';
+            if ($httpCode >= 200 && $httpCode < 300 && is_array($responseBody) && !empty($responseBody['id']) && in_array($refundStatus, array('COMPLETED', 'PENDING'), true)) {
                 
-                $url = "https://api." . $sandbox . "paypal.com/v1/payments/sale/" . $id . "/refund";
-                $headers = array('content-type: application/json', 'Accept: application/json', 'Authorization: Bearer '.$token);
-                $params = array('amount' => array('currency' => $response['amount']['currency'], 'total' => $response['amount']['total']));
-                
-                $args = array(
-                    'method' => 'POST',
-                    'timeout' => $this->request_timeout, 
-                    /**'body' => json_encode($params),**/
-                    'headers' => array(
-                        'content-type' => 'application/json',
-                        'Authorization' => 'Bearer ' . $token
-                    )
-                );
-                $response = wp_remote_request($url, $args);
-                $httpCode = wp_remote_retrieve_response_code($response);
-                $response = json_decode(wp_remote_retrieve_body($response), true);
-                
-                /**
-                $response = null;
-                $ch = curl_init();
-                curl_setopt($ch, CURLOPT_URL, $url);
-                curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-                curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
-                curl_setopt($ch, CURLOPT_POST, 1);
-                #curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($params));
-                #curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($params));
-                
-                ob_start();
-                $response = curl_exec($ch);
-                $response = ob_get_contents();
-                ob_end_clean();
-                $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-                curl_close($ch);
-                $response = json_decode($response, true);
-                **/
-                
-                $message['response'] = $response;
-                if($httpCode != 201){
+                $message['status'] = 'success';
+                if (isset($responseBody['id'])) {
                     
-                    $message['status'] = 'error';
-                    $message['message'] = 'Refund failed';
+                    $message['cardToken'] = $responseBody['id'];
                     
                 }
                 
-			}
-			
+            } else {
+                
+                $errorMessage = 'Refund failed';
+                if (is_array($responseBody)) {
+                    
+                    if (!empty($responseBody['details'][0]['description']) && is_string($responseBody['details'][0]['description'])) {
+                        
+                        $errorMessage = $responseBody['details'][0]['description'];
+                        
+                    } else if (!empty($responseBody['message']) && is_string($responseBody['message'])) {
+                        
+                        $errorMessage = $responseBody['message'];
+                        
+                    }
+                    
+                }
+                
+                $message['status'] = 'error';
+                $message['message'] = $errorMessage;
+                
+            }
+            
             return $message;
             
         }
@@ -904,6 +962,12 @@
 
                 if (!is_wp_error($response)) {
                     
+                    $getHttpCode = intval(wp_remote_retrieve_response_code($response));
+                    if ($getHttpCode >= 400 || $getHttpCode === 0) {
+                        
+                        return $this->httpCodeError($getHttpCode > 0 ? $getHttpCode : 500, $payId);
+                        
+                    }
                     $responseBody = json_decode(wp_remote_retrieve_body($response), true);
                     if (isset($responseBody['status']) && $responseBody['status'] == 'succeeded') {
                         
@@ -969,10 +1033,10 @@
             
             if (!is_wp_error($response) && $response !== null) {
                 
-                $httpCode = wp_remote_retrieve_response_code($response);
+                $httpCode = intval(wp_remote_retrieve_response_code($response));
                 $responseBody = json_decode(wp_remote_retrieve_body($response), true);
                 
-                if ($httpCode < 400) {
+                if ($httpCode > 0 && $httpCode < 400) {
                     
                     $success_statuses = array('succeeded', 'canceled', 'pending');
                     if (isset($responseBody['id']) && isset($responseBody['status']) && in_array($responseBody['status'], $success_statuses)) {
@@ -1014,13 +1078,15 @@
                 return apply_filters('booking_package_creditcard_http_code_error', $httpCode, $payId);
             }
 
-            $message = array('code' => $httpCode);
+            $message = array('status' => 'error', 'code' => $httpCode);
             if($httpCode == 400){
                 $message['error'] = "The request was unacceptable, often due to missing a required parameter.";
             }else if($httpCode == 401){
                 $message['error'] = "No valid API key provided.";
             }else if($httpCode == 402){
                 $message['error'] = "The parameters were valid but the request failed.";
+            }else if($httpCode == 403){
+                $message['error'] = "This payment cannot be refunded automatically.";
             }else if($httpCode == 404){
                 $message['error'] = "The requested resource doesn't exist.";
             }else if($httpCode == 409){
@@ -1030,6 +1096,7 @@
             }else{
                 $message['error'] = "Something went wrong on Stripe's end.";
             }
+            $message['message'] = $message['error'];
             
             return $message;
             

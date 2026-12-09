@@ -4,7 +4,7 @@ Donate link: https://saasproject.net/donate/
 Tags: booking, appointment, reservation, hotel booking, 予約システム
 Requires at least: 5.0
 Tested up to: 7.2
-Stable tag: 1.7.52
+Stable tag: 1.7.53
 Requires PHP: 7.2
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -294,6 +294,17 @@ Please post your questions on the [WordPress.org support forum](https://wordpres
 * Changed: Disabled automatic sample calendar creation on new installations in favor of the Setup Wizard.
 * Security Fix: Applied security updates and enhanced permission checks.
 * Fixed a bug.
+
+= 1.7.53 =
+* Improved: Redesigned and unified the admin dashboard UI across Booked Customers, Users, Calendar Accounts, Schedules, and General Settings for desktop, tablet, and mobile devices.
+* Improved: Enhanced the daily Booked Customers list view with separated columns for services, options, guests, form fields, and payment details, along with an improved timetable layout for overlapping bookings.
+* Improved: Enabled direct booking status updates from the booking search results and user booking history/details views, with unified status badges across admin screens.
+* Improved: Redesigned the schedule editing modal, time-slot dialogs, and weekday/service time-slot selectors with responsive card layouts and horizontal tab scrolling on smaller screens.
+* Improved: Added a dismissible paid subscription banner and unified paid-feature notices across the admin dashboard with clearer field-specific labels.
+* Improved: Enhanced the stability and reliability of online payment processing.
+* Fixed: Restricted Stripe PayPay and Konbini payment methods to JPY calendars.
+* Fixed: Resolved admin mobile booking layout, dialog display, expiration date label formatting, and status synchronization issues.
+* Security Fix: Applied security updates, enhanced input validation, and tightened access and privacy controls.
 
 == Upgrade notice ==
 -

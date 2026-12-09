@@ -260,6 +260,134 @@ window.addEventListener('load', function(){
 			
 		}
 		
+		object.initTabScrollControls(document.getElementById('tabFrame'));
+		
+	};
+	
+	Booking_Package_Settings.prototype.initTabScrollControls = function(tabFrame) {
+		
+		if (tabFrame == null) {
+			
+			return;
+			
+		}
+		
+		var wrapper = tabFrame.firstElementChild;
+		if (wrapper == null) {
+			
+			return;
+			
+		}
+		
+		var menuList = wrapper.querySelector('.menuList');
+		if (menuList == null) {
+			
+			return;
+			
+		}
+		
+		if (typeof tabFrame._updateTabScrollButtons === 'function') {
+			
+			tabFrame._updateTabScrollButtons();
+			if (typeof window.requestAnimationFrame === 'function') {
+				
+				window.requestAnimationFrame(tabFrame._updateTabScrollButtons);
+				
+			}
+			return;
+			
+		}
+		
+		wrapper.classList.add('bp_tab_scroll_wrapper');
+		wrapper.style.overflowX = 'hidden';
+		
+		var viewport = document.createElement('div');
+		viewport.className = 'bp_tab_scroll_viewport';
+		wrapper.insertBefore(viewport, menuList);
+		viewport.appendChild(menuList);
+		
+		var prevBtn = document.createElement('button');
+		prevBtn.type = 'button';
+		prevBtn.className = 'bp_tab_scroll_btn bp_tab_scroll_prev hidden_panel';
+		prevBtn.setAttribute('aria-label', 'Scroll tabs left');
+		var prevIcon = document.createElement('span');
+		prevIcon.className = 'material-icons';
+		prevIcon.textContent = 'chevron_left';
+		prevBtn.appendChild(prevIcon);
+		
+		var nextBtn = document.createElement('button');
+		nextBtn.type = 'button';
+		nextBtn.className = 'bp_tab_scroll_btn bp_tab_scroll_next hidden_panel';
+		nextBtn.setAttribute('aria-label', 'Scroll tabs right');
+		var nextIcon = document.createElement('span');
+		nextIcon.className = 'material-icons';
+		nextIcon.textContent = 'chevron_right';
+		nextBtn.appendChild(nextIcon);
+		
+		wrapper.insertBefore(prevBtn, viewport);
+		wrapper.appendChild(nextBtn);
+		
+		var updateTabScrollButtons = function() {
+			
+			var hasOverflow = viewport.scrollWidth > viewport.clientWidth + 2;
+			var canScrollLeft = hasOverflow && viewport.scrollLeft > 2;
+			var canScrollRight = hasOverflow && (viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - 2);
+			
+			if (canScrollLeft === true) {
+				
+				prevBtn.classList.remove('hidden_panel');
+				
+			} else {
+				
+				prevBtn.classList.add('hidden_panel');
+				
+			}
+			
+			if (canScrollRight === true) {
+				
+				nextBtn.classList.remove('hidden_panel');
+				
+			} else {
+				
+				nextBtn.classList.add('hidden_panel');
+				
+			}
+			
+		};
+		
+		prevBtn.addEventListener('click', function() {
+			
+			var step = Math.max(200, Math.floor(viewport.clientWidth * 0.6));
+			viewport.scrollBy({ left: -step, behavior: 'smooth' });
+			
+		});
+		
+		nextBtn.addEventListener('click', function() {
+			
+			var step = Math.max(200, Math.floor(viewport.clientWidth * 0.6));
+			viewport.scrollBy({ left: step, behavior: 'smooth' });
+			
+		});
+		
+		viewport.addEventListener('scroll', updateTabScrollButtons, { passive: true });
+		window.addEventListener('resize', updateTabScrollButtons);
+		if (typeof window.ResizeObserver === 'function') {
+			
+			var ro = new window.ResizeObserver(updateTabScrollButtons);
+			ro.observe(viewport);
+			ro.observe(menuList);
+			tabFrame._tabScrollResizeObserver = ro;
+			
+		}
+		
+		tabFrame._updateTabScrollButtons = updateTabScrollButtons;
+		updateTabScrollButtons();
+		if (typeof window.requestAnimationFrame === 'function') {
+			
+			window.requestAnimationFrame(updateTabScrollButtons);
+			
+		}
+		
 	};
 	
 	Booking_Package_Settings.prototype.subscriptionDiteilPanel = function(){
@@ -327,8 +455,8 @@ window.addEventListener('load', function(){
 			
 		}
 		
-		var cancelSubscription = object.createButton(null, null, 'media-button button-primary button-large media-button-insert deleteButton', null, this._i18n.get("Cancel My Subscription") );
-		var updateSubscriptionPayments = object.createButton(null, 'margin-left: 10px;', 'w3tc-button-save button-primary', null, this._i18n.get("My billing") );
+		var cancelSubscription = object.createButton(null, null, 'media-button button-primary button-large media-button-insert deleteButton', null, this._i18n.get("Cancel Subscription") );
+		var updateSubscriptionPayments = object.createButton(null, 'margin-left: 10px;', 'w3tc-button-save button-primary', null, this._i18n.get("Manage Billing") );
 		var updateSubscription = object.createButton(null, 'margin-left: 10px;', 'w3tc-button-save button-primary', null, this._i18n.get("Update Subscription") );
 		
 		var getSubscription = null;
@@ -666,6 +794,7 @@ window.addEventListener('load', function(){
 		var blockEmailListsTable = document.getElementById('blockEmailListsTable');
 		blockEmailListsTable.textContent = null;
 		
+		var blockTypeField = document.getElementById(object._prefix + 'blockType');
 		var valueField = document.getElementById(object._prefix + 'newEmail');
 		var addButton = document.getElementById(object._prefix + 'addBlockEmail');
 		
@@ -673,6 +802,7 @@ window.addEventListener('load', function(){
 			
 			object._console.log(this);
 			var value = valueField.value;
+			var blockType = (blockTypeField != null) ? blockTypeField.value : 'auto';
 			object._console.log(value);
 			if (value.length == 0) {
 				
@@ -681,7 +811,7 @@ window.addEventListener('load', function(){
 			}
 			var loadingPanel = document.getElementById("loadingPanel");
 			loadingPanel.classList.remove("hidden_panel");
-			var postData = {mode: "addBlockEmail", nonce: object._nonce, action: object._action, email: value};
+			var postData = {mode: "addBlockEmail", nonce: object._nonce, action: object._action, email: value, type: blockType};
 			var xmlHttp = new Booking_App_XMLHttp(object._url, postData, object._webApp, function(json){
 				
 				object._console.log(json);
@@ -701,22 +831,25 @@ window.addEventListener('load', function(){
 			
 		};
 		
-		var emailTd = object.create('td', object._i18n.get('Email'), null, null, null, null, null);
+		var typeTd = object.create('td', object._i18n.get('Type'), null, null, null, 'headerType', null);
+		var valueTd = object.create('td', object._i18n.get('Value'), null, null, null, null, null);
 		var dateTd = object.create('td', object._i18n.get('Date'), null, null, null, null, null);
 		var deleteTd = object.create('td', object._i18n.get('Delete'), null, null, null, 'headerDelete', null);
-		var header = object.create('tr', null, [emailTd, dateTd, deleteTd], null, null, null, null);
+		var header = object.create('tr', null, [typeTd, valueTd, dateTd, deleteTd], null, null, null, null);
 		blockEmailListsTable.appendChild(header);
 		
 		for (var i = 0; i < emails.length; i++) {
 			
 			var email = emails[i];
 			object._console.log(email);
-			var dateTd = object.create('td',email.date, null, null, null, null, null);
-			var valueLabel = object.create('span',email.value, null, null, null, null, null);
+			var itemTypeLabel = (email.type === 'ip') ? object._i18n.get('IP Address') : object._i18n.get('Email');
+			var itemTypeTd = object.create('td', itemTypeLabel, null, null, null, null, null);
+			var dateTd = object.create('td', email.date, null, null, null, null, null);
+			var valueLabel = object.create('span', email.value, null, null, null, null, null);
 			var emailTd = object.create('td', null, [valueLabel], null, null, null, null);
 			var deleteButton = object.create('label', 'delete', null, null, null, 'material-icons deleteLink', {key: email.key} );
 			var deleteTd = object.create('td', null, [deleteButton], null, null, null, null);
-			var tr = object.create('tr', null, [emailTd, dateTd, deleteTd], 'delete_' + email.ke, null, null, null);
+			var tr = object.create('tr', null, [itemTypeTd, emailTd, dateTd, deleteTd], 'delete_' + email.key, null, null, null);
 			deleteButton.addEventListener('click', function() {
 				
 				var key = this.getAttribute('data-key');
@@ -1951,6 +2084,7 @@ window.addEventListener('load', function(){
             valuePanel.id = 'setting_' + input.key;
             inputData[inputName] = [];
             var fields = input.valueList;
+            var hasLockedMultipleField = false;
             for (var i = 0; i < fields.length; i++) {
                 
                 var fieldKey = i;
@@ -2108,12 +2242,23 @@ window.addEventListener('load', function(){
 					}
                     
                     
-                    if (parseInt(field.isExtensionsValid) == 1 && isExtensionsValid == 0) {
+                    if (parseInt(field.isExtensionsValid) == 1 && object._isExtensionsValid == 0) {
                         
                         inputText.disabled = true;
-                        inputText.setAttribute('style', 'color: #ff4646;');
                         inputText.setAttribute('data-disabled', 1);
-                        inputText.value = object._i18n.get('Paid plan subscription required.');
+                        inputText.classList.add('bp-pro-locked-input');
+                        inputText.setAttribute('title', object._i18n.get('Paid plan subscription required.'));
+                        if (field.value == null || String(field.value) === '') {
+                            
+                            inputText.value = '';
+                            inputText.placeholder = '';
+                            
+                        }
+                        if (!(field.extensionsValidMessage != null && parseInt(field.extensionsValidMessage) == 1)) {
+                            
+                            hasLockedMultipleField = true;
+                            
+                        }
                         
                     }
                     
@@ -2211,12 +2356,19 @@ window.addEventListener('load', function(){
                     
                 }
                 
-                if (field.extensionsValidMessage != null && parseInt(field.extensionsValidMessage) == 1 && parseInt(field.isExtensionsValid) == 1 && isExtensionsValid == 0) {
+                if (field.extensionsValidMessage != null && parseInt(field.extensionsValidMessage) == 1 && parseInt(field.isExtensionsValid) == 1 && object._isExtensionsValid == 0) {
                     
                     var extensionsValidPanel = object.create('div', object._i18n.get("Paid plan subscription required."), null, null, null, 'extensionsValid', null);
                     fieldPanel.insertAdjacentElement("afterbegin", extensionsValidPanel);
                     
                 }
+                
+            }
+            
+            if (hasLockedMultipleField === true && !(isExtensionsValid == 1 && object._isExtensionsValid == 0)) {
+                
+                var multipleFieldNotice = object.create('div', object._i18n.get("Paid plan subscription required."), null, null, null, 'extensionsValid', null);
+                valuePanel.insertAdjacentElement("afterbegin", multipleFieldNotice);
                 
             }
             

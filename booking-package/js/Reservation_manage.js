@@ -519,9 +519,14 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                 
             object._loadingPanel.setAttribute("class", "hidden_panel");
             object._console.log( typeof calendarData);
-            if (typeof calendarData !== 'object') {
+            if (calendarData == null || typeof calendarData !== 'object' || calendarData.status === 'error' || calendarData.account == null) {
                 
-                console.error(calendarData);
+                if (calendarData != null && typeof calendarData === 'object' && typeof calendarData.message === 'string' && calendarData.message.length > 0) {
+                    
+                    var errorDialog = new Confirm(object._debug);
+                    errorDialog.alertPanelShow(object._i18n.get('Error'), calendarData.message, false, null);
+                    
+                }
                 return null;
                 
             }
@@ -534,7 +539,11 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
             object._taxes = calendarData.taxes;
             object._guestsList = calendarData.guestsList;
             object._hotelOptions = calendarData.hotelOptions;
-            object._servicesControl.setNationalHoliday(calendarData.nationalHoliday.calendar);
+            if (calendarData.nationalHoliday != null && calendarData.nationalHoliday.calendar != null) {
+                
+                object._servicesControl.setNationalHoliday(calendarData.nationalHoliday.calendar);
+                
+            }
             if (object._htmlTitle != null) {
                 
                 object._htmlTitle.textContent = calendarData.account.name;
@@ -675,6 +684,28 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
             
         };
         
+        var searchIcon = document.createElement('div');
+        searchIcon.textContent = 'search';
+        
+        var searchButton = document.createElement('div');
+        searchButton.id = 'openBookedCustomersSearchButton';
+        searchButton.setAttribute('class', 'material-icons bookedCustomersSearchButton');
+        searchButton.setAttribute('title', object._i18n.get('Search Bookings'));
+        searchButton.appendChild(searchIcon);
+        selectCalendarAccountPanel.appendChild(searchButton);
+        searchButton.onclick = function() {
+            
+            object.openBookedCustomersSearch(accountKey);
+            
+        };
+        
+        var upgradeForm = document.getElementById('booking_package_paid_subscription');
+        if (upgradeForm != null && !upgradeForm.closest('.bp-upgrade-banner')) {
+            
+            selectCalendarAccountPanel.appendChild(upgradeForm);
+            
+        }
+        
     };
     
     this.createCalendar = function(calendarData, month, day, year, accountKey) {
@@ -682,6 +713,21 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
         var object = this;
         this.date = {month: month, day: day, year: year};
         var calendarPanel = document.getElementById("calendarPage");
+        var existingUpgradeForm = document.getElementById('booking_package_paid_subscription');
+        var upgradeSlot = document.getElementById('bp_booked_customers_upgrade_slot');
+        if (existingUpgradeForm != null && !existingUpgradeForm.closest('.bp-upgrade-banner') && calendarPanel != null && calendarPanel.contains(existingUpgradeForm)) {
+            
+            if (upgradeSlot != null) {
+                
+                upgradeSlot.appendChild(existingUpgradeForm);
+                
+            } else if (existingUpgradeForm.parentNode != null) {
+                
+                existingUpgradeForm.parentNode.removeChild(existingUpgradeForm);
+                
+            }
+            
+        }
         calendarPanel.textContent = null;
         object._nationalHoliday = calendarData.nationalHoliday.calendar;
         object._console.log("schedule_data.calendar_account = " + object._schedule_data.calendar_account);
@@ -715,12 +761,26 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
         
         calendarPanel.appendChild(topPanel);
         
+        var todayDate = new Date();
+        var todayYear = todayDate.getFullYear();
+        var todayMonth = todayDate.getMonth() + 1;
+        var todayDay = todayDate.getDate();
         var downloadBool = false;
         object._calendar.create(calendarPanel, calendarData, month, day, year, '', function(callback) {
             
             object._console.log(callback);
             var dayPanel = callback.eventPanel;
             var day = parseInt(callback.day);
+            if (parseInt(callback.month) !== parseInt(month) || parseInt(callback.year) !== parseInt(year)) {
+                
+                dayPanel.classList.add("otherMonthDay");
+                
+            }
+            if (parseInt(callback.year) === todayYear && parseInt(callback.month) === todayMonth && day === todayDay) {
+                
+                dayPanel.classList.add("today_slot");
+                
+            }
             var remainderPanel = document.createElement("div");
             remainderPanel.setAttribute("class", "remainderPanel");
             remainderPanel.textContent = null;
@@ -1048,7 +1108,22 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                     new Booking_App_XMLHttp(object._url, post, object._webApp, function(calendarData){
                         
                         object._loadingPanel.setAttribute("class", "hidden_panel");
-                        object._servicesControl.setNationalHoliday(calendarData.nationalHoliday.calendar);
+                        if (calendarData == null || typeof calendarData !== 'object' || calendarData.status === 'error' || calendarData.account == null || calendarData.date == null) {
+                            
+                            if (calendarData != null && typeof calendarData === 'object' && typeof calendarData.message === 'string' && calendarData.message.length > 0) {
+                                
+                                var errorDialog = new Confirm(object._debug);
+                                errorDialog.alertPanelShow(object._i18n.get('Error'), calendarData.message, false, null);
+                                
+                            }
+                            return null;
+                            
+                        }
+                        if (calendarData.nationalHoliday != null && calendarData.nationalHoliday.calendar != null) {
+                            
+                            object._servicesControl.setNationalHoliday(calendarData.nationalHoliday.calendar);
+                            
+                        }
                         object._console.log(calendarData);
                         object.createCalendar(calendarData, calendarData.date.month, calendarData.date.day, calendarData.date.year, accountKey);
                         var day = 1;
@@ -1287,6 +1362,9 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
             
             var form = document.createElement('form');
             form.id = 'downloadCsvForDay';
+            if (object._buttonAction === 'add_reservation') {
+                form.classList.add('hidden_panel');
+            }
             //form.setAttribute("class", "material-icons");
             object.downloadCSV(month, day, year, accountKey, form, true, '');
             object._leftButtonPanel.appendChild(form);
@@ -1414,20 +1492,25 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
             object._console.log(newStatus);
             if (newStatus != false) {
                 
+                var emailEnableList = (reservation != null && reservation.emailEnableList != null) ? reservation.emailEnableList : object._emailEnableList;
+                var isEmailNotificationEnabled = function(mailKey) {
+                    return emailEnableList != null && emailEnableList[mailKey] != null && parseInt(emailEnableList[mailKey].enable) == 1;
+                };
+                
                 enable = true;
-                if (newStatus.toUpperCase() == "APPROVED" && parseInt(object._emailEnableList.booking_approved_notification.enable) == 1) {
+                if (newStatus.toUpperCase() == "APPROVED" && isEmailNotificationEnabled('booking_approved_notification')) {
                     
-                    object._console.log("APPROVED = " + Boolean(parseInt(object._emailEnableList.booking_approved_notification.enable)));
+                    object._console.log("APPROVED = true");
                     enable = false;
                     
-                } else if (newStatus.toUpperCase() == "PENDING" && parseInt(object._emailEnableList.booking_pending_notification.enable) == 1) {
+                } else if (newStatus.toUpperCase() == "PENDING" && isEmailNotificationEnabled('booking_pending_notification')) {
                     
-                    object._console.log("PENDING = " + Boolean(parseInt(object._emailEnableList.booking_pending_notification.enable)));
+                    object._console.log("PENDING = true");
                     enable = false;
                     
-                } else if (newStatus.toUpperCase() == "CANCELED" && parseInt(object._emailEnableList.booking_cancellation_notification.enable) == 1) {
+                } else if (newStatus.toUpperCase() == "CANCELED" && isEmailNotificationEnabled('booking_cancellation_notification')) {
                     
-                    object._console.log("CANCELED = " + Boolean(parseInt(object._emailEnableList.booking_cancellation_notification.enable)));
+                    object._console.log("CANCELED = true");
                     enable = false;
                     
                 }
@@ -1449,11 +1532,29 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                     new Booking_App_XMLHttp(object._url, post, object._webApp, function(response){
                         
                         object._loadingPanel.setAttribute("class", "hidden_panel");
+                        if (response == null || typeof response !== 'object' || response.status === 'error' || (reload == true && response.date == null)) {
+                            
+                            if (response != null && typeof response === 'object' && typeof response.message === 'string' && response.message.length > 0) {
+                                
+                                var errorDialog = new Confirm(object._debug);
+                                errorDialog.alertPanelShow(object._i18n.get('Error'), response.message, false, null);
+                                
+                            }
+                            statusClick = false;
+                            callback({statusClick: false, status: 'error'});
+                            return null;
+                            
+                        }
                         response.bookingStatus = newStatus;
                         object._console.log(response);
-                        if(reload == true){
+                        if (reload == true && document.getElementById("calendarPage") != null) {
                             
                             object.createCalendar(response, response.date.month, response.date.day, response.date.year, accountKey);
+                            if (typeof object._refreshBookedCustomersSearch === 'function') {
+                                
+                                object._refreshBookedCustomersSearch();
+                                
+                            }
                             
                         }
                         statusClick = false;
@@ -1581,6 +1682,10 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
             
             object._rightButtonPanel.textContent = null;
             object._buttonAction = "reservation_users";
+            var downloadCsvForDay = document.getElementById('downloadCsvForDay');
+            if (downloadCsvForDay != null) {
+                downloadCsvForDay.classList.remove('hidden_panel');
+            }
             
         }
         
@@ -1623,168 +1728,1135 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
             
         }
         
+        var isListDisplay = (calendarData.account.type === 'day' && object._changeDisplayFormatBookedCustomersForDay === 'list') || (calendarData.account.type !== 'day' && object._changeDisplayFormatBookedCustomersForHotel !== 'table');
         var table = document.createElement("table");
-        table.setAttribute("class", "wp-list-table widefat fixed striped");
-        reservation_usersPanel.appendChild(table);
-        
-        var createRow = function(key, customer, table, accountKey, calendarData, reservationList) {
+        var listTableBody = null;
+        var showStayCol = (calendarData.account.type !== 'day');
+        var showServiceCol = (calendarData.account.type === 'day' && parseInt(calendarData.account.courseBool) === 1);
+        var showGuestsCol = false;
+        var hasAnyGuestItems = false;
+        var showOptionsCol = false;
+        var hasAnyHotelOptions = false;
+        var showAmountCol = false;
+        var showFieldsCol = false;
+        var precomputedRowMeta = {};
+
+        var appendCompactMetaList = function(container, items, maxItems, extraWrapClass, hideItemName) {
+
+            if (!Array.isArray(items) || items.length === 0) {
+
+                return;
+
+            }
+            var wrap = document.createElement("div");
+            wrap.className = "bookedCustomersFieldsList" + (extraWrapClass ? " " + extraWrapClass : "");
+            var limit = Math.min(items.length, maxItems);
+            var hasMore = items.length > maxItems;
+            for (var idx = 0; idx < limit; idx++) {
+
+                var rowDiv = document.createElement("div");
+                var isMoreRow = (hasMore && idx === limit - 1);
+                rowDiv.className = isMoreRow ? "bookedCustomersFieldItem has-more" : "bookedCustomersFieldItem";
+                rowDiv.title = items[idx].name !== '' ? (items[idx].name + ': ' + items[idx].value) : items[idx].value;
+                var textContainer = rowDiv;
+                if (isMoreRow) {
+
+                    var textSpan = document.createElement("span");
+                    textSpan.className = "bookedCustomersFieldText";
+                    rowDiv.appendChild(textSpan);
+                    textContainer = textSpan;
+
+                }
+                if (hideItemName !== true && items[idx].name !== '') {
+
+                    var nameSpan = document.createElement("span");
+                    nameSpan.className = "bookedCustomersFieldName";
+                    nameSpan.textContent = items[idx].name + ': ';
+                    textContainer.appendChild(nameSpan);
+
+                }
+                var valSpan = document.createElement("span");
+                valSpan.className = "bookedCustomersFieldValue";
+                valSpan.textContent = items[idx].value;
+                textContainer.appendChild(valSpan);
+                if (isMoreRow) {
+
+                    var moreSpan = document.createElement("span");
+                    moreSpan.className = "bookedCustomersFieldMore";
+                    moreSpan.textContent = '+' + (items.length - maxItems);
+                    rowDiv.appendChild(moreSpan);
+
+                }
+                wrap.appendChild(rowDiv);
+
+            }
+            container.appendChild(wrap);
+
+        };
+
+        var isUnselectedPlaceholder = function(opt, optIdx, isGuest) {
+
+            if (opt == null) {
+
+                return true;
+
+            }
+            var rawName = (opt.name != null) ? String(opt.name).replace(/\\/g, '').trim() : '';
+            if (rawName === '') {
+
+                return true;
+
+            }
+            var upperName = rawName.toUpperCase();
+            var itemIndex = (opt.index != null && !isNaN(parseInt(opt.index, 10))) ? parseInt(opt.index, 10) : optIdx;
+            if (itemIndex === 0) {
+
+                if (upperName === 'SELECT') {
+
+                    return true;
+
+                }
+                if (isGuest === true && (opt.number == null || parseInt(opt.number, 10) === 0)) {
+
+                    return true;
+
+                }
+
+            }
+            if (optIdx === 0 && upperName === 'SELECT') {
+
+                return true;
+
+            }
+            return false;
+
+        };
+
+        var computeCustomerListMeta = function(customer) {
+
+            var customerNameParts = [];
+            var emailList = [];
+            var fallbackCustomerValue = '';
+            var extraFields = [];
+            if (Array.isArray(customer.praivateData)) {
+
+                for (var pIdx = 0; pIdx < customer.praivateData.length; pIdx++) {
+
+                    var field = customer.praivateData[pIdx];
+                    if (field == null) {
+
+                        continue;
+
+                    }
+                    var fieldValue = '';
+                    var extraFieldValue = '';
+                    if (typeof field.value === 'string' || typeof field.value === 'number') {
+
+                        fieldValue = String(field.value).replace(/\\/g, '').trim();
+                        extraFieldValue = fieldValue;
+
+                    } else if (Array.isArray(field.value)) {
+
+                        fieldValue = field.value.join(' ').replace(/\\/g, '').trim();
+                        var cleanedParts = [];
+                        for (var avIdx = 0; avIdx < field.value.length; avIdx++) {
+
+                            if (field.value[avIdx] != null) {
+
+                                var cleanedVal = String(field.value[avIdx]).replace(/\\/g, '').trim();
+                                if (cleanedVal !== '') {
+
+                                    cleanedParts.push(cleanedVal);
+
+                                }
+
+                            }
+
+                        }
+                        extraFieldValue = cleanedParts.join(', ');
+
+                    }
+                    if (fieldValue === '' && extraFieldValue === '') {
+
+                        continue;
+
+                    }
+                    var isNameField = (field.isName === 'true' || field.isName === true || field.isName === 1 || field.isName === '1');
+                    var isEmailField = (field.isEmail === 'true' || field.isEmail === true || field.isEmail === 1 || field.isEmail === '1');
+                    if (isNameField && fieldValue !== '') {
+
+                        customerNameParts.push(fieldValue);
+
+                    }
+                    if (isEmailField && fieldValue !== '' && emailList.indexOf(fieldValue) === -1) {
+
+                        emailList.push(fieldValue);
+
+                    }
+                    if (fallbackCustomerValue === '' && !isEmailField && fieldValue !== '') {
+
+                        fallbackCustomerValue = fieldValue;
+
+                    }
+                    if (!isNameField && !isEmailField && extraFieldValue !== '') {
+
+                        var extraFieldName = (typeof field.name === 'string') ? field.name.replace(/\\/g, '').trim() : '';
+                        extraFields.push({name: extraFieldName, value: extraFieldValue});
+
+                    }
+
+                }
+
+            }
+
+            var customerCurrency = (typeof customer.currency === 'string' && customer.currency !== '') ? customer.currency : object._currency;
+            var totalAmount = 0;
+            if (calendarData.account.type === 'day') {
+
+                var guestsForCost = (customer.guests != null && typeof customer.guests === 'object' && Array.isArray(customer.guests.guests)) ? customer.guests.guests : [];
+                if (Array.isArray(customer.options) && customer.options.length > 0) {
+
+                    var hasMultipleServices = false;
+                    for (var mIdx = 0; mIdx < customer.options.length; mIdx++) {
+
+                        if (customer.options[mIdx] != null && parseInt(customer.options[mIdx].service) === 1) {
+
+                            hasMultipleServices = true;
+                            break;
+
+                        }
+
+                    }
+                    if (hasMultipleServices === true) {
+
+                        var clonedServices = [];
+                        for (var csIdx = 0; csIdx < customer.options.length; csIdx++) {
+
+                            var clonedService = Object.assign({}, customer.options[csIdx], {selected: 1});
+                            clonedServices.push(clonedService);
+
+                        }
+                        var serviceCostResponse = object.createServicesPanel(document.createElement('div'), clonedServices, 'options', guestsForCost, guestsForCost.length > 0 ? 1 : 0, [], customerCurrency, true);
+                        if (serviceCostResponse != null && !isNaN(parseInt(serviceCostResponse.totalCost))) {
+
+                            totalAmount += parseInt(serviceCostResponse.totalCost);
+
+                        }
+
+                    } else {
+
+                        for (var optIdx = 0; optIdx < customer.options.length; optIdx++) {
+
+                            var optItem = customer.options[optIdx];
+                            if (optItem != null && parseInt(optItem.selected) === 1 && !isNaN(parseInt(optItem.cost))) {
+
+                                totalAmount += parseInt(optItem.cost);
+
+                            }
+
+                        }
+
+                    }
+
+                }
+                if (customer.scheduleCost != null && !isNaN(parseInt(customer.scheduleCost))) {
+
+                    totalAmount += parseInt(customer.scheduleCost);
+
+                }
+                if (customer.courseCost != null && !isNaN(parseInt(customer.courseCost))) {
+
+                    totalAmount += parseInt(customer.courseCost);
+
+                }
+                var totalGuestAmount = object._servicesControl.getSelectedGuestTotalAmount(guestsForCost);
+                if (totalGuestAmount != null && !isNaN(parseInt(totalGuestAmount.totalAmount))) {
+
+                    totalAmount += parseInt(totalGuestAmount.totalAmount);
+
+                }
+                if (customer.coupon != null && customer.coupon.key != null) {
+
+                    totalAmount = object.getDiscountCostByCoupon(customer.coupon, totalAmount);
+
+                }
+                if (Array.isArray(customer.taxes)) {
+
+                    for (var tIdx = 0; tIdx < customer.taxes.length; tIdx++) {
+
+                        var taxItem = customer.taxes[tIdx];
+                        if (taxItem == null || taxItem.type == null) {
+
+                            continue;
+
+                        }
+                        if ((taxItem.type == 'tax' && taxItem.tax == 'tax_exclusive') || taxItem.type == 'surcharge') {
+
+                            totalAmount += parseInt(taxItem.taxValue) || 0;
+
+                        }
+
+                    }
+
+                }
+
+            } else if (customer.accommodationDetails != null && customer.accommodationDetails.totalCost != null) {
+
+                totalAmount = parseInt(customer.accommodationDetails.totalCost) || 0;
+
+            }
+
+            var payId = (typeof customer.payId === 'string') ? customer.payId.trim() : '';
+            var payName = (typeof customer.payName === 'string') ? customer.payName.trim() : '';
+            var payMode = (typeof customer.payMode === 'string') ? customer.payMode.trim() : '';
+            var payIdLower = payId.toLowerCase();
+            var payModeLower = payMode.toLowerCase();
+            var isOnlinePayment = (payIdLower !== '' && payIdLower !== 'locally') || (payModeLower !== '' && payModeLower !== 'locally');
+
+            var guestItems = [];
+            var hotelOptionItems = [];
+            if (calendarData.account.type === 'day') {
+
+                var dayGuests = (customer.guests != null && typeof customer.guests === 'object' && Array.isArray(customer.guests.guests)) ? customer.guests.guests : [];
+                for (var dgIdx = 0; dgIdx < dayGuests.length; dgIdx++) {
+
+                    var gObj = dayGuests[dgIdx];
+                    if (gObj == null) {
+
+                        continue;
+
+                    }
+                    var gJson = gObj.json;
+                    if (typeof gJson === 'string') {
+
+                        try {
+
+                            gJson = JSON.parse(gJson);
+
+                        } catch (gErr) {
+
+                            gJson = null;
+
+                        }
+
+                    }
+                    if (!Array.isArray(gJson) || gJson.length === 0) {
+
+                        continue;
+
+                    }
+                    var selOpt = null;
+                    var dayExplicitUnselected = false;
+                    var parsedDayIdx = (gObj.index != null && !isNaN(parseInt(gObj.index, 10))) ? parseInt(gObj.index, 10) : -1;
+                    if (parsedDayIdx >= 0 && parsedDayIdx < gJson.length && gJson[parsedDayIdx] != null) {
+
+                        var candidateOpt = gJson[parsedDayIdx];
+                        if (isUnselectedPlaceholder(candidateOpt, parsedDayIdx, true)) {
+
+                            dayExplicitUnselected = true;
+
+                        } else if (parseInt(candidateOpt.selected) === 1 || parseInt(candidateOpt.number) > 0 || parsedDayIdx > 0) {
+
+                            selOpt = candidateOpt;
+
+                        }
+
+                    }
+                    if (selOpt == null && !dayExplicitUnselected) {
+
+                        for (var gjIdx = 0; gjIdx < gJson.length; gjIdx++) {
+
+                            if (gJson[gjIdx] != null && parseInt(gJson[gjIdx].selected) === 1) {
+
+                                if (!isUnselectedPlaceholder(gJson[gjIdx], gjIdx, true)) {
+
+                                    selOpt = gJson[gjIdx];
+
+                                }
+                                break;
+
+                            }
+
+                        }
+
+                    }
+                    if (selOpt != null && selOpt.name != null) {
+
+                        var selOptVal = String(selOpt.name).replace(/\\/g, '').trim();
+                        if (selOptVal !== '') {
+
+                            var gLabel = (typeof gObj.name === 'string') ? gObj.name.replace(/\\/g, '').trim() : '';
+                            guestItems.push({name: gLabel, value: selOptVal});
+
+                        }
+
+                    }
+
+                }
+
+            } else if (customer.accommodationDetails != null) {
+
+                var accDetails = customer.accommodationDetails;
+                var rooms = Array.isArray(accDetails.rooms) ? accDetails.rooms : [];
+                var guestAggOrder = [];
+                var guestAggMap = {};
+                var optionSeenMap = {};
+
+                for (var rmIdx = 0; rmIdx < rooms.length; rmIdx++) {
+
+                    var roomObj = rooms[rmIdx];
+                    if (roomObj == null) {
+
+                        continue;
+
+                    }
+                    if (roomObj.guestsList != null && typeof roomObj.guestsList === 'object') {
+
+                        for (var glKey in roomObj.guestsList) {
+
+                            var glItem = roomObj.guestsList[glKey];
+                            if (glItem == null) {
+
+                                continue;
+
+                            }
+                            var glJson = glItem.json;
+                            if (typeof glJson === 'string') {
+
+                                try {
+
+                                    glJson = JSON.parse(glJson);
+
+                                } catch (glErr) {
+
+                                    glJson = null;
+
+                                }
+
+                            }
+                            var glSelected = null;
+                            var glExplicitUnselected = false;
+                            if (Array.isArray(glJson)) {
+
+                                for (var glOptIdx = 0; glOptIdx < glJson.length; glOptIdx++) {
+
+                                    if (glJson[glOptIdx] != null && parseInt(glJson[glOptIdx].selected) === 1) {
+
+                                        if (isUnselectedPlaceholder(glJson[glOptIdx], glOptIdx, true)) {
+
+                                            glExplicitUnselected = true;
+
+                                        } else {
+
+                                            glSelected = glJson[glOptIdx];
+
+                                        }
+                                        break;
+
+                                    }
+
+                                }
+
+                            }
+                            if (glSelected == null && !glExplicitUnselected && roomObj.guests != null && roomObj.guests[glKey] != null) {
+
+                                var glFallback = roomObj.guests[glKey];
+                                var glFbIdx = (glFallback.index != null && !isNaN(parseInt(glFallback.index, 10))) ? parseInt(glFallback.index, 10) : -1;
+                                if (!isUnselectedPlaceholder(glFallback, glFbIdx, true) && String(glFallback.name || '').replace(/\\/g, '').trim().toUpperCase() !== 'SELECT') {
+
+                                    glSelected = glFallback;
+
+                                }
+
+                            }
+                            if (glSelected != null && glSelected.name != null) {
+
+                                var glName = (typeof glItem.name === 'string') ? glItem.name.replace(/\\/g, '').trim() : '';
+                                var glVal = String(glSelected.name).replace(/\\/g, '').trim();
+                                var glNum = parseInt(glSelected.number) || 0;
+                                if (glVal !== '') {
+
+                                    if (guestAggMap[glKey] == null) {
+
+                                        guestAggOrder.push(glKey);
+                                        guestAggMap[glKey] = {name: glName, value: glVal, totalNum: glNum, count: 1};
+
+                                    } else {
+
+                                        guestAggMap[glKey].totalNum += glNum;
+                                        guestAggMap[glKey].count += 1;
+
+                                    }
+
+                                }
+
+                            }
+
+                        }
+
+                    }
+                    if (roomObj.optionsList != null && typeof roomObj.optionsList === 'object') {
+
+                        for (var olKey in roomObj.optionsList) {
+
+                            var olItem = roomObj.optionsList[olKey];
+                            if (olItem == null) {
+
+                                continue;
+
+                            }
+                            var olJson = olItem.json;
+                            if (typeof olJson === 'string') {
+
+                                try {
+
+                                    olJson = JSON.parse(olJson);
+
+                                } catch (olErr) {
+
+                                    olJson = null;
+
+                                }
+
+                            }
+                            var olSelected = null;
+                            var olExplicitUnselected = false;
+                            if (Array.isArray(olJson)) {
+
+                                for (var olOptIdx = 0; olOptIdx < olJson.length; olOptIdx++) {
+
+                                    if (olJson[olOptIdx] != null && parseInt(olJson[olOptIdx].selected) === 1) {
+
+                                        if (isUnselectedPlaceholder(olJson[olOptIdx], olOptIdx, false)) {
+
+                                            olExplicitUnselected = true;
+
+                                        } else {
+
+                                            olSelected = olJson[olOptIdx];
+
+                                        }
+                                        break;
+
+                                    }
+
+                                }
+
+                            }
+                            if (olSelected == null && !olExplicitUnselected && roomObj.options != null && roomObj.options[olKey] != null) {
+
+                                var olFallback = roomObj.options[olKey];
+                                var olFbIdx = (olFallback.index != null && !isNaN(parseInt(olFallback.index, 10))) ? parseInt(olFallback.index, 10) : -1;
+                                if (olFbIdx !== 0 && !isUnselectedPlaceholder(olFallback, olFbIdx, false) && String(olFallback.name || '').replace(/\\/g, '').trim().toUpperCase() !== 'SELECT') {
+
+                                    olSelected = olFallback;
+
+                                }
+
+                            }
+                            if (olSelected != null && olSelected.name != null) {
+
+                                var olName = (typeof olItem.name === 'string') ? olItem.name.replace(/\\/g, '').trim() : '';
+                                var olVal = String(olSelected.name).replace(/\\/g, '').trim();
+                                if (olVal !== '') {
+
+                                    var dedupeKey = olName + '::' + olVal;
+                                    if (!optionSeenMap[dedupeKey]) {
+
+                                        optionSeenMap[dedupeKey] = true;
+                                        hotelOptionItems.push({name: olName, value: olVal});
+
+                                    }
+
+                                }
+
+                            }
+
+                        }
+
+                    }
+
+                }
+
+                for (var gaIdx = 0; gaIdx < guestAggOrder.length; gaIdx++) {
+
+                    var gaEntry = guestAggMap[guestAggOrder[gaIdx]];
+                    var gaDisplayVal = (gaEntry.count > 1 && gaEntry.totalNum > 0) ? String(gaEntry.totalNum) : gaEntry.value;
+                    guestItems.push({name: gaEntry.name, value: gaDisplayVal});
+
+                }
+                if (guestItems.length === 0) {
+
+                    var totalAdult = parseInt(accDetails.adult) || 0;
+                    var totalChild = parseInt(accDetails.children) || 0;
+                    if (totalAdult > 0) {
+
+                        guestItems.push({name: object._i18n.get('Adult'), value: String(totalAdult)});
+
+                    }
+                    if (totalChild > 0) {
+
+                        guestItems.push({name: object._i18n.get('Child'), value: String(totalChild)});
+
+                    }
+
+                }
+
+            }
+
+            return {
+                customerNameParts: customerNameParts,
+                emailList: emailList,
+                fallbackCustomerValue: fallbackCustomerValue,
+                extraFields: extraFields,
+                guestItems: guestItems,
+                hotelOptionItems: hotelOptionItems,
+                customerCurrency: customerCurrency,
+                totalAmount: totalAmount,
+                payId: payId,
+                payName: payName,
+                payMode: payMode,
+                isOnlinePayment: isOnlinePayment
+            };
+
+        };
+
+        if (isListDisplay === true) {
+
+            if (calendarData.account.type === 'day') {
+
+                if (Array.isArray(reservationList)) {
+
+                    for (var preIdx = 0; preIdx < reservationList.length; preIdx++) {
+
+                        var preCustomer = reservationList[preIdx];
+                        if (preCustomer == null) {
+
+                            continue;
+
+                        }
+                        var dayMeta = computeCustomerListMeta(preCustomer);
+                        precomputedRowMeta[preIdx] = dayMeta;
+                        if (dayMeta.totalAmount > 0 || dayMeta.isOnlinePayment) {
+
+                            showAmountCol = true;
+
+                        }
+                        if (dayMeta.extraFields.length > 0) {
+
+                            showFieldsCol = true;
+
+                        }
+                        if (dayMeta.guestItems.length > 0) {
+
+                            hasAnyGuestItems = true;
+
+                        }
+
+                    }
+
+                }
+
+            } else if (reservationList != null && reservationList[calendarKey] != null) {
+
+                var preHotelMonth = parseInt(calendarKey.substr(4, 2));
+                var preHotelDay = parseInt(calendarKey.substr(6, 2));
+                var preHotelYear = parseInt(calendarKey.substr(0, 4));
+                for (var preHotelKey in reservationList[calendarKey]) {
+
+                    var preHotelCustomer = reservationList[calendarKey][preHotelKey];
+                    if (preHotelCustomer != null && preHotelCustomer.accommodationDetails != null && preHotelCustomer.accommodationDetails.checkInSchedule != null) {
+
+                        var preCheckIn = preHotelCustomer.accommodationDetails.checkInSchedule;
+                        if (parseInt(preCheckIn.month) === preHotelMonth && parseInt(preCheckIn.day) === preHotelDay && parseInt(preCheckIn.year) === preHotelYear) {
+
+                            var hotelMeta = computeCustomerListMeta(preHotelCustomer);
+                            precomputedRowMeta[preHotelKey] = hotelMeta;
+                            if (hotelMeta.totalAmount > 0 || hotelMeta.isOnlinePayment) {
+
+                                showAmountCol = true;
+
+                            }
+                            if (hotelMeta.extraFields.length > 0) {
+
+                                showFieldsCol = true;
+
+                            }
+                            if (hotelMeta.guestItems.length > 0) {
+
+                                hasAnyGuestItems = true;
+
+                            }
+                            if (hotelMeta.hotelOptionItems.length > 0) {
+
+                                hasAnyHotelOptions = true;
+
+                            }
+
+                        }
+
+                    }
+
+                }
+
+            }
+
+            showGuestsCol = (parseInt(calendarData.account.guestsBool) === 1 || hasAnyGuestItems === true);
+            showOptionsCol = (calendarData.account.type !== 'day' && hasAnyHotelOptions === true);
             
+            table.setAttribute("class", "wp-list-table widefat fixed striped bookedCustomersSearchTable");
+            var listThead = document.createElement("thead");
+            var listHeadRow = document.createElement("tr");
+            var listColumns = [
+                {label: object._i18n.get('ID'), cls: 'col-id'}
+            ];
+            if (calendarData.account.type === 'day') {
+                
+                listColumns.push({label: object._i18n.get('Time'), cls: 'col-time'});
+                
+            }
+            if (showStayCol === true) {
+
+                listColumns.push({label: object._i18n.get('Date'), cls: 'col-stay'});
+
+            }
+            if (showServiceCol === true) {
+
+                listColumns.push({label: object._i18n.get('Service'), cls: 'col-service'});
+
+            }
+            if (showOptionsCol === true) {
+
+                listColumns.push({label: object._i18n.get('Options'), cls: 'col-options'});
+
+            }
+            if (showGuestsCol === true) {
+
+                listColumns.push({label: object._i18n.get('Guests'), cls: 'col-guests'});
+
+            }
+            listColumns.push({label: object._i18n.get('Customer'), cls: 'col-customer'});
+            if (showFieldsCol === true) {
+
+                listColumns.push({label: object._i18n.get('Form Fields'), cls: 'col-fields'});
+
+            }
+            if (showAmountCol === true) {
+
+                listColumns.push({label: object._i18n.get('Amount') + ' / ' + object._i18n.get('Payment'), cls: 'col-amount'});
+
+            }
+            listColumns.push({label: object._i18n.get('Status'), cls: 'col-status'});
+            
+            for (var colIndex = 0; colIndex < listColumns.length; colIndex++) {
+                
+                var headTh = document.createElement("th");
+                headTh.className = listColumns[colIndex].cls;
+                headTh.textContent = listColumns[colIndex].label;
+                listHeadRow.appendChild(headTh);
+                
+            }
+            listThead.appendChild(listHeadRow);
+            table.appendChild(listThead);
+            listTableBody = document.createElement("tbody");
+            table.appendChild(listTableBody);
+            reservation_usersPanel.appendChild(table);
+            
+        } else {
+            
+            table.setAttribute("class", "wp-list-table widefat fixed striped");
+            reservation_usersPanel.appendChild(table);
+            
+        }
+        
+        var createRow = function(key, customer, tableBody, accountKey, calendarData, reservationList) {
+            
+            var rowMeta = (precomputedRowMeta[key] != null) ? precomputedRowMeta[key] : computeCustomerListMeta(customer);
             var tr = document.createElement("tr");
+            tr.className = "bookedCustomersSearchRow";
             tr.setAttribute("valign", "top");
             tr.setAttribute("data-key", key);
-            table.appendChild(tr);
+            tableBody.appendChild(tr);
+            
+            var tdId = document.createElement("td");
+            tdId.className = "bookedCustomersBookingId";
+            tdId.textContent = '#' + customer.key;
+            tr.appendChild(tdId);
             
             if (calendarData.account.type === 'day') {
                 
-                var th = document.createElement("th");
-                th.setAttribute("scope", "row");
-                th.textContent = object._calendar.getPrintTime(customer.date.hour, customer.date.min);
-                tr.appendChild(th);
+                var tdTime = document.createElement("td");
+                tdTime.textContent = (customer.date != null) ? object._calendar.getPrintTime(customer.date.hour, customer.date.min) : '';
+                tr.appendChild(tdTime);
                 
             }
             
-            var bookingId = document.createElement('div');
-            bookingId.textContent = customer.key;
-            var bookingIdTd = document.createElement("td");
-            bookingIdTd.setAttribute("scope", "row");
-            bookingIdTd.appendChild(bookingId);
-            tr.appendChild(bookingIdTd);
-            
-            var status = document.createElement("div");
-            status.setAttribute("data-key", key);
-            status.textContent = object._i18n.get(customer.status.toLowerCase());
-            var statusClassName = "pendingLabel";
-            if (customer.status.toLowerCase() == "approved") {
-                
-                statusClassName = "approvedLabel";
-                
-            } else if (customer.status.toLowerCase() == "canceled") {
-                
-                statusClassName = "canceledLabel";
-                
-            }
-            status.classList.add(statusClassName);
-            
-            var td = document.createElement("td");
-            td.setAttribute("scope", "row");
-            td.appendChild(status);
-            tr.appendChild(td);
-            
-            (function(formData, praivateData, callback) {
-                
-                var sort = [];
-                for (var i = 0; i < formData.length; i++) {
-                    
-                    if (formData[i].active != 'true') {
-                        
-                        continue;
-                        
+            if (showStayCol === true) {
+
+                var tdStay = document.createElement("td");
+                tdStay.className = "col-stay";
+                var stayPrimaryText = '-';
+                var staySubText = '';
+                if (typeof customer.courseName === 'string' && customer.courseName.trim() !== '') {
+
+                    stayPrimaryText = customer.courseName.trim();
+
+                } else if (customer.accommodationDetails != null) {
+
+                    var hotelParts = [];
+                    var nightsCount = parseInt(customer.accommodationDetails.nights) || 0;
+                    if (nightsCount > 0) {
+
+                        hotelParts.push(nightsCount + ' ' + object._i18n.get(nightsCount === 1 ? 'night' : 'nights'));
+
                     }
+                    var roomsCount = Array.isArray(customer.accommodationDetails.rooms) ? customer.accommodationDetails.rooms.length : 0;
+                    if (roomsCount > 0) {
+
+                        hotelParts.push(roomsCount + ' ' + object._i18n.get(roomsCount === 1 ? 'room' : 'rooms'));
+
+                    }
+                    stayPrimaryText = hotelParts.length > 0 ? hotelParts.join(' / ') : '-';
+
+                }
+                if (customer.date != null && customer.date.checkIn_month != null && customer.date.checkOut_month != null) {
+
+                    var checkInLabel = object._calendar.formatBookingDate(customer.date.checkIn_month, customer.date.checkIn_day, customer.date.checkIn_year, null, null, null, customer.date.checkIn_week, 'text');
+                    var checkOutLabel = object._calendar.formatBookingDate(customer.date.checkOut_month, customer.date.checkOut_day, customer.date.checkOut_year, null, null, null, customer.date.checkOut_week, 'text');
+                    staySubText = checkInLabel + ' - ' + checkOutLabel;
+
+                }
+                var stayPrimaryDiv = document.createElement("div");
+                stayPrimaryDiv.className = "bookedCustomersSearchPrimaryText";
+                stayPrimaryDiv.textContent = stayPrimaryText;
+                tdStay.appendChild(stayPrimaryDiv);
+                if (staySubText !== '') {
+
+                    var staySubDiv = document.createElement("div");
+                    staySubDiv.className = "bookedCustomersSearchSubText";
+                    staySubDiv.textContent = staySubText;
+                    tdStay.appendChild(staySubDiv);
+
+                }
+                tr.appendChild(tdStay);
+
+            }
+
+            if (showServiceCol === true) {
+
+                var tdService = document.createElement("td");
+                tdService.className = "col-service";
+                var servicePrimaryText = '';
+                var serviceSubText = '';
+                var serviceNames = [];
+                var selectedSubOptionNames = [];
+                if (Array.isArray(customer.options) && customer.options.length > 0) {
                     
-                    if (praivateData != null) {
+                    for (var sIdx = 0; sIdx < customer.options.length; sIdx++) {
                         
-                        for (var ii = 0; ii < praivateData.length; ii++) {
-                        
-                            if (formData[i].id == praivateData[ii].id) {
+                        var serviceItem = customer.options[sIdx];
+                        if (serviceItem == null) {
+                            
+                            continue;
+                            
+                        }
+                        if (typeof serviceItem.name === 'string' && serviceItem.name.trim() !== '') {
+                            
+                            if (parseInt(serviceItem.service) === 1 || customer.courseName == null || customer.courseName === '') {
                                 
-                                sort[i] = praivateData[ii];
-                                break;
+                                serviceNames.push(serviceItem.name.trim());
+                                
+                            } else if (parseInt(serviceItem.selected) === 1) {
+                                
+                                selectedSubOptionNames.push(serviceItem.name.trim());
+                                
+                            }
+                            
+                        }
+                        if (Array.isArray(serviceItem.options)) {
+                            
+                            for (var oIdx = 0; oIdx < serviceItem.options.length; oIdx++) {
+                                
+                                var subOpt = serviceItem.options[oIdx];
+                                if (subOpt != null && parseInt(subOpt.selected) === 1 && typeof subOpt.name === 'string' && subOpt.name.trim() !== '') {
+                                    
+                                    selectedSubOptionNames.push(subOpt.name.trim());
+                                    
+                                }
                                 
                             }
                             
                         }
                         
-                        if (sort[i] == null) {
-                            
-                            sort[i] = formData[i];
-                            
-                        }
-                        
-                    } else {
-                        
-                        break;
-                        
                     }
                     
                 }
-                
-                callback(sort);
-                
-            })(object._formData, customer.praivateData, function(praivateData) {
-                
-                object._console.log(praivateData);
-                for (var i = 0; i < 5; i++) {
+                if (typeof customer.courseName === 'string' && customer.courseName.trim() !== '') {
                     
-                    if (praivateData[i] != null) {
-                        
-                        if (typeof praivateData[i].value == "string") {
-                            
-                            praivateData[i].value = praivateData[i].value.replace(/\\/g, "");
-                            
-                        }
-                        
-                        var td = document.createElement("td");
-                        td.textContent = praivateData[i].value;
-                        tr.appendChild(td);
-                        
-                    }
+                    servicePrimaryText = customer.courseName.trim();
+                    
+                } else if (serviceNames.length > 0) {
+                    
+                    servicePrimaryText = serviceNames.join(', ');
+                    
+                } else if (typeof customer.scheduleTitle === 'string' && customer.scheduleTitle.trim() !== '') {
+                    
+                    servicePrimaryText = customer.scheduleTitle.trim();
+                    
+                } else {
+                    
+                    servicePrimaryText = '-';
                     
                 }
-                
-            });
+                if (selectedSubOptionNames.length > 0) {
+                    
+                    serviceSubText = selectedSubOptionNames.join(', ');
+                    
+                }
+                var servicePrimaryDiv = document.createElement("div");
+                servicePrimaryDiv.className = "bookedCustomersSearchPrimaryText";
+                servicePrimaryDiv.textContent = servicePrimaryText;
+                tdService.appendChild(servicePrimaryDiv);
+                if (serviceSubText !== '') {
+                    
+                    var serviceSubDiv = document.createElement("div");
+                    serviceSubDiv.className = "bookedCustomersSearchSubText";
+                    serviceSubDiv.textContent = serviceSubText;
+                    tdService.appendChild(serviceSubDiv);
+                    
+                }
+                tr.appendChild(tdService);
+
+            }
+
+            if (showOptionsCol === true) {
+
+                var tdOptions = document.createElement("td");
+                tdOptions.className = "col-options";
+                if (rowMeta.hotelOptionItems.length > 0) {
+
+                    appendCompactMetaList(tdOptions, rowMeta.hotelOptionItems, 2, 'bookedCustomersHotelOptionsList');
+
+                } else {
+
+                    var emptyOptionDiv = document.createElement("div");
+                    emptyOptionDiv.className = "bookedCustomersSearchSubText";
+                    emptyOptionDiv.textContent = '-';
+                    tdOptions.appendChild(emptyOptionDiv);
+
+                }
+                tr.appendChild(tdOptions);
+
+            }
+
+            if (showGuestsCol === true) {
+
+                var tdGuests = document.createElement("td");
+                tdGuests.className = "col-guests";
+                if (rowMeta.guestItems.length > 0) {
+
+                    appendCompactMetaList(tdGuests, rowMeta.guestItems, 2, 'bookedCustomersGuestsList');
+
+                } else {
+
+                    var emptyGuestDiv = document.createElement("div");
+                    emptyGuestDiv.className = "bookedCustomersSearchSubText";
+                    emptyGuestDiv.textContent = '-';
+                    tdGuests.appendChild(emptyGuestDiv);
+
+                }
+                tr.appendChild(tdGuests);
+
+            }
             
-            var statusClick = false;
-            if (customer.status != "canceled") {
+            var customerNameParts = rowMeta.customerNameParts;
+            var emailList = rowMeta.emailList.slice();
+            var fallbackCustomerValue = rowMeta.fallbackCustomerValue;
+            if (customer.emails != null) {
                 
-                status.onclick = function(){
+                var extraEmails = null;
+                if (Array.isArray(customer.emails)) {
                     
-                    var key = parseInt(this.getAttribute("data-key"));
-                    object._console.log(key);
-                    object._console.log(reservationList[key]);
-                    statusClick = true;
+                    extraEmails = customer.emails;
                     
-                    object._console.log(object._emailEnableList);
-                    object._console.log("enable = " + Boolean(parseInt(object._emailEnableList.new_booking_notification.enable)));
+                } else if (typeof customer.emails === 'string' && customer.emails.trim() !== '') {
                     
-                    object.changeStatus(accountKey, reservationList[key], statusClick, true, function(response){
+                    try {
                         
-                        object._console.log(response);
-                        if(response.statusClick != null){
+                        var parsedEmails = JSON.parse(customer.emails);
+                        if (Array.isArray(parsedEmails)) {
                             
-                            statusClick = response.statusClick;
-                            
-                        }else{
-                            
-                            callback(response);
+                            extraEmails = parsedEmails;
                             
                         }
-                        //callback
                         
-                    });
+                    } catch (parseError) {
+                        
+                        object._console.log(parseError);
+                        extraEmails = null;
+                        
+                    }
                     
-                };
+                }
+                if (Array.isArray(extraEmails)) {
+                    
+                    for (var eIdx = 0; eIdx < extraEmails.length; eIdx++) {
+                        
+                        if (typeof extraEmails[eIdx] === 'string' && extraEmails[eIdx].trim() !== '' && emailList.indexOf(extraEmails[eIdx].trim()) === -1) {
+                            
+                            emailList.push(extraEmails[eIdx].trim());
+                            
+                        }
+                        
+                    }
+                    
+                }
                 
             }
             
-            tr.onclick = function(){
+            var tdCustomer = document.createElement("td");
+            tdCustomer.className = "col-customer";
+            var customerNameDiv = document.createElement("div");
+            customerNameDiv.className = "bookedCustomersSearchPrimaryText";
+            customerNameDiv.textContent = customerNameParts.join(' ') || customer.user_login || fallbackCustomerValue || '-';
+            tdCustomer.appendChild(customerNameDiv);
+            if (emailList.length > 0) {
                 
-                if(statusClick == false){
+                var customerEmailDiv = document.createElement("div");
+                customerEmailDiv.className = "bookedCustomersSearchSubText";
+                customerEmailDiv.textContent = emailList.join(', ');
+                tdCustomer.appendChild(customerEmailDiv);
+                
+            }
+            tr.appendChild(tdCustomer);
+
+            if (showFieldsCol === true) {
+
+                var tdFields = document.createElement("td");
+                tdFields.className = "col-fields";
+                var extraFields = rowMeta.extraFields;
+                if (extraFields.length > 0) {
+
+                    appendCompactMetaList(tdFields, extraFields, 2, '', true);
+
+                } else {
+
+                    var emptyFieldDiv = document.createElement("div");
+                    emptyFieldDiv.className = "bookedCustomersSearchSubText";
+                    emptyFieldDiv.textContent = '-';
+                    tdFields.appendChild(emptyFieldDiv);
+
+                }
+                tr.appendChild(tdFields);
+
+            }
+            
+            if (showAmountCol === true) {
+
+                var customerCurrency = rowMeta.customerCurrency;
+                var totalAmount = rowMeta.totalAmount;
+                var payId = rowMeta.payId;
+                var payName = rowMeta.payName;
+                var payMode = rowMeta.payMode;
+                var paymentMethodText = '';
+                if (totalAmount === 0 && !rowMeta.isOnlinePayment) {
+
+                    paymentMethodText = '';
+
+                } else if (payId === 'stripe') {
                     
-                    var key = parseInt(this.getAttribute("data-key"));
-                    object._console.log(key);
-                    object._console.log(reservationList[key]);
-                    object.setSelectedKey(key);
-                    object.resetVisitorServices();
-                    object.showUserInfo(key, calendarData, reservationList[key], true, accountKey, function(response){
+                    paymentMethodText = object._i18n.get('Pay with Stripe');
+                    
+                } else if (payId === 'stripe_konbini') {
+                    
+                    paymentMethodText = object._i18n.get('Pay at Convenience Store');
+                    
+                } else if (payId === 'stripe_paypay') {
+                    
+                    paymentMethodText = object._i18n.get('Pay with %s', ['PayPay']);
+                    
+                } else if (payId === 'paypal') {
+                    
+                    paymentMethodText = object._i18n.get('Pay with PayPal');
+                    
+                } else if (payName !== '' && payMode.toLowerCase() !== 'locally' && payId.toLowerCase() !== 'locally') {
+                    
+                    paymentMethodText = payName;
+                    
+                } else if (payMode !== '' && payMode.toLowerCase() !== 'locally') {
+                    
+                    paymentMethodText = payMode;
+                    
+                } else {
+
+                    paymentMethodText = object._i18n.get('Local Payment');
+
+                }
+                
+                var tdAmount = document.createElement("td");
+                tdAmount.className = "col-amount";
+                var amountDiv = document.createElement("div");
+                amountDiv.className = "bookedCustomersSearchPrimaryText";
+                amountDiv.textContent = object._format.formatCost(totalAmount, customerCurrency);
+                tdAmount.appendChild(amountDiv);
+                if (paymentMethodText !== '') {
+                    
+                    var payDiv = document.createElement("div");
+                    payDiv.className = "bookedCustomersSearchSubText";
+                    payDiv.textContent = paymentMethodText;
+                    tdAmount.appendChild(payDiv);
+                    
+                }
+                tr.appendChild(tdAmount);
+
+            }
+            
+            var statusKey = (customer.status || '').toLowerCase();
+            var statusBadge = document.createElement("span");
+            statusBadge.setAttribute("data-key", key);
+            statusBadge.className = "bookedCustomersStatusBadge status-" + statusKey + (statusKey !== "canceled" ? " is-clickable" : "");
+            if (statusKey === "approved") {
+                
+                statusBadge.textContent = object._i18n.get("Approved");
+                
+            } else if (statusKey === "pending") {
+                
+                statusBadge.textContent = object._i18n.get("Pending");
+                
+            } else if (statusKey === "canceled") {
+                
+                statusBadge.textContent = object._i18n.get("Canceled");
+                
+            } else {
+                
+                statusBadge.textContent = customer.status || "";
+                
+            }
+            var tdStatus = document.createElement("td");
+            tdStatus.appendChild(statusBadge);
+            tr.appendChild(tdStatus);
+            
+            var statusClick = false;
+            if (statusKey !== "canceled") {
+                
+                statusBadge.onclick = function(e) {
+                    
+                    if (e && typeof e.stopPropagation === 'function') {
+                        
+                        e.stopPropagation();
+                        
+                    }
+                    var rowKey = parseInt(this.getAttribute("data-key"));
+                    object._console.log(rowKey);
+                    object._console.log(reservationList[rowKey]);
+                    statusClick = true;
+                    
+                    object.changeStatus(accountKey, reservationList[rowKey], statusClick, true, function(response) {
                         
                         object._console.log(response);
-                        if (response.status == "returnButton") {
+                        if (response.statusClick != null) {
                             
-                            object.reservation_users(reservation_usersPanel, response.month, response.day, response.year, calendarData, accountKey, callback);
-                            
-                        } else if (response.status == "closedCustomersPanel") {
-                            
-                            object.changeDisplayFormatTab(reservation_usersPanel, month, day, year, calendarData, accountKey, callback);
+                            statusClick = response.statusClick;
                             
                         } else {
                             
@@ -1793,6 +2865,44 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                         }
                         
                     });
+                    
+                };
+                
+            }
+            
+            var openCustomerDetail = function(rowKey) {
+                
+                object._console.log(rowKey);
+                object._console.log(reservationList[rowKey]);
+                object.setSelectedKey(rowKey);
+                object.resetVisitorServices();
+                object.showUserInfo(rowKey, calendarData, reservationList[rowKey], true, accountKey, function(response) {
+                    
+                    object._console.log(response);
+                    if (response.status == "returnButton") {
+                        
+                        object.reservation_users(reservation_usersPanel, response.month, response.day, response.year, calendarData, accountKey, callback);
+                        
+                    } else if (response.status == "closedCustomersPanel") {
+                        
+                        object.changeDisplayFormatTab(reservation_usersPanel, month, day, year, calendarData, accountKey, callback);
+                        
+                    } else {
+                        
+                        callback(response);
+                        
+                    }
+                    
+                });
+                
+            };
+            
+            tr.onclick = function() {
+                
+                if (statusClick == false) {
+                    
+                    var rowKey = parseInt(this.getAttribute("data-key"));
+                    openCustomerDetail(rowKey);
                     
                 }
                 
@@ -1812,7 +2922,7 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                     
                         let customer = reservationList[i];
                         object._console.log(customer);
-                        let tr = createRow(i, customer, table, accountKey, calendarData, reservationList);
+                        createRow(i, customer, listTableBody, accountKey, calendarData, reservationList);
                         
                     }
                     
@@ -1842,142 +2952,212 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                         
                     }
                     
-                    const addEmptyTimeSlots = function() {
+                    const intervalsOverlap = function(a, b) {
                         
-                        let slots = {};
-                        for (var i = 0; i < 1440; i = i + 5) {
-                            
-                            slots[i] = null;
-                            
-                        }
-                        
-                        return slots;
+                        return a.start < b.effectiveEnd && b.start < a.effectiveEnd;
                         
                     };
                     
-                    const addCustomerInTimeSlots = function(start, end, customer, gridCustomers) {
+                    const layoutItems = [];
+                    for (var itemIdx = 0; itemIdx < reservationList.length; itemIdx++) {
                         
-                        if (end > 1440) {
+                        let customer = reservationList[itemIdx];
+                        object._console.log(customer);
+                        let startMinutes = parseInt(customer.date.hour, 10) * 60 + parseInt(customer.date.min, 10);
+                        const serviceDetails = (function(services) {
                             
-                            end = 1440;
-                            
-                        }
-                        
-                        if (start === end) {
-                            
-                            end++;
-                            
-                        }
-                        
-                        const columns = [];
-                        var response = {status: true, columns: null};
-                        for (var i = 0; i < gridCustomers.length; i++) {
-                            
-                            const grid = gridCustomers[i];
-                            for (var key = start; key < end; key = key + 5) {
+                            const details = {time: 0, services: []};
+                            for (var sIdx = 0; sIdx < services.length; sIdx++) {
                                 
-                                if (grid[key] !== null) {
+                                const service = services[sIdx];
+                                details.services.push(service.name);
+                                details.time += parseInt(service.time, 10);
+                                const optionDetails = (function(options) {
                                     
-                                    response.status = false;
-                                    columns.push(i);
+                                    const optDetails = {time: 0, options: []};
+                                    for (var oIdx = 0; oIdx < options.length; oIdx++) {
+                                        
+                                        if (parseInt(options[oIdx].selected, 10) === 1) {
+                                            
+                                            optDetails.options.push(options[oIdx].name);
+                                            optDetails.time += parseInt(options[oIdx].time, 10);
+                                            
+                                        }
+                                        
+                                    }
+                                    return optDetails;
+                                    
+                                })(service.options);
+                                
+                                if (optionDetails.options.length > 0) {
+                                    
+                                    details.services.push(optionDetails.options.join(', '));
+                                    
+                                }
+                                
+                                details.time += optionDetails.time;
+                                
+                            }
+                            
+                            return details;
+                            
+                        })(customer.options);
+                        
+                        const serviceTime = serviceDetails.time;
+                        let effectiveEnd = (serviceTime === 0) ? Math.min(1440, startMinutes + 30) : Math.min(1440, startMinutes + serviceTime);
+                        if (effectiveEnd <= startMinutes) {
+                            
+                            effectiveEnd = Math.min(1440, startMinutes + 1);
+                            
+                        }
+                        
+                        layoutItems.push({
+                            index: itemIdx,
+                            customer: customer,
+                            serviceDetails: serviceDetails,
+                            serviceTime: serviceTime,
+                            start: startMinutes,
+                            effectiveEnd: effectiveEnd,
+                            col: 0,
+                            colSpan: 1,
+                            clusterCols: 1
+                        });
+                        
+                    }
+                    
+                    const visited = [];
+                    for (var vIdx = 0; vIdx < layoutItems.length; vIdx++) {
+                        
+                        visited.push(false);
+                        
+                    }
+                    
+                    let maxClusterCols = 1;
+                    for (var cStart = 0; cStart < layoutItems.length; cStart++) {
+                        
+                        if (visited[cStart] === true) {
+                            
+                            continue;
+                            
+                        }
+                        
+                        const cluster = [];
+                        const queue = [cStart];
+                        visited[cStart] = true;
+                        while (queue.length > 0) {
+                            
+                            const currentIdx = queue.shift();
+                            const currentItem = layoutItems[currentIdx];
+                            cluster.push(currentItem);
+                            for (var neighborIdx = 0; neighborIdx < layoutItems.length; neighborIdx++) {
+                                
+                                if (visited[neighborIdx] === false && intervalsOverlap(currentItem, layoutItems[neighborIdx]) === true) {
+                                    
+                                    visited[neighborIdx] = true;
+                                    queue.push(neighborIdx);
+                                    
+                                }
+                                
+                            }
+                            
+                        }
+                        
+                        cluster.sort(function(a, b) {
+                            
+                            if (a.start !== b.start) {
+                                
+                                return a.start - b.start;
+                                
+                            }
+                            return a.index - b.index;
+                            
+                        });
+                        
+                        const colOccupancy = [];
+                        for (var clIdx = 0; clIdx < cluster.length; clIdx++) {
+                            
+                            const item = cluster[clIdx];
+                            let assignedCol = -1;
+                            for (var colIdx = 0; colIdx < colOccupancy.length; colIdx++) {
+                                
+                                let hasConflict = false;
+                                for (var occIdx = 0; occIdx < colOccupancy[colIdx].length; occIdx++) {
+                                    
+                                    if (intervalsOverlap(item, colOccupancy[colIdx][occIdx]) === true) {
+                                        
+                                        hasConflict = true;
+                                        break;
+                                        
+                                    }
+                                    
+                                }
+                                if (hasConflict === false) {
+                                    
+                                    assignedCol = colIdx;
                                     break;
                                     
                                 }
                                 
                             }
                             
-                        }
-                        
-                        for (var i = 0; i < gridCustomers.length; i++) {
-                            
-                            if (columns.includes(i) === true) {
+                            if (assignedCol === -1) {
                                 
-                                continue;
+                                assignedCol = colOccupancy.length;
+                                colOccupancy.push([]);
                                 
                             }
-                            
-                            for (var key = start; key < end; key = key + 5) {
-                                
-                                response.columns = i;
-                                gridCustomers[i][key] = customer.key;
-                                response.status = true;
-                                
-                            }
-                            
-                            if (response.columns !== null) {
-                                
-                                break;
-                                
-                            }
+                            item.col = assignedCol;
+                            colOccupancy[assignedCol].push(item);
                             
                         }
                         
-                        response.columns++;
-                        return response;
-                        
-                    };
-                    
-                    let gridCustomers = [];
-                    gridCustomers.push(addEmptyTimeSlots());
-                    let columns = 1;
-                    for (var i = 0; i < reservationList.length; i++) {
-                        
-                        let customer = reservationList[i];
-                        object._console.log(customer);
-                        let startMinutes = parseInt(customer.date.hour) * 60 + parseInt(customer.date.min);
-                        const serviceDetails = (function(services) {
+                        const clusterCols = colOccupancy.length;
+                        if (clusterCols > maxClusterCols) {
                             
-                            const serviceDetails = {time: 0, services: []};
-                            for (var i = 0; i < services.length; i++) {
+                            maxClusterCols = clusterCols;
+                            
+                        }
+                        
+                        for (var expIdx = 0; expIdx < cluster.length; expIdx++) {
+                            
+                            const item = cluster[expIdx];
+                            let span = 1;
+                            while (item.col + span < clusterCols) {
                                 
-                                const service = services[i];
-                                serviceDetails.services.push(service.name);
-                                serviceDetails.time += parseInt(service.time);
-                                const optionDetails = (function(options) {
+                                const nextCol = item.col + span;
+                                let blocked = false;
+                                for (var checkIdx = 0; checkIdx < colOccupancy[nextCol].length; checkIdx++) {
                                     
-                                    const optionDetails = {time: 0, options: []};
-                                    for (var i = 0; i < options.length; i++) {
+                                    if (intervalsOverlap(item, colOccupancy[nextCol][checkIdx]) === true) {
                                         
-                                        if (parseInt(options[i].selected) === 1) {
-                                            
-                                            optionDetails.options.push(options[i].name);
-                                            optionDetails.time += parseInt(options[i].time);
-                                            
-                                        }
+                                        blocked = true;
+                                        break;
                                         
                                     }
-                                    return optionDetails;
-                                    
-                                })(service.options);
-                                
-                                if (optionDetails.options.length > 0) {
-                                    
-                                    serviceDetails.services.push( optionDetails.options.join(', ') );
                                     
                                 }
-                                
-                                serviceDetails.time += optionDetails.time;
+                                if (blocked === true) {
+                                    
+                                    break;
+                                    
+                                }
+                                span++;
                                 
                             }
+                            item.colSpan = span;
+                            item.clusterCols = clusterCols;
                             
-                            return serviceDetails;
-                            
-                        })(customer.options);
+                        }
                         
-                        const serviceTime = serviceDetails.time;
-                        let endMinutes = startMinutes + serviceTime;
-                        let result = addCustomerInTimeSlots(startMinutes, endMinutes, customer, gridCustomers);
-                        if (result.status === false) {
-                            
-                            gridCustomers.push(addEmptyTimeSlots());
-                            result = addCustomerInTimeSlots(startMinutes, endMinutes, customer, gridCustomers);
-                            
-                        }
-                        if (result.columns > columns) {
-                            
-                            columns = result.columns;
-                            
-                        }
+                    }
+                    
+                    for (var i = 0; i < layoutItems.length; i++) {
+                        
+                        const item = layoutItems[i];
+                        const customer = item.customer;
+                        const serviceDetails = item.serviceDetails;
+                        const serviceTime = item.serviceTime;
+                        const startMinutes = item.start;
                         
                         var statusClassName = "visitorPendingPanel";
                         if (customer.status.toLowerCase() == "approved") {
@@ -1992,31 +3172,50 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                         
                         const name = (function(praivateData) {
                             
-                            var name = [];
-                            for (var i = 0; i < praivateData.length; i++) {
+                            var nameParts = [];
+                            for (var pIdx = 0; pIdx < praivateData.length; pIdx++) {
                                 
-                                if (praivateData[i].isName == "true") {
+                                if (praivateData[pIdx].isName == "true") {
                                     
-                                    name.push(praivateData[i].value);
+                                    nameParts.push(praivateData[pIdx].value);
                                     
                                 }
                                 
                             }
-                            return name.join(" ");
+                            return nameParts.join(" ");
                             
                         })(customer.praivateData);
                         
                         const customerInfoLabel = document.createElement('div');
                         customerInfoLabel.classList.add('customerInfoLabel');
-                        customerInfoLabel.textContent = object._calendar.getPrintTime(customer.date.hour, customer.date.min) + " ID: " + customer.key + "\n" + name + "\n" + serviceDetails.services.join(', ');
-                        let style = 'grid-column-start: ' + (result.columns + 1) + '; grid-column-end: ' + (result.columns + 2) + '; grid-row-start: ' + startMinutes + '; height: ' + (serviceTime * 2) + 'px; z-index: ' + (i + 1) + ';';
-                        if (serviceTime === 0) {
+                        const infoLines = [
+                            object._calendar.getPrintTime(customer.date.hour, customer.date.min) + " ID: " + customer.key
+                        ];
+                        if (name.length > 0) {
                             
-                            customerInfoLabel.textContent = object._calendar.getPrintTime(customer.date.hour, customer.date.min) + " ID: " + customer.key + "\n" + name;
-                            customerInfoLabel.setAttribute('style', 'white-space: nowrap;');
-                            style = 'grid-column-start: ' + (result.columns + 1) + '; grid-column-end: ' + (result.columns + 2) + '; grid-row-start: ' + startMinutes + '; height: fit-content; z-index: ' + (i + 1) + ';';
+                            infoLines.push(name);
                             
                         }
+                        const servicesText = serviceDetails.services.join(', ');
+                        if (serviceTime !== 0 && servicesText.length > 0) {
+                            
+                            infoLines.push(servicesText);
+                            
+                        }
+                        for (var lineIndex = 0; lineIndex < infoLines.length; lineIndex++) {
+                            
+                            var infoLine = document.createElement('div');
+                            infoLine.classList.add('customerInfoLine');
+                            infoLine.textContent = infoLines[lineIndex];
+                            customerInfoLabel.appendChild(infoLine);
+                            
+                        }
+                        
+                        const rowStart = Math.max(1, startMinutes);
+                        const heightStyle = (serviceTime === 0) ? 'fit-content' : (serviceTime * 2) + 'px';
+                        const widthStyle = 'calc((' + item.colSpan + ' / ' + item.clusterCols + ') * 100% - 4px)';
+                        const marginLeftStyle = 'calc((' + item.col + ' / ' + item.clusterCols + ') * 100% + 2px)';
+                        let style = 'grid-column-start: 2; grid-column-end: 3; justify-self: start; grid-row-start: ' + rowStart + '; height: ' + heightStyle + '; width: ' + widthStyle + '; margin-left: ' + marginLeftStyle + '; z-index: ' + (i + 1) + ';';
                         
                         let customerPanel = document.createElement('div');
                         customerPanel.appendChild(customerInfoLabel);
@@ -2037,7 +3236,7 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                         
                         customerPanel.onclick = function(){
                             
-                            var key = parseInt(this.getAttribute("data-key"));
+                            var key = parseInt(this.getAttribute("data-key"), 10);
                             object._console.log(key);
                             object._console.log(reservationList[key]);
                             object.setSelectedKey(key);
@@ -2065,16 +3264,16 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                         
                     }
                     
-                    object._console.log(gridCustomers);
-                    object._console.log('columns = ' + columns);
+                    object._console.log('maxClusterCols = ' + maxClusterCols);
                     
-                    timeTablePanel.setAttribute('style', 'grid-template-columns: 80px repeat(' + columns + ', 1fr);');
+                    timeTablePanel.style.setProperty('--bp-timetable-cols', String(maxClusterCols));
+                    timeTablePanel.style.gridTemplateColumns = 'var(--bp-timetable-time-col, 72px) minmax(0, 1fr)';
                     var customerBoxes = timeTablePanel.querySelectorAll('.customerBoxForDay');
-                    for (var i = 0; i < customerBoxes.length; i++) {
+                    for (var boxIdx = 0; boxIdx < customerBoxes.length; boxIdx++) {
                         
-                        let style = customerBoxes[i].getAttribute('style');
-                        style += ' grid-column-start: 2; grid-column-end: ' + (columns + 2) + ';';
-                        customerBoxes[i].setAttribute('style', style);
+                        let boxStyle = customerBoxes[boxIdx].getAttribute('style') || '';
+                        boxStyle += ' grid-column-start: 2; grid-column-end: 3;';
+                        customerBoxes[boxIdx].setAttribute('style', boxStyle);
                         
                     }
                     
@@ -2445,18 +3644,37 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
             } else {
                 
                 let month = parseInt(calendarKey.substr(4, 2));
-                let day = parseInt(calendarKey.substr(6, 2))
+                let day = parseInt(calendarKey.substr(6, 2));
                 let year = parseInt(calendarKey.substr(0, 4));
-                for (var key in reservationList[calendarKey]) {
+                var hotelRowCount = 0;
+                if (reservationList != null && reservationList[calendarKey] != null) {
                     
-                    let bookedCustomer = reservationList[calendarKey][key];
-                    object._console.log(bookedCustomer);
-                    const checkIn = bookedCustomer.accommodationDetails.checkInSchedule;
-                    if (parseInt(checkIn.month) === month && parseInt(checkIn.day) === day && parseInt(checkIn.year) === year) {
+                    for (var key in reservationList[calendarKey]) {
                         
-                        let tr = createRow(key, bookedCustomer, table, accountKey, calendarData, reservationList[calendarKey]);
+                        let bookedCustomer = reservationList[calendarKey][key];
+                        object._console.log(bookedCustomer);
+                        if (bookedCustomer != null && bookedCustomer.accommodationDetails != null && bookedCustomer.accommodationDetails.checkInSchedule != null) {
+                            
+                            const checkIn = bookedCustomer.accommodationDetails.checkInSchedule;
+                            if (parseInt(checkIn.month) === month && parseInt(checkIn.day) === day && parseInt(checkIn.year) === year) {
+                                
+                                createRow(key, bookedCustomer, listTableBody, accountKey, calendarData, reservationList[calendarKey]);
+                                hotelRowCount++;
+                                
+                            }
+                            
+                        }
                         
                     }
+                    
+                }
+                if (hotelRowCount === 0) {
+                    
+                    reservation_usersPanel.textContent = null;
+                    var hotelEmptyPanel = document.createElement("div");
+                    hotelEmptyPanel.setAttribute("class", "noReservations");
+                    hotelEmptyPanel.textContent = object._i18n.get("There are no customers.");
+                    reservation_usersPanel.appendChild(hotelEmptyPanel);
                     
                 }
                 
@@ -3192,6 +4410,11 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                                 response.action = 'refresh';
                                 object._buttonAction = "reservation_users";
                                 object.createCalendar(response, response.date.month, response.date.day, response.date.year, accountKey);
+                                if (typeof object._refreshBookedCustomersSearch === 'function') {
+                                    
+                                    object._refreshBookedCustomersSearch();
+                                    
+                                }
                                 callback(response);
                                 object._contentPanel.removeChild(blockPanel);
                                 infoPanel.setAttribute("class", "return_panel");
@@ -3328,6 +4551,11 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                                     }
                                     object._buttonAction = "reservation_users";
                                     object.createCalendar(response, response.date.month, response.date.day, response.date.year, accountKey);
+                                    if (typeof object._refreshBookedCustomersSearch === 'function') {
+                                        
+                                        object._refreshBookedCustomersSearch();
+                                        
+                                    }
                                     callback(response);
                                     
                                 } else {
@@ -3563,12 +4791,13 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                 statusLabel.onclick = function(){
                     
                     object._console.log(this);
-                    if (reservationData.status != 'canceled') {
+                    if (typeof reservationData.status === 'string' && reservationData.status.toLowerCase() != 'canceled') {
                         
-                        object.changeStatus(accountKey, reservationData, null, true, function(response){
+                        var reloadCalendar = (document.getElementById("calendarPage") != null);
+                        object.changeStatus(accountKey, reservationData, null, reloadCalendar, function(response){
                             
                             object._console.log(response);
-                            if (response.bookingStatus == null) {
+                            if (response == null || response.bookingStatus == null) {
                                 
                                 return null;
                                 
@@ -3591,8 +4820,17 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                             }
                             statusLabel.setAttribute("class", "value visitorStatus " + className);
                             statusLabel.textContent = status;
-                            
-                            callback(response);
+                            if (reservationData.status === "canceled") {
+                                
+                                statusLabel.onclick = null;
+                                statusLabel.style.cursor = "default";
+                                
+                            }
+                            if (typeof callback === "function") {
+                                
+                                callback(response);
+                                
+                            }
                             
                         });
                         
@@ -4185,7 +5423,7 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
             
         } else if (reservationData.payId == 'stripe_konbini') {
             
-            paymentMethodValue = object._i18n.get('Pay at Convenience Store (via Stripe)');
+            paymentMethodValue = object._i18n.get('Pay at Convenience Store');
             
         } else if (reservationData.payId == 'stripe_paypay') {
             
@@ -4211,6 +5449,13 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
         
         var timestampPanel = object.createRowPanel(object._i18n.get("Submission date"), timestamp, "timestamp", null, null);
         formPanel.appendChild(timestampPanel);
+        
+        if (reservationData.ipAddress != null && String(reservationData.ipAddress).length > 0) {
+            
+            var ipAddressPanel = object.createRowPanel(object._i18n.get("IP Address"), reservationData.ipAddress, "ipAddress", null, null);
+            formPanel.appendChild(ipAddressPanel);
+            
+        }
         
         var formPanelList = [];
         var formData = reservationData.praivateData;
@@ -4444,6 +5689,17 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                     
                     object._loadingPanel.setAttribute("class", "hidden_panel");
                     object._console.log(calendarData);
+                    if (calendarData == null || typeof calendarData !== 'object' || calendarData.status === 'error' || calendarData.nationalHoliday == null || calendarData.date == null) {
+                        
+                        if (calendarData != null && typeof calendarData === 'object' && typeof calendarData.message === 'string' && calendarData.message.length > 0) {
+                            
+                            var errorDialog = new Confirm(object._debug);
+                            errorDialog.alertPanelShow(object._i18n.get('Error'), calendarData.message, false, null);
+                            
+                        }
+                        return null;
+                        
+                    }
                     object._servicesControl.setNationalHoliday(calendarData.nationalHoliday.calendar);
                     var day = 1;
                     if(mode === 0){day = calendarData.date.lastDay;}
@@ -5237,6 +6493,10 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
         add_reservationPanel.classList.remove("hidden_panel");
         add_reservationPanel.textContent = null;
         object._rightButtonPanel.textContent = null;
+        var downloadCsvForDay = document.getElementById('downloadCsvForDay');
+        if (downloadCsvForDay != null) {
+            downloadCsvForDay.classList.add('hidden_panel');
+        }
         
         for (var key in object._courseList) {
             
@@ -7478,6 +8738,11 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                             response.action = 'refresh';
                             object._buttonAction = "reservation_users";
                             object.createCalendar(response, response.date.month, response.date.day, response.date.year, accountKey);
+                            if (typeof object._refreshBookedCustomersSearch === 'function') {
+                                
+                                object._refreshBookedCustomersSearch();
+                                
+                            }
                             callback(response);
                             
                         } else {
@@ -7873,6 +9138,15 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
                 object._console.log(users);
                 
                 inputPanel.textContent = null;
+                if (!Array.isArray(users)) {
+                    
+                    var errorUsers = document.createElement('p');
+                    errorUsers.classList.add('noUsers');
+                    errorUsers.textContent = (users != null && typeof users === 'object' && typeof users.message === 'string' && users.message.length > 0) ? users.message : object._i18n.get('The user was not found.');
+                    inputPanel.appendChild(errorUsers);
+                    return null;
+                    
+                }
                 if (users.length == 0) {
                     
                     var noUsers = document.createElement('p');
@@ -9013,6 +10287,575 @@ function Booking_manage(schedule_data, booking_package_dictionary, webApp) {
         }
         
         return {services: services, goodsList: goodsList, totalCost: totalCost};
+        
+    };
+    
+    this.openBookedCustomersSearch = function(currentAccountKey) {
+        
+        var object = this;
+        
+        var calendarPanel = document.getElementById('calendarPage');
+        var searchPage = document.getElementById('searchBookedCustomersPage');
+        if (calendarPanel == null || searchPage == null) {
+            
+            return;
+            
+        }
+        
+        calendarPanel.classList.add('hidden_panel');
+        searchPage.classList.remove('hidden_panel');
+        searchPage.textContent = null;
+        
+        var state = {
+            keyword: '',
+            accountKey: parseInt(currentAccountKey) || 0,
+            status: '',
+            page: 1,
+            perPage: 50,
+            totalPages: 1
+        };
+        
+        var headerBar = document.createElement('div');
+        headerBar.className = 'bookedCustomersSearchHeader';
+        
+        var backButton = document.createElement('button');
+        backButton.type = 'button';
+        backButton.id = 'backToCalendarButton';
+        backButton.className = 'button';
+        backButton.textContent = object._i18n.get('Back to Calendar');
+        backButton.onclick = function() {
+            
+            object._refreshBookedCustomersSearch = null;
+            searchPage.classList.add('hidden_panel');
+            calendarPanel.classList.remove('hidden_panel');
+            
+        };
+        
+        var title = document.createElement('h2');
+        title.className = 'bookedCustomersSearchTitle';
+        title.textContent = object._i18n.get('Search Bookings');
+        
+        headerBar.appendChild(backButton);
+        headerBar.appendChild(title);
+        searchPage.appendChild(headerBar);
+        
+        var toolbar = document.createElement('div');
+        toolbar.className = 'bookedCustomersSearchToolbar';
+        
+        var keywordInput = document.createElement('input');
+        keywordInput.type = 'text';
+        keywordInput.id = 'bookedCustomersSearchInput';
+        keywordInput.className = 'regular-text bookedCustomersSearchInput';
+        keywordInput.placeholder = object._i18n.get('Search by name, email, username, IP address, or booking ID');
+        
+        var scopeSelect = document.createElement('select');
+        scopeSelect.id = 'bookedCustomersSearchScope';
+        scopeSelect.className = 'bookedCustomersSearchScope';
+        
+        var allOption = document.createElement('option');
+        allOption.value = '0';
+        allOption.textContent = object._i18n.get('All Calendars');
+        scopeSelect.appendChild(allOption);
+        
+        var accountList = object._schedule_data.calendarAccountList || [];
+        for (var i = 0; i < accountList.length; i++) {
+            
+            var acc = accountList[i];
+            var opt = document.createElement('option');
+            opt.value = acc.key;
+            opt.textContent = acc.name;
+            if (parseInt(acc.key) === state.accountKey) {
+                
+                opt.selected = true;
+                
+            }
+            scopeSelect.appendChild(opt);
+            
+        }
+        
+        var statusSelect = document.createElement('select');
+        statusSelect.id = 'bookedCustomersSearchStatus';
+        statusSelect.className = 'bookedCustomersSearchStatus';
+        var statusOptions = [
+            {value: '', label: object._i18n.get('All Statuses')},
+            {value: 'approved', label: object._i18n.get('Approved')},
+            {value: 'pending', label: object._i18n.get('Pending')},
+            {value: 'canceled', label: object._i18n.get('Canceled')}
+        ];
+        for (var s = 0; s < statusOptions.length; s++) {
+            
+            var statusOpt = document.createElement('option');
+            statusOpt.value = statusOptions[s].value;
+            statusOpt.textContent = statusOptions[s].label;
+            statusSelect.appendChild(statusOpt);
+            
+        }
+        
+        var searchSubmitButton = document.createElement('button');
+        searchSubmitButton.type = 'button';
+        searchSubmitButton.id = 'bookedCustomersSearchSubmit';
+        searchSubmitButton.className = 'button button-primary';
+        searchSubmitButton.textContent = object._i18n.get('Search');
+        
+        var clearButton = document.createElement('button');
+        clearButton.type = 'button';
+        clearButton.id = 'bookedCustomersSearchClear';
+        clearButton.className = 'button';
+        clearButton.textContent = object._i18n.get('Clear');
+        
+        var csvForm = document.createElement('form');
+        csvForm.id = 'downloadSearchedCsvForm';
+        csvForm.className = 'bookedCustomersSearchCsvForm';
+        csvForm.method = 'post';
+        csvForm.target = '_blank';
+        
+        var csvHiddenFields = {
+            nonce: object._nonce_download,
+            action: object._action,
+            mode: object._prefix + 'downloadSearchedCSV',
+            keyword: state.keyword,
+            accountKey: state.accountKey,
+            status: state.status
+        };
+        var csvInputs = {};
+        for (var fieldKey in csvHiddenFields) {
+            
+            var hiddenInput = document.createElement('input');
+            hiddenInput.type = 'hidden';
+            hiddenInput.name = fieldKey;
+            hiddenInput.value = csvHiddenFields[fieldKey];
+            csvForm.appendChild(hiddenInput);
+            csvInputs[fieldKey] = hiddenInput;
+            
+        }
+        
+        var csvSubmitButton = document.createElement('input');
+        csvSubmitButton.type = 'submit';
+        csvSubmitButton.id = 'downloadSearchedCsvButton';
+        csvSubmitButton.className = 'button button-secondary';
+        csvSubmitButton.value = object._i18n.get('Download CSV');
+        csvSubmitButton.disabled = true;
+        csvForm.appendChild(csvSubmitButton);
+        
+        toolbar.appendChild(keywordInput);
+        toolbar.appendChild(scopeSelect);
+        toolbar.appendChild(statusSelect);
+        toolbar.appendChild(searchSubmitButton);
+        toolbar.appendChild(clearButton);
+        toolbar.appendChild(csvForm);
+        searchPage.appendChild(toolbar);
+        
+        var summaryBar = document.createElement('div');
+        summaryBar.id = 'bookedCustomersSearchSummary';
+        summaryBar.className = 'bookedCustomersSearchSummary';
+        searchPage.appendChild(summaryBar);
+        
+        var resultsContainer = document.createElement('div');
+        resultsContainer.id = 'bookedCustomersSearchResults';
+        resultsContainer.className = 'bookedCustomersSearchResults';
+        searchPage.appendChild(resultsContainer);
+        
+        var paginationBar = document.createElement('div');
+        paginationBar.id = 'bookedCustomersSearchPagination';
+        paginationBar.className = 'bookedCustomersSearchPagination';
+        searchPage.appendChild(paginationBar);
+        
+        var runSearch = function(page, silent) {
+            
+            state.keyword = keywordInput.value.trim();
+            state.accountKey = parseInt(scopeSelect.value) || 0;
+            state.status = statusSelect.value || '';
+            state.page = page;
+            csvInputs.keyword.value = state.keyword;
+            csvInputs.accountKey.value = state.accountKey;
+            csvInputs.status.value = state.status;
+            
+            object.executeBookedCustomersSearch(state.keyword, state.accountKey, state.status, state.page, state.perPage, function(response) {
+                
+                resultsContainer.textContent = null;
+                paginationBar.textContent = null;
+                
+                if (response == null || response.status !== 'success') {
+                    
+                    summaryBar.textContent = '';
+                    csvSubmitButton.disabled = true;
+                    return;
+                    
+                }
+                
+                var total = parseInt(response.total) || 0;
+                var currentPage = parseInt(response.page) || 1;
+                var totalPages = parseInt(response.totalPages) || 1;
+                state.page = currentPage;
+                state.totalPages = totalPages;
+                
+                summaryBar.textContent = object._i18n.get('%s results found', [total]);
+                csvSubmitButton.disabled = (total === 0);
+                
+                var items = response.items || [];
+                if (items.length === 0) {
+                    
+                    var emptyNotice = document.createElement('div');
+                    emptyNotice.className = 'bookedCustomersSearchEmpty';
+                    emptyNotice.textContent = object._i18n.get('No matching bookings found.');
+                    resultsContainer.appendChild(emptyNotice);
+                    return;
+                    
+                }
+                
+                var table = document.createElement('table');
+                table.className = 'wp-list-table widefat fixed striped bookedCustomersSearchTable';
+                
+                var thead = document.createElement('thead');
+                var headRow = document.createElement('tr');
+                var columns = [
+                    {label: object._i18n.get('ID'), cls: 'col-id'},
+                    {label: object._i18n.get('Booking Date'), cls: 'col-date'},
+                    {label: object._i18n.get('Calendar') + ' / ' + object._i18n.get('Service'), cls: 'col-calendar'},
+                    {label: object._i18n.get('Customer'), cls: 'col-customer'},
+                    {label: object._i18n.get('Amount') + ' / ' + object._i18n.get('Payment'), cls: 'col-amount'},
+                    {label: object._i18n.get('Status'), cls: 'col-status'}
+                ];
+                for (var c = 0; c < columns.length; c++) {
+                    
+                    var th = document.createElement('th');
+                    th.className = columns[c].cls;
+                    th.textContent = columns[c].label;
+                    headRow.appendChild(th);
+                    
+                }
+                thead.appendChild(headRow);
+                table.appendChild(thead);
+                
+                var tbody = document.createElement('tbody');
+                for (var r = 0; r < items.length; r++) {
+                    
+                    (function(item) {
+                        
+                        var tr = document.createElement('tr');
+                        tr.className = 'bookedCustomersSearchRow';
+                        tr.setAttribute('data-booking-key', item.key);
+                        tr.onclick = function() {
+                            
+                            object.openSearchedBookingDetail(item);
+                            
+                        };
+                        
+                        var tdId = document.createElement('td');
+                        tdId.className = 'bookedCustomersBookingId';
+                        tdId.textContent = '#' + item.key;
+                        tr.appendChild(tdId);
+                        
+                        var tdDate = document.createElement('td');
+                        tdDate.textContent = item.bookingDate || '';
+                        tr.appendChild(tdDate);
+                        
+                        var tdCal = document.createElement('td');
+                        var calNameDiv = document.createElement('div');
+                        calNameDiv.className = 'bookedCustomersSearchPrimaryText';
+                        calNameDiv.textContent = item.calendarName || '';
+                        tdCal.appendChild(calNameDiv);
+                        if (item.courseName) {
+                            
+                            var courseDiv = document.createElement('div');
+                            courseDiv.className = 'bookedCustomersSearchSubText';
+                            courseDiv.textContent = item.courseName;
+                            tdCal.appendChild(courseDiv);
+                            
+                        }
+                        tr.appendChild(tdCal);
+                        
+                        var tdCustomer = document.createElement('td');
+                        var nameDiv = document.createElement('div');
+                        nameDiv.className = 'bookedCustomersSearchPrimaryText';
+                        nameDiv.textContent = item.customerName || item.userLogin || '-';
+                        tdCustomer.appendChild(nameDiv);
+                        if (item.customerEmail) {
+                            
+                            var emailDiv = document.createElement('div');
+                            emailDiv.className = 'bookedCustomersSearchSubText';
+                            emailDiv.textContent = item.customerEmail;
+                            tdCustomer.appendChild(emailDiv);
+                            
+                        }
+                        tr.appendChild(tdCustomer);
+                        
+                        var tdAmount = document.createElement('td');
+                        var amountDiv = document.createElement('div');
+                        amountDiv.className = 'bookedCustomersSearchPrimaryText';
+                        amountDiv.textContent = item.amount || '';
+                        tdAmount.appendChild(amountDiv);
+                        if (item.paymentMethod) {
+                            
+                            var payDiv = document.createElement('div');
+                            payDiv.className = 'bookedCustomersSearchSubText';
+                            payDiv.textContent = item.paymentMethod;
+                            tdAmount.appendChild(payDiv);
+                            
+                        }
+                        tr.appendChild(tdAmount);
+                        
+                        var tdStatus = document.createElement('td');
+                        var statusBadge = document.createElement('span');
+                        var statusKey = (item.status || '').toLowerCase();
+                        statusBadge.className = 'bookedCustomersStatusBadge status-' + statusKey + (statusKey !== 'canceled' ? ' is-clickable' : '');
+                        if (statusKey === 'approved') {
+                            
+                            statusBadge.textContent = object._i18n.get('Approved');
+                            
+                        } else if (statusKey === 'pending') {
+                            
+                            statusBadge.textContent = object._i18n.get('Pending');
+                            
+                        } else if (statusKey === 'canceled') {
+                            
+                            statusBadge.textContent = object._i18n.get('Canceled');
+                            
+                        } else {
+                            
+                            statusBadge.textContent = item.status || '';
+                            
+                        }
+                        if (statusKey !== 'canceled') {
+                            
+                            statusBadge.onclick = function(e) {
+                                
+                                if (e && typeof e.stopPropagation === 'function') {
+                                    
+                                    e.stopPropagation();
+                                    
+                                }
+                                var accountEmailEnableList = (response.emailEnableList != null && response.emailEnableList[item.accountKey] != null) ? response.emailEnableList[item.accountKey] : null;
+                                var reservationObj = {
+                                    key: item.key,
+                                    accountKey: item.accountKey,
+                                    cancellationToken: item.cancellationToken || '',
+                                    status: item.status,
+                                    date: {
+                                        month: item.month,
+                                        day: item.day,
+                                        year: item.year
+                                    },
+                                    emailEnableList: accountEmailEnableList
+                                };
+                                object.changeStatus(item.accountKey, reservationObj, true, false, function(updateResponse) {
+                                    
+                                    if (updateResponse != null && updateResponse.statusClick == null && updateResponse.status !== 'error') {
+                                        
+                                        runSearch(currentPage);
+                                        
+                                    }
+                                    
+                                });
+                                
+                            };
+                            
+                        }
+                        tdStatus.appendChild(statusBadge);
+                        tr.appendChild(tdStatus);
+                        
+                        tbody.appendChild(tr);
+                        
+                    })(items[r]);
+                    
+                }
+                table.appendChild(tbody);
+                resultsContainer.appendChild(table);
+                
+                if (totalPages > 1) {
+                    
+                    var prevBtn = document.createElement('button');
+                    prevBtn.type = 'button';
+                    prevBtn.className = 'button';
+                    prevBtn.textContent = object._i18n.get('Previous');
+                    prevBtn.disabled = (currentPage <= 1);
+                    prevBtn.onclick = function() {
+                        
+                        if (currentPage > 1) {
+                            
+                            runSearch(currentPage - 1);
+                            
+                        }
+                        
+                    };
+                    
+                    var pageInfo = document.createElement('span');
+                    pageInfo.className = 'bookedCustomersSearchPageInfo';
+                    pageInfo.textContent = object._i18n.get('Page %s of %s', [currentPage, totalPages]);
+                    
+                    var nextBtn = document.createElement('button');
+                    nextBtn.type = 'button';
+                    nextBtn.className = 'button';
+                    nextBtn.textContent = object._i18n.get('Next');
+                    nextBtn.disabled = (currentPage >= totalPages);
+                    nextBtn.onclick = function() {
+                        
+                        if (currentPage < totalPages) {
+                            
+                            runSearch(currentPage + 1);
+                            
+                        }
+                        
+                    };
+                    
+                    paginationBar.appendChild(prevBtn);
+                    paginationBar.appendChild(pageInfo);
+                    paginationBar.appendChild(nextBtn);
+                    
+                }
+                
+            }, silent);
+            
+        };
+        
+        searchSubmitButton.onclick = function() {
+            
+            runSearch(1);
+            
+        };
+        
+        clearButton.onclick = function() {
+            
+            keywordInput.value = '';
+            statusSelect.value = '';
+            runSearch(1);
+            
+        };
+        
+        scopeSelect.onchange = function() {
+            
+            runSearch(1);
+            
+        };
+        
+        statusSelect.onchange = function() {
+            
+            runSearch(1);
+            
+        };
+        
+        keywordInput.onkeydown = function(event) {
+            
+            if (event.keyCode === 13 || event.key === 'Enter') {
+                
+                event.preventDefault();
+                runSearch(1);
+                
+            }
+            
+        };
+        
+        object._refreshBookedCustomersSearch = function() {
+            
+            var currentSearchPage = document.getElementById('searchBookedCustomersPage');
+            if (currentSearchPage != null && !currentSearchPage.classList.contains('hidden_panel')) {
+                
+                runSearch(state.page || 1, true);
+                
+            }
+            
+        };
+        
+        runSearch(1);
+        
+    };
+    
+    this.executeBookedCustomersSearch = function(keyword, accountKey, status, page, perPage, callback, silent) {
+        
+        var object = this;
+        if (silent !== true) {
+            
+            object._loadingPanel.setAttribute('class', 'loading_modal_backdrop');
+            
+        }
+        var post = {
+            nonce: object._nonce,
+            action: object._action,
+            mode: 'searchBookedCustomers',
+            keyword: keyword,
+            accountKey: accountKey,
+            status: status,
+            page: page,
+            perPage: perPage
+        };
+        object.setFunction('searchBookedCustomers', post);
+        new Booking_App_XMLHttp(object._url, post, object._webApp, function(response) {
+            
+            if (silent !== true) {
+                
+                object._loadingPanel.setAttribute('class', 'hidden_panel');
+                
+            }
+            if (typeof callback === 'function') {
+                
+                callback(response);
+                
+            }
+            
+        }, function() {
+            
+            if (silent !== true) {
+                
+                object._loadingPanel.setAttribute('class', 'hidden_panel');
+                
+            }
+            if (typeof callback === 'function') {
+                
+                callback(null);
+                
+            }
+            
+        });
+        
+    };
+    
+    this.openSearchedBookingDetail = function(item) {
+        
+        var object = this;
+        if (item == null || !item.key || !item.accountKey || !item.year || !item.month || !item.day) {
+            
+            return;
+            
+        }
+        
+        var year = parseInt(item.year);
+        var month = parseInt(item.month);
+        var day = parseInt(item.day);
+        var accountKey = parseInt(item.accountKey);
+        var bookingKey = parseInt(item.key);
+        
+        object._dashboardRequest = {
+            status: 1,
+            key: bookingKey,
+            calendar: accountKey,
+            month: month,
+            day: day,
+            year: year
+        };
+        object.setUserInformation(null);
+        object._buttonAction = 'reservation_users';
+        var resUsersTab = document.getElementById('reservation_users');
+        var addResTab = document.getElementById('add_reservation');
+        if (resUsersTab != null) {
+            
+            resUsersTab.setAttribute('class', 'media_menu_item active');
+            
+        }
+        if (addResTab != null) {
+            
+            addResTab.setAttribute('class', 'media_menu_item');
+            
+        }
+        
+        object.getReservationData(month, day, year, accountKey, 0, function(calendarData) {
+            
+            object.viewUserList(month, day, year, calendarData, accountKey, true, function() {
+                
+                object._console.log('openSearchedBookingDetail callback');
+                
+            });
+            
+        });
         
     };
     

@@ -10,8 +10,157 @@
         object._webApp = false;
         
         object.getDetails();
+        object.bindBannerDismiss();
         
     }
+    
+    Upgrade.prototype.isBannerHiddenByCss = function(banner) {
+        
+        if (!banner || !window.getComputedStyle) {
+            
+            return false;
+            
+        }
+        const style = window.getComputedStyle(banner);
+        if (!style) {
+            
+            return false;
+            
+        }
+        if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || parseFloat(style.opacity) === 0) {
+            
+            return true;
+            
+        }
+        const rect = banner.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) {
+            
+            return true;
+            
+        }
+        return false;
+        
+    };
+    
+    Upgrade.prototype.moveUpgradeButtonToLegacySlot = function(banner) {
+        
+        if (!banner || banner.getAttribute('data-bp-fallback-applied') === '1') {
+            
+            return;
+            
+        }
+        banner.setAttribute('data-bp-fallback-applied', '1');
+        
+        const form = banner.querySelector('#booking_package_paid_subscription');
+        if (form) {
+            
+            const submitBtn = form.querySelector('#upgradeSubmit');
+            if (submitBtn) {
+                
+                submitBtn.className = 'media-button button-primary button-large media-button-insert';
+                
+            }
+            const target = banner.getAttribute('data-target') || '';
+            if (target === 'booked_customers') {
+                
+                const headerPanel = document.getElementById('selectCalendarAccountPanel');
+                const searchBtn = document.getElementById('openBookedCustomersSearchButton');
+                const parkSlot = document.getElementById('bp_booked_customers_upgrade_slot');
+                if (headerPanel) {
+                    
+                    if (searchBtn && searchBtn.parentNode === headerPanel) {
+                        
+                        headerPanel.insertBefore(form, searchBtn.nextSibling);
+                        
+                    } else {
+                        
+                        headerPanel.appendChild(form);
+                        
+                    }
+                    
+                } else if (parkSlot) {
+                    
+                    parkSlot.appendChild(form);
+                    
+                }
+                
+            } else {
+                
+                const legacySlot = document.getElementById('bp_legacy_upgrade_slot');
+                if (legacySlot) {
+                    
+                    legacySlot.appendChild(form);
+                    
+                }
+                
+            }
+            
+        }
+        
+        if (banner.parentNode) {
+            
+            banner.parentNode.removeChild(banner);
+            
+        }
+        
+    };
+    
+    Upgrade.prototype.bindBannerDismiss = function() {
+        
+        const object = this;
+        const banner = document.getElementById('bp_upgrade_banner');
+        if (!banner) {
+            
+            return;
+            
+        }
+        
+        if (object.isBannerHiddenByCss(banner)) {
+            
+            object.moveUpgradeButtonToLegacySlot(banner);
+            return;
+            
+        }
+        
+        if (banner.getAttribute('data-bp-load-check-bound') !== '1') {
+            
+            banner.setAttribute('data-bp-load-check-bound', '1');
+            window.addEventListener('load', function() {
+                
+                if (banner.parentNode && object.isBannerHiddenByCss(banner)) {
+                    
+                    object.moveUpgradeButtonToLegacySlot(banner);
+                    
+                }
+                
+            });
+            
+        }
+        
+        const dismissBtn = document.getElementById('bp_upgrade_banner_dismiss');
+        if (!dismissBtn || dismissBtn.getAttribute('data-bp-bound') === '1') {
+            
+            return;
+            
+        }
+        dismissBtn.setAttribute('data-bp-bound', '1');
+        dismissBtn.addEventListener('click', function() {
+            
+            const cookieName = banner.getAttribute('data-dismiss-cookie') || 'bp_upgrade_banner_dismissed';
+            const parsedMaxAge = parseInt(banner.getAttribute('data-dismiss-max-age'), 10);
+            const maxAge = (!isNaN(parsedMaxAge) && parsedMaxAge > 0) ? parsedMaxAge : 604800;
+            let cookieStr = cookieName + '=1; max-age=' + maxAge + '; path=/; SameSite=Lax';
+            if (window.location && window.location.protocol === 'https:') {
+                
+                cookieStr += '; Secure';
+                
+            }
+            document.cookie = cookieStr;
+            object.moveUpgradeButtonToLegacySlot(banner);
+            
+        });
+        
+    };
     
     Upgrade.prototype.getDetails = function() {
         
@@ -19,7 +168,9 @@
         const post = {nonce: object._nonce, action: object._action, mode: 'getUpgradeSubscriptionDetails'};
         const element = new Booking_Package_Elements(0);
         const form = document.getElementById('booking_package_paid_subscription');
-        if (form) {
+        if (form && form.getAttribute('data-bp-upgrade-bound') !== '1') {
+            
+            form.setAttribute('data-bp-upgrade-bound', '1');
             
             form.addEventListener('submit', function(e) {
                 

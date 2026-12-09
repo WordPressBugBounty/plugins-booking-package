@@ -1726,14 +1726,37 @@
         
         var object = this;
         const response = {totalAmount: 0, labeles: []};
+        if (!Array.isArray(guestsList)) {
+            
+            return response;
+            
+        }
         for (var i = 0; i < guestsList.length; i++) {
             
             const guest = guestsList[i];
-            const index = guest.index;
+            if (guest == null) {
+                
+                continue;
+                
+            }
+            const index = parseInt(guest.index, 10);
             let list = guest.json;
             if (typeof guest.json == 'string') {
                 
-                list = JSON.parse(guest.json);
+                try {
+                    
+                    list = JSON.parse(guest.json);
+                    
+                } catch (parseErr) {
+                    
+                    continue;
+                    
+                }
+                
+            }
+            if (!Array.isArray(list) || isNaN(index) || index < 0 || index >= list.length || list[index] == null) {
+                
+                continue;
                 
             }
             

@@ -37,6 +37,7 @@
             dialogPanel.classList.remove("hidden_panel");
             
             var subjectPanel = dialogPanel.getElementsByClassName("subject")[0];
+            subjectPanel.classList.remove('warning');
             subjectPanel.textContent = subject;
             object._console.log(subjectPanel);
             
@@ -106,6 +107,7 @@
             dialogPanel.classList.remove("hidden_panel");
             
             var subjectPanel = dialogPanel.getElementsByClassName("subject")[0];
+            subjectPanel.classList.remove('warning');
             subjectPanel.textContent = subject;
             object._console.log(subjectPanel);
             

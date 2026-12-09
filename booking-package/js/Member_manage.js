@@ -64,6 +64,7 @@ function Member_manage(setting_data, users_data, booking_package_dictionary){
     this._userFunctions = setting_data.userFunctions;
     this._userFormFields = setting_data.userFormFields;
     this._notificationsForUser = 0;
+    this._optionDeleteButtonStyle = 'button'; // 'button' | 'icon' (change to 'icon' to restore trash icon)
     if (parseInt(setting_data.numberFormatter) === 1) {
         
         this._numberFormatter = true;
@@ -177,13 +178,9 @@ function Member_manage(setting_data, users_data, booking_package_dictionary){
     
     this._media_modal_close.onclick = function(event) {
         
+        object.closeUserInfoPanel();
         object._editPanel.classList.add("hidden_panel");
         object._blockPanel.classList.add("hidden_panel");
-        if (document.getElementById("userInfoPanel") != null) {
-            
-            document.getElementById("userInfoPanel").remove("show_panel");
-            
-        }
         
         var body = document.getElementsByTagName("body")[0];
         body.classList.remove("modal-open");
@@ -439,6 +436,134 @@ Member_manage.prototype.loadTabFrame = function() {
 		};
 		
 	}
+	
+	object.initTabScrollControls(document.getElementById('tabFrame'));
+    
+};
+
+Member_manage.prototype.initTabScrollControls = function(tabFrame) {
+    
+    if (tabFrame == null) {
+        
+        return;
+        
+    }
+    
+    var wrapper = tabFrame.firstElementChild;
+    if (wrapper == null) {
+        
+        return;
+        
+    }
+    
+    var menuList = wrapper.querySelector('.menuList');
+    if (menuList == null) {
+        
+        return;
+        
+    }
+    
+    if (typeof tabFrame._updateTabScrollButtons === 'function') {
+        
+        tabFrame._updateTabScrollButtons();
+        if (typeof window.requestAnimationFrame === 'function') {
+            
+            window.requestAnimationFrame(tabFrame._updateTabScrollButtons);
+            
+        }
+        return;
+        
+    }
+    
+    wrapper.classList.add('bp_tab_scroll_wrapper');
+    wrapper.style.overflowX = 'hidden';
+    
+    var viewport = document.createElement('div');
+    viewport.className = 'bp_tab_scroll_viewport';
+    wrapper.insertBefore(viewport, menuList);
+    viewport.appendChild(menuList);
+    
+    var prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'bp_tab_scroll_btn bp_tab_scroll_prev hidden_panel';
+    prevBtn.setAttribute('aria-label', 'Scroll tabs left');
+    var prevIcon = document.createElement('span');
+    prevIcon.className = 'material-icons';
+    prevIcon.textContent = 'chevron_left';
+    prevBtn.appendChild(prevIcon);
+    
+    var nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'bp_tab_scroll_btn bp_tab_scroll_next hidden_panel';
+    nextBtn.setAttribute('aria-label', 'Scroll tabs right');
+    var nextIcon = document.createElement('span');
+    nextIcon.className = 'material-icons';
+    nextIcon.textContent = 'chevron_right';
+    nextBtn.appendChild(nextIcon);
+    
+    wrapper.insertBefore(prevBtn, viewport);
+    wrapper.appendChild(nextBtn);
+    
+    var updateTabScrollButtons = function() {
+        
+        var hasOverflow = viewport.scrollWidth > viewport.clientWidth + 2;
+        var canScrollLeft = hasOverflow && viewport.scrollLeft > 2;
+        var canScrollRight = hasOverflow && (viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - 2);
+        
+        if (canScrollLeft === true) {
+            
+            prevBtn.classList.remove('hidden_panel');
+            
+        } else {
+            
+            prevBtn.classList.add('hidden_panel');
+            
+        }
+        
+        if (canScrollRight === true) {
+            
+            nextBtn.classList.remove('hidden_panel');
+            
+        } else {
+            
+            nextBtn.classList.add('hidden_panel');
+            
+        }
+        
+    };
+    
+    prevBtn.addEventListener('click', function() {
+        
+        var step = Math.max(200, Math.floor(viewport.clientWidth * 0.6));
+        viewport.scrollBy({ left: -step, behavior: 'smooth' });
+        
+    });
+    
+    nextBtn.addEventListener('click', function() {
+        
+        var step = Math.max(200, Math.floor(viewport.clientWidth * 0.6));
+        viewport.scrollBy({ left: step, behavior: 'smooth' });
+        
+    });
+    
+    viewport.addEventListener('scroll', updateTabScrollButtons, { passive: true });
+    window.addEventListener('resize', updateTabScrollButtons);
+    if (typeof window.ResizeObserver === 'function') {
+        
+        var ro = new window.ResizeObserver(updateTabScrollButtons);
+        ro.observe(viewport);
+        ro.observe(menuList);
+        tabFrame._tabScrollResizeObserver = ro;
+        
+    }
+    
+    tabFrame._updateTabScrollButtons = updateTabScrollButtons;
+    updateTabScrollButtons();
+    if (typeof window.requestAnimationFrame === 'function') {
+        
+        window.requestAnimationFrame(updateTabScrollButtons);
+        
+    }
     
 };
 
@@ -503,8 +628,8 @@ Member_manage.prototype.formFieldsPanel = function(formFields) {
         
         var rank_up_button = object.create('div', 'expand_less', null, null, null, 'material-icons rank_up_down_button', {key: key});
         var content_name = object.create('div', formFields[key]['name'], null, null, null, 'content_name', null);
-        var content_id = object.create('label', ' - ID: ' + formFields[key]['id'], null, null, null, 'content_name', null);
-        var contentPanel = object.create('div', null, [rank_up_button, content_name, content_id], null, null, 'content_block', null);
+        var content_id = object.create('label', 'ID: ' + formFields[key]['id'], null, null, null, 'content_name', null);
+        var contentPanel = object.create('div', null, [content_name, content_id], null, null, 'content_block', null);
         if (formFields[key].required == 'true' || formFields[key].required == 'true_frontEnd') {
             
             contentPanel.classList.add("dnd_required");
@@ -520,7 +645,7 @@ Member_manage.prototype.formFieldsPanel = function(formFields) {
         var rank_down_button = object.create('div', 'expand_more', null, null, null, 'material-icons rank_up_down_button', {key: key});
         var editLabel = object.create('label', object._i18n.get("Edit"), null, null, null, 'dnd_edit', {key: key} );
         var deleteLabel = object.create('label', object._i18n.get("Delete"), null, null, null, 'dnd_delete', {key: key} );
-        var optionPanel = object.create('div', null, [rank_down_button, editLabel, deleteLabel], null, null, 'content_block dnd_optionBox', null);
+        var optionPanel = object.create('div', null, [rank_up_button, rank_down_button, editLabel, deleteLabel], null, null, 'content_block dnd_optionBox', null);
         var column = object.create('div', null, [contentPanel, optionPanel], null, null, 'dnd_column', {key: key} );
         columns[key] = column;
         original_columns['key_' + key] = column;
@@ -855,7 +980,13 @@ Member_manage.prototype.addItem = function (mainPanel, mode, inputType, callback
             object._console.log(options);
             
             var addButton = object.create('div', object._i18n.get("Add"), null, null, null, 'addLink', null);
-            let table = object.create('table', null, null, null, null, 'table_option wp-list-table widefat fixed striped', null);
+            var optionTableClass = 'table_option wp-list-table widefat fixed striped';
+            if (object._optionDeleteButtonStyle !== 'icon') {
+                
+                optionTableClass += ' bp-option-delete-mode--button';
+                
+            }
+            let table = object.create('table', null, null, null, null, optionTableClass, null);
             valuePanel.appendChild(addButton);
             valuePanel.appendChild(table);
             inputData[data.id] = {};
@@ -1062,7 +1193,10 @@ Member_manage.prototype.addItem = function (mainPanel, mode, inputType, callback
                 
             }
             
-            var deleteButton = object.create('label', 'delete', null, null, null, 'material-icons deleteLink', {key: tr_index} );
+            var isOptionDeleteButton = (object._optionDeleteButtonStyle !== 'icon');
+            var deleteButton = isOptionDeleteButton
+                ? object.create('label', object._i18n.get("Delete"), null, null, null, 'deleteLink bp-option-delete-btn', {key: tr_index} )
+                : object.create('label', 'delete', null, null, null, 'material-icons deleteLink', {key: tr_index} );
             var deleteTd = object.create('td', null, [deleteButton], null, null, 'td_delete td_option', null);
             tr.appendChild(deleteTd);
             table.appendChild(tr);
@@ -1634,8 +1768,8 @@ Member_manage.prototype.userSettingPanel = function () {
             
         }
         
-        const label = object.create('label', null, [extensionsValidPanel, checkBox, valueName], null, null, null, null);
-        var td = object.create('td', null, [label], null, null, null, null);
+        const label = object.create('label', null, [checkBox, valueName], null, null, null, null);
+        var td = object.create('td', null, [extensionsValidPanel, label], null, null, null, null);
         var tr = object.create('tr', null, [th, td], null, null, null, null);
 		tr.setAttribute("valign", "top");
 		table.appendChild(tr);
@@ -1875,6 +2009,7 @@ Member_manage.prototype.bookedList = function(tr, userAccount, offset) {
     
     var user_detail_panel = document.getElementById("user_detail_panel");
     user_detail_panel.classList.add("hidden_panel");
+    object.closeUserInfoPanel();
     
     var leftButtonPanel = document.getElementById("leftButtonPanel");
     leftButtonPanel.classList.remove("hidden_panel");
@@ -1889,6 +2024,7 @@ Member_manage.prototype.bookedList = function(tr, userAccount, offset) {
     booked_list_tab.onclick = function(){
         
         object._console.log(this.id);
+        object.closeUserInfoPanel();
         if (selectedTab != this.id) {
             
             selectedTab = this.id;
@@ -1909,6 +2045,7 @@ Member_manage.prototype.bookedList = function(tr, userAccount, offset) {
     edit_user_tab.onclick = function(){
         
         object._console.log(this.id);
+        object.closeUserInfoPanel();
         if (selectedTab != this.id) {
             
             selectedTab = this.id;
@@ -1946,6 +2083,7 @@ Member_manage.prototype.bookedList = function(tr, userAccount, offset) {
         if (response.status == 'success') {
             
             var bookedList = response.bookedList;
+            var statusElements = {};
             formFields = response.formFields;
             responseOffset = parseInt(response.offset);
             responseLimit = parseInt(response.limit);
@@ -2000,41 +2138,54 @@ Member_manage.prototype.bookedList = function(tr, userAccount, offset) {
                 var td = object.create('td', null, [status], null, null, null, null);
                 td.setAttribute("scope", "row");
                 line_tr.appendChild(td);
+                statusElements[i] = status;
                 
-                var statusClick = false;
-                status.onclick = function(){
+                status.onclick = function(event){
                     
-                    var status = this;
-                    var key = parseInt(this.getAttribute("data-key"));
-                    object._console.log(key);
-                    object._console.log(bookedList[key]);
-                    if (bookedList[key].status != "canceled") {
+                    if (event && typeof event.stopPropagation === "function") {
                         
-                        statusClick = true;
-                        var emailEnableList = object._emailEnableList[parseInt(bookedList[key].accountKey)].emailMessageList;
+                        event.stopPropagation();
+                        
+                    }
+                    var statusEl = this;
+                    var rowKey = parseInt(this.getAttribute("data-key"));
+                    object._console.log(rowKey);
+                    object._console.log(bookedList[rowKey]);
+                    if (bookedList[rowKey] != null && typeof bookedList[rowKey].status === "string" && bookedList[rowKey].status.toLowerCase() !== "canceled") {
+                        
+                        var accountEmailConfig = object._emailEnableList[parseInt(bookedList[rowKey].accountKey)];
+                        var emailEnableList = (accountEmailConfig != null && accountEmailConfig.emailMessageList != null) ? accountEmailConfig.emailMessageList : null;
                         object._console.log(emailEnableList);
-                        object._console.log("enable = " + Boolean(parseInt(emailEnableList.mail_new_admin.enable)));
                         object._booking_manage.setEmailEnableList(emailEnableList);
-                        object._booking_manage.changeStatus(bookedList[key].accountKey, bookedList[key], statusClick, false, function(response){
+                        object._booking_manage.changeStatus(bookedList[rowKey].accountKey, bookedList[rowKey], false, false, function(changeResponse){
                             
-                            object._console.log(bookedList[key]);
-                            object._console.log(response);
-                            statusClick = false;
-                            if (response.status != null) {
+                            object._console.log(bookedList[rowKey]);
+                            object._console.log(changeResponse);
+                            var nextStatus = null;
+                            if (changeResponse != null && typeof changeResponse.bookingStatus === "string" && changeResponse.bookingStatus.length > 0) {
                                 
-                                bookedList[key].status = response.status.toLowerCase();
-                                var statusClassName = "pendingLabel";
-                                if (response.status.toLowerCase() == "approved") {
+                                nextStatus = changeResponse.bookingStatus.toLowerCase();
+                                
+                            } else if (changeResponse != null && typeof changeResponse.status === "string" && changeResponse.status !== "error" && changeResponse.status !== "success") {
+                                
+                                nextStatus = changeResponse.status.toLowerCase();
+                                
+                            }
+                            if (nextStatus != null) {
+                                
+                                bookedList[rowKey].status = nextStatus;
+                                var updatedClassName = "pendingLabel";
+                                if (nextStatus === "approved") {
                                     
-                                    statusClassName = "approvedLabel";
+                                    updatedClassName = "approvedLabel";
                                     
-                                } else if (response.status.toLowerCase() == "canceled") {
+                                } else if (nextStatus === "canceled") {
                                     
-                                    statusClassName = "canceledLabel";
+                                    updatedClassName = "canceledLabel";
                                     
                                 }
-                                status.textContent = object._i18n.get(response.status.toLowerCase());
-                                status.setAttribute("class", statusClassName);
+                                statusEl.textContent = object._i18n.get(nextStatus);
+                                statusEl.setAttribute("class", updatedClassName);
                                 
                             }
                             
@@ -2046,28 +2197,47 @@ Member_manage.prototype.bookedList = function(tr, userAccount, offset) {
                 
                 line_tr.onclick = function(){
                     
-                    if(statusClick == false){
+                    var rowKey = parseInt(this.getAttribute("data-key"));
+                    object._console.log(rowKey);
+                    object._console.log(bookedList[rowKey]);
+                    object.setSelectedKey(rowKey);
+                    object.showUserInfo(rowKey, bookedList[rowKey], true, bookedList[rowKey].accountKey, function(detailResponse){
                         
-                        var key = parseInt(this.getAttribute("data-key"));
-                        object._console.log(key);
-                        object._console.log(bookedList[key]);
-                        object.setSelectedKey(key);
-                        object.showUserInfo(key, bookedList[key], true, bookedList[key].accountKey, function(response){
+                        object._console.log(detailResponse);
+                        var nextStatus = null;
+                        if (detailResponse != null && typeof detailResponse.bookingStatus === "string" && detailResponse.bookingStatus.length > 0) {
                             
-                            object._console.log(response);
-                            if(response.status == "returnButton"){
+                            nextStatus = detailResponse.bookingStatus.toLowerCase();
+                            
+                        } else if (detailResponse != null && typeof detailResponse.status === "string" && detailResponse.status !== "error" && detailResponse.status !== "success") {
+                            
+                            nextStatus = detailResponse.status.toLowerCase();
+                            
+                        }
+                        if (nextStatus != null && bookedList[rowKey] != null) {
+                            
+                            bookedList[rowKey].status = nextStatus;
+                            var rowStatusEl = statusElements[rowKey];
+                            if (rowStatusEl != null) {
                                 
-                                object.reservation_users(reservation_usersPanel, response.month, response.day, response.year, calendarData, accountKey, callback);
-                                
-                            }else{
-                                
-                                //callback(response);
+                                var updatedClassName = "pendingLabel";
+                                if (nextStatus === "approved") {
+                                    
+                                    updatedClassName = "approvedLabel";
+                                    
+                                } else if (nextStatus === "canceled") {
+                                    
+                                    updatedClassName = "canceledLabel";
+                                    
+                                }
+                                rowStatusEl.textContent = object._i18n.get(nextStatus);
+                                rowStatusEl.setAttribute("class", updatedClassName);
                                 
                             }
                             
-                        });
+                        }
                         
-                    }
+                    });
                     
                 };
                 
@@ -2110,10 +2280,43 @@ Member_manage.prototype.bookedList = function(tr, userAccount, offset) {
     
 };
 
+Member_manage.prototype.closeUserInfoPanel = function() {
+    
+    var object = this;
+    object._buttonAction = "reservation_users";
+    var changePanel = document.getElementById("changePanel");
+    if (changePanel != null) {
+        
+        changePanel.setAttribute("class", "return_panel hidden_panel");
+        
+    }
+    var infoPanel = document.getElementById("userInfoPanel");
+    if (infoPanel != null) {
+        
+        infoPanel.setAttribute("class", "return_panel hidden_panel");
+        
+    }
+    var existingBackdrop = document.getElementById("showUserInfo_blockPanel");
+    while (existingBackdrop != null) {
+        
+        if (existingBackdrop.parentNode != null) {
+            
+            existingBackdrop.parentNode.removeChild(existingBackdrop);
+            
+        } else {
+            
+            break;
+            
+        }
+        existingBackdrop = document.getElementById("showUserInfo_blockPanel");
+        
+    }
+    
+};
+
 Member_manage.prototype.showUserInfo = function(key, reservationData, animation, accountKey, callback) {
     
     var object = this;
-    var options = "[]";
     object._buttonAction = "showUserInfo";
     object._console.log("key = " + key);
     object._console.log("buttonAction = " + object._buttonAction);
@@ -2125,13 +2328,28 @@ Member_manage.prototype.showUserInfo = function(key, reservationData, animation,
     var infoPanel = null;
     if (document.getElementById("userInfoPanel") == null) {
         
-        var infoPanel = object.create('div', null, null, 'userInfoPanel', null, null, null);
+        infoPanel = object.create('div', null, null, 'userInfoPanel', null, null, null);
         object._contentPanel.appendChild(infoPanel);
         
     } else {
         
         infoPanel = document.getElementById("userInfoPanel");
         
+    }
+    
+    var staleBackdrop = document.getElementById("showUserInfo_blockPanel");
+    while (staleBackdrop != null) {
+        
+        if (staleBackdrop.parentNode != null) {
+            
+            staleBackdrop.parentNode.removeChild(staleBackdrop);
+            
+        } else {
+            
+            break;
+            
+        }
+        staleBackdrop = document.getElementById("showUserInfo_blockPanel");
         
     }
     
@@ -2149,24 +2367,26 @@ Member_manage.prototype.showUserInfo = function(key, reservationData, animation,
         blockPanel.onclick = function(event) {
             
             object._console.log("blockPanel click");
-            object._buttonAction = "reservation_users";
-            if (document.getElementById("changePanel") != null) {
-                
-                document.getElementById("changePanel").setAttribute("class", "return_panel");
-                
-            }
-            infoPanel.setAttribute("class", "return_panel");
-            object._contentPanel.removeChild(blockPanel);
+            object.closeUserInfoPanel();
             
         };
         
     }
     
+    var accountEmailConfig = object._emailEnableList[parseInt(reservationData.accountKey)];
+    var emailEnableList = (accountEmailConfig != null && accountEmailConfig.emailMessageList != null) ? accountEmailConfig.emailMessageList : null;
+    object._booking_manage.setEmailEnableList(emailEnableList);
+    
     var bookingTimeChange = object.create('div', object._i18n.get("Change"), null, null, null, 'change hidden_panel', {status: '1'} );
     var courseChange = object.create('div', object._i18n.get("Change"), null, null, null, 'change hidden_panel', {status: '1'} );
-    var response = object._booking_manage.showUserDetails(key, {account: calendarAccount, schedule: {}}, reservationData, calendarAccount.key, false, infoPanel, bookingTimeChange, courseChange, function(callback){
+    object._booking_manage.showUserDetails(key, {account: calendarAccount, schedule: {}}, reservationData, calendarAccount.key, true, infoPanel, bookingTimeChange, courseChange, function(detailResponse){
         
-        object._console.log(callback);
+        object._console.log(detailResponse);
+        if (typeof callback === "function") {
+            
+            callback(detailResponse);
+            
+        }
         
     });
     

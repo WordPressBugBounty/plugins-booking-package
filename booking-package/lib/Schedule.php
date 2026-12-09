@@ -6809,6 +6809,7 @@
 						}
 						
 					}
+					unset($response['bookedData']['ipAddress']);
 					$rows[$row] = $response['bookedData'];
 					
 				}
@@ -7388,6 +7389,602 @@
 			$response['calendarAccount'] = $calendarAccount;
 			$response['csv'] = $csv;
 			return $response;
+			
+		}
+		
+		private function buildBookedCustomersSearchWhere($keyword, $accountKey, $status = '') {
+			
+			global $wpdb;
+			$where = array('1 = 1');
+			$params = array();
+			
+			if ($accountKey > 0) {
+				
+				$where[] = '`accountKey` = %d';
+				$params[] = $accountKey;
+				
+			}
+			
+			$allowedStatuses = array('approved', 'pending', 'canceled');
+			if ($status !== '' && in_array($status, $allowedStatuses, true)) {
+				
+				$where[] = '`status` = %s';
+				$params[] = $status;
+				
+			}
+			
+			if ($keyword !== '') {
+				
+				$like = '%' . $wpdb->esc_like($keyword) . '%';
+				$or = array(
+					'`praivateData` LIKE %s',
+					'`emails` LIKE %s',
+					'`user_login` LIKE %s',
+					'`ipAddress` LIKE %s',
+				);
+				$params[] = $like;
+				$params[] = $like;
+				$params[] = $like;
+				$params[] = $like;
+				
+				$encodedKeyword = wp_json_encode($keyword);
+				if (is_string($encodedKeyword) && strlen($encodedKeyword) >= 2) {
+					
+					$jsonKeyword = substr($encodedKeyword, 1, -1);
+					if ($jsonKeyword !== '' && $jsonKeyword !== $keyword) {
+						
+						$or[] = '`praivateData` LIKE %s';
+						$params[] = '%' . $wpdb->esc_like($jsonKeyword) . '%';
+						
+					}
+					
+				}
+				
+				if (ctype_digit($keyword)) {
+					
+					$or[] = '`key` = %d';
+					$params[] = intval($keyword);
+					
+				}
+				
+				$where[] = '(' . implode(' OR ', $or) . ')';
+				
+			}
+			
+			return array(
+				'where' => implode(' AND ', $where),
+				'params' => $params,
+			);
+			
+		}
+		
+		private function formatBookedCustomerSearchItem($row, &$calendarAccountsCache, $defaultCurrency, $dateFormat, $positionOfWeek) {
+			
+			$rowAccountKey = isset($row['accountKey']) ? intval($row['accountKey']) : 0;
+			if (!array_key_exists($rowAccountKey, $calendarAccountsCache)) {
+				
+				$calendarAccountsCache[$rowAccountKey] = $this->getCalendarAccount($rowAccountKey);
+				
+			}
+			$calendarAccount = $calendarAccountsCache[$rowAccountKey];
+			
+			$originalTimezone = date_default_timezone_get();
+			if (is_array($calendarAccount) && isset($calendarAccount['timezone']) && $calendarAccount['timezone'] !== 'none' && $calendarAccount['timezone'] !== '') {
+				
+				@date_default_timezone_set($calendarAccount['timezone']);
+				
+			}
+			
+			$calendarType = (isset($row['type']) && $row['type'] !== '') ? $row['type'] : ((is_array($calendarAccount) && isset($calendarAccount['type'])) ? $calendarAccount['type'] : 'day');
+			$rowCurrency = (isset($row['currency']) && $row['currency'] !== '') ? $row['currency'] : $defaultCurrency;
+			$calendarName = (isset($row['accountName']) && $row['accountName'] !== '') ? $row['accountName'] : ((is_array($calendarAccount) && isset($calendarAccount['name'])) ? $calendarAccount['name'] : '');
+			$courseName = isset($row['courseName']) && is_string($row['courseName']) ? $row['courseName'] : '';
+			$bookingDate = '';
+			$year = 0;
+			$month = 0;
+			$day = 0;
+			$amount = 0;
+			
+			if ($calendarType === 'day') {
+				
+				$unixTime = isset($row['scheduleUnixTime']) ? intval($row['scheduleUnixTime']) : 0;
+				$scheduleTitle = isset($row['scheduleTitle']) ? $row['scheduleTitle'] : '';
+				if ($unixTime > 0) {
+					
+					$bookingDate = $this->dateFormat($dateFormat, $positionOfWeek, $unixTime, $scheduleTitle, true, false, 'text');
+					$year = intval(date('Y', $unixTime));
+					$month = intval(date('n', $unixTime));
+					$day = intval(date('j', $unixTime));
+					
+				}
+				
+				$coupon = null;
+				if (isset($row['coupon']) && !empty($row['coupon'])) {
+					
+					$decodedCoupon = json_decode($row['coupon'], true);
+					if (is_array($decodedCoupon)) {
+						
+						$coupon = $decodedCoupon;
+						
+					}
+					
+				}
+				
+				$amount = intval($row['scheduleCost'] ?? 0) + intval($row['courseCost'] ?? 0);
+				$serviceNames = array();
+				if (is_array($calendarAccount) && !empty($calendarAccount)) {
+					
+					$responseGuests = $this->jsonDecodeForGuests(isset($row['guests']) ? $row['guests'] : '');
+					$guestsForService = (is_array($responseGuests) && isset($responseGuests['guests'])) ? $responseGuests['guests'] : array();
+					$decodedOptions = isset($row['options']) ? json_decode($row['options'], true) : array();
+					$amount += $this->getSelectedGuestTotalAmount($calendarAccount, $guestsForService);
+					$applicantCount = isset($row['applicantCount']) ? intval($row['applicantCount']) : 1;
+					$servicesDetails = $this->getSelectedServices($calendarAccount, $decodedOptions, $guestsForService, "options", array(), $applicantCount, false);
+					if (is_array($servicesDetails)) {
+						
+						if (isset($servicesDetails['cost'])) {
+							
+							$amount += intval($servicesDetails['cost']);
+							
+						}
+						
+						if (isset($servicesDetails['object']) && is_array($servicesDetails['object'])) {
+							
+							foreach ($servicesDetails['object'] as $service) {
+								
+								if (isset($service['name']) && $service['name'] !== '') {
+									
+									$serviceNames[] = $service['name'];
+									
+								}
+								
+							}
+							
+						}
+						
+					}
+					
+				}
+				
+				if ($courseName === '' && count($serviceNames) > 0) {
+					
+					$courseName = implode(', ', $serviceNames);
+					
+				}
+				
+				$amount = $this->getDiscountCostByCoupon($coupon, $amount);
+				$taxes = isset($row['taxes']) ? json_decode($row['taxes'], true) : array();
+				if (is_array($taxes)) {
+					
+					foreach ($taxes as $tax) {
+						
+						if (!is_array($tax) || !isset($tax['type'])) {
+							
+							continue;
+							
+						}
+						
+						if ($tax['type'] == 'tax' && isset($tax['tax']) && $tax['tax'] == 'tax_exclusive') {
+							
+							$amount += isset($tax['taxValue']) ? intval($tax['taxValue']) : 0;
+							
+						} else if ($tax['type'] == 'surcharge') {
+							
+							$amount += isset($tax['taxValue']) ? intval($tax['taxValue']) : 0;
+							
+						}
+						
+					}
+					
+				}
+				
+			} else {
+				
+				$checkInTime = isset($row['checkIn']) ? intval($row['checkIn']) : 0;
+				$checkOutTime = isset($row['checkOut']) ? intval($row['checkOut']) : 0;
+				$checkInText = $checkInTime > 0 ? $this->dateFormat($dateFormat, $positionOfWeek, $checkInTime, null, false, false, 'text') : '';
+				$checkOutText = $checkOutTime > 0 ? $this->dateFormat($dateFormat, $positionOfWeek, $checkOutTime, null, false, false, 'text') : '';
+				$bookingDate = trim($checkInText . ($checkOutText !== '' ? ' - ' . $checkOutText : ''));
+				if ($checkInTime > 0) {
+					
+					$year = intval(date('Y', $checkInTime));
+					$month = intval(date('n', $checkInTime));
+					$day = intval(date('j', $checkInTime));
+					
+				}
+				
+				$accommodationDetails = isset($row['accommodationDetails']) ? json_decode($row['accommodationDetails'], true) : null;
+				if (is_array($accommodationDetails) && isset($accommodationDetails['totalCost'])) {
+					
+					$amount = intval($accommodationDetails['totalCost']);
+					
+				}
+				
+			}
+			
+			@date_default_timezone_set($originalTimezone);
+			
+			$customerNameParts = array();
+			$emailList = array();
+			$formFields = array();
+			$formFieldLabels = array();
+			$praivateData = isset($row['praivateData']) ? json_decode($row['praivateData'], true) : array();
+			if (is_array($praivateData)) {
+				
+				foreach ($praivateData as $field) {
+					
+					if (!is_array($field)) {
+						
+						continue;
+						
+					}
+					
+					$val = '';
+					if (isset($field['value'])) {
+						
+						if (is_string($field['value']) || is_numeric($field['value'])) {
+							
+							$val = trim((string) $field['value']);
+							
+						} else if (is_array($field['value'])) {
+							
+							$val = trim(implode(' ', $field['value']));
+							
+						}
+						
+					}
+					
+					$rawId = isset($field['id']) ? trim((string) $field['id']) : '';
+					$rawName = (isset($field['name']) && is_string($field['name'])) ? trim(stripslashes($field['name'])) : '';
+					$fieldKey = '';
+					if ($rawId !== '' && $rawId !== 'undefined') {
+						
+						$fieldKey = 'form_' . $rawId;
+						
+					} else if ($rawName !== '') {
+						
+						$fieldKey = 'form_label_' . md5($rawName);
+						
+					}
+					
+					if ($fieldKey !== '') {
+						
+						$formFields[$fieldKey] = $val;
+						$formFieldLabels[$fieldKey] = $rawName !== '' ? $rawName : $rawId;
+						
+					}
+					
+					if ($val !== '') {
+						
+						if (isset($field['isName']) && ($field['isName'] === 'true' || $field['isName'] === true || $field['isName'] === 1 || $field['isName'] === '1')) {
+							
+							$customerNameParts[] = $val;
+							
+						}
+						
+						if (isset($field['isEmail']) && ($field['isEmail'] === 'true' || $field['isEmail'] === true || $field['isEmail'] === 1 || $field['isEmail'] === '1')) {
+							
+							$emailList[] = $val;
+							
+						}
+						
+					}
+					
+				}
+				
+			}
+			
+			$decodedEmails = isset($row['emails']) ? json_decode($row['emails'], true) : array();
+			if (is_array($decodedEmails)) {
+				
+				foreach ($decodedEmails as $em) {
+					
+					if (is_string($em) && trim($em) !== '') {
+						
+						$emailList[] = trim($em);
+						
+					}
+					
+				}
+				
+			}
+			$emailList = array_values(array_unique($emailList));
+			
+			$payId = isset($row['payId']) && is_string($row['payId']) ? trim($row['payId']) : '';
+			$payName = isset($row['payName']) && is_string($row['payName']) ? trim($row['payName']) : '';
+			$payMode = isset($row['payMode']) && is_string($row['payMode']) ? trim($row['payMode']) : '';
+			if ($payId === 'stripe') {
+				
+				$paymentMethod = __('Pay with Stripe', 'booking-package');
+				
+			} else if ($payId === 'stripe_konbini') {
+				
+				$paymentMethod = __('Pay at Convenience Store', 'booking-package');
+				
+			} else if ($payId === 'stripe_paypay') {
+				
+				$paymentMethod = sprintf(__('Pay with %s', 'booking-package'), 'PayPay');
+				
+			} else if ($payId === 'paypal') {
+				
+				$paymentMethod = __('Pay with PayPal', 'booking-package');
+				
+			} else if ($payName !== '' && strtolower($payMode) !== 'locally' && strtolower($payId) !== 'locally') {
+				
+				$paymentMethod = $payName;
+				
+			} else if ($payMode !== '' && strtolower($payMode) !== 'locally') {
+				
+				$paymentMethod = $payMode;
+				
+			} else {
+				
+				$paymentMethod = __('Local Payment', 'booking-package');
+				
+			}
+			$formattedAmount = $this->formatCost($amount, $rowCurrency);
+			
+			return array(
+				'key' => intval($row['key']),
+				'accountKey' => $rowAccountKey,
+				'type' => $calendarType,
+				'bookingDate' => $bookingDate,
+				'year' => $year,
+				'month' => $month,
+				'day' => $day,
+				'calendarName' => $calendarName,
+				'courseName' => $courseName,
+				'customerName' => implode(' ', $customerNameParts),
+				'customerEmail' => implode(', ', $emailList),
+				'userLogin' => isset($row['user_login']) ? (string) $row['user_login'] : '',
+				'amount' => $formattedAmount,
+				'paymentMethod' => $paymentMethod,
+				'payId' => isset($row['payId']) ? (string) $row['payId'] : '',
+				'payToken' => isset($row['payToken']) ? (string) $row['payToken'] : '',
+				'status' => isset($row['status']) ? (string) $row['status'] : '',
+				'cancellationToken' => isset($row['cancellationToken']) ? (string) $row['cancellationToken'] : '',
+				'formFields' => $formFields,
+				'formFieldLabels' => $formFieldLabels,
+			);
+			
+		}
+		
+		public function searchBookedCustomers() {
+			
+			global $wpdb;
+			$keyword = isset($_POST['keyword']) ? trim(sanitize_text_field(wp_unslash($_POST['keyword']))) : '';
+			$accountKey = isset($_POST['accountKey']) ? intval($_POST['accountKey']) : 0;
+			$status = isset($_POST['status']) ? strtolower(trim(sanitize_text_field(wp_unslash($_POST['status'])))) : '';
+			$page = isset($_POST['page']) ? max(1, intval($_POST['page'])) : 1;
+			$perPage = isset($_POST['perPage']) ? intval($_POST['perPage']) : 50;
+			if ($perPage < 1 || $perPage > 100) {
+				
+				$perPage = 50;
+				
+			}
+			$offset = ($page - 1) * $perPage;
+			
+			$table_name = $wpdb->prefix . "booking_package_booked_customers";
+			$whereData = $this->buildBookedCustomersSearchWhere($keyword, $accountKey, $status);
+			$whereSql = $whereData['where'];
+			$params = $whereData['params'];
+			
+			$countSql = "SELECT COUNT(*) FROM `" . $table_name . "` WHERE " . $whereSql . ";";
+			if (count($params) > 0) {
+				
+				$countSql = $wpdb->prepare($countSql, $params);
+				
+			}
+			$total = intval($wpdb->get_var($countSql));
+			$totalPages = $total > 0 ? intval(ceil($total / $perPage)) : 1;
+			
+			$selectParams = $params;
+			$selectParams[] = $perPage;
+			$selectParams[] = $offset;
+			$selectSql = $wpdb->prepare(
+				"SELECT * FROM `" . $table_name . "` WHERE " . $whereSql . " ORDER BY `key` DESC LIMIT %d OFFSET %d;",
+				$selectParams
+			);
+			$rows = $wpdb->get_results($selectSql, ARRAY_A);
+			
+			$defaultCurrency = get_option($this->prefix . "currency", 'usd');
+			$dateFormat = intval(get_option($this->prefix . "dateFormat", 0));
+			$positionOfWeek = get_option($this->prefix . "positionOfWeek", "before");
+			$calendarAccountsCache = array();
+			$items = array();
+			
+			foreach ((array) $rows as $row) {
+				
+				$item = $this->formatBookedCustomerSearchItem($row, $calendarAccountsCache, $defaultCurrency, $dateFormat, $positionOfWeek);
+				unset($item['formFields'], $item['formFieldLabels']);
+				$items[] = $item;
+				
+			}
+			
+			$emailEnableListByAccount = array();
+			$accountKeys = array();
+			foreach ($items as $searchItem) {
+				
+				$itemAccountKey = isset($searchItem['accountKey']) ? intval($searchItem['accountKey']) : 0;
+				if ($itemAccountKey > 0 && !isset($emailEnableListByAccount[$itemAccountKey])) {
+					
+					$accountKeys[] = $itemAccountKey;
+					$emailEnableListByAccount[$itemAccountKey] = array(
+						'booking_approved_notification' => array('enable' => 0),
+						'booking_pending_notification' => array('enable' => 0),
+						'booking_cancellation_notification' => array('enable' => 0),
+					);
+					
+				}
+				
+			}
+			if (count($accountKeys) > 0) {
+				
+				$emailTableName = $wpdb->prefix . 'booking_package_email_settings';
+				$placeholders = implode(', ', array_fill(0, count($accountKeys), '%d'));
+				$emailSql = $wpdb->prepare(
+					"SELECT `accountKey`, `mail_id`, `enable` FROM `" . $emailTableName . "` WHERE `accountKey` IN (" . $placeholders . ") AND `mail_id` IN ('booking_approved_notification', 'booking_pending_notification', 'booking_cancellation_notification');",
+					$accountKeys
+				);
+				$emailRows = $wpdb->get_results($emailSql, ARRAY_A);
+				foreach ((array) $emailRows as $emailRow) {
+					
+					$itemAccountKey = isset($emailRow['accountKey']) ? intval($emailRow['accountKey']) : 0;
+					$mailId = isset($emailRow['mail_id']) ? (string) $emailRow['mail_id'] : '';
+					if (isset($emailEnableListByAccount[$itemAccountKey]) && isset($emailEnableListByAccount[$itemAccountKey][$mailId])) {
+						
+						$emailEnableListByAccount[$itemAccountKey][$mailId]['enable'] = isset($emailRow['enable']) ? intval($emailRow['enable']) : 0;
+						
+					}
+					
+				}
+				
+			}
+			
+			return array(
+				'status' => 'success',
+				'items' => $items,
+				'emailEnableList' => $emailEnableListByAccount,
+				'total' => $total,
+				'page' => $page,
+				'perPage' => $perPage,
+				'totalPages' => $totalPages,
+			);
+			
+		}
+		
+		public function getDownloadSearchedCSV() {
+			
+			global $wpdb;
+			$keyword = isset($_POST['keyword']) ? trim(sanitize_text_field(wp_unslash($_POST['keyword']))) : '';
+			$accountKey = isset($_POST['accountKey']) ? intval($_POST['accountKey']) : 0;
+			$status = isset($_POST['status']) ? strtolower(trim(sanitize_text_field(wp_unslash($_POST['status'])))) : '';
+			
+			$table_name = $wpdb->prefix . "booking_package_booked_customers";
+			$whereData = $this->buildBookedCustomersSearchWhere($keyword, $accountKey, $status);
+			$whereSql = $whereData['where'];
+			$params = $whereData['params'];
+			
+			$selectSql = "SELECT * FROM `" . $table_name . "` WHERE " . $whereSql . " ORDER BY `key` DESC;";
+			if (count($params) > 0) {
+				
+				$selectSql = $wpdb->prepare($selectSql, $params);
+				
+			}
+			$rows = $wpdb->get_results($selectSql, ARRAY_A);
+			
+			$defaultCurrency = get_option($this->prefix . "currency", 'usd');
+			$dateFormat = intval(get_option($this->prefix . "dateFormat", 0));
+			$positionOfWeek = get_option($this->prefix . "positionOfWeek", "before");
+			$calendarAccountsCache = array();
+			
+			$formattedItems = array();
+			$customFieldColumns = array();
+			foreach ((array) $rows as $row) {
+				
+				$item = $this->formatBookedCustomerSearchItem($row, $calendarAccountsCache, $defaultCurrency, $dateFormat, $positionOfWeek);
+				$formattedItems[] = $item;
+				if (isset($item['formFieldLabels']) && is_array($item['formFieldLabels'])) {
+					
+					foreach ($item['formFieldLabels'] as $fieldKey => $fieldLabel) {
+						
+						if (!array_key_exists($fieldKey, $customFieldColumns)) {
+							
+							$customFieldColumns[$fieldKey] = $fieldLabel;
+							
+						}
+						
+					}
+					
+				}
+				
+			}
+			
+			$headerRow = array(
+				'ID',
+				'Status',
+				'Booking Date',
+				'Calendar',
+				'Service',
+				'Customer Name',
+				'Email',
+				'Username',
+				'Amount',
+				'Payment Method',
+				'Payment ID',
+			);
+			foreach ($customFieldColumns as $fieldLabel) {
+				
+				$headerRow[] = $fieldLabel;
+				
+			}
+			
+			$customersList = array();
+			$customersList[] = $headerRow;
+			
+			foreach ($formattedItems as $item) {
+				
+				$csvRow = array(
+					$item['key'],
+					$item['status'],
+					$item['bookingDate'],
+					$item['calendarName'],
+					$item['courseName'],
+					$item['customerName'],
+					$item['customerEmail'],
+					$item['userLogin'],
+					$item['amount'],
+					$item['paymentMethod'],
+					isset($item['payToken']) ? $item['payToken'] : '',
+				);
+				foreach ($customFieldColumns as $fieldKey => $fieldLabel) {
+					
+					$csvRow[] = (isset($item['formFields']) && array_key_exists($fieldKey, $item['formFields'])) ? $item['formFields'][$fieldKey] : '';
+					
+				}
+				$customersList[] = $csvRow;
+				
+			}
+			
+			$lineBreakCodes = get_option($this->prefix . 'lineBreakCodesInCsv', 'LF');
+			$fp = fopen('php://temp', 'r+');
+			foreach ((array) $customersList as $value) {
+				
+				$safe_row = array_map(function($field) {
+					
+					if (is_string($field) && strlen($field) > 0) {
+						
+						$first_char = $field[0];
+						if (in_array($first_char, array('=', '+', '-', '@', "\t", "\r"), true)) {
+							
+							return "'" . $field;
+							
+						}
+						
+					}
+					return $field;
+					
+				}, $value);
+				
+				fputcsv($fp, $safe_row);
+				
+			}
+			
+			rewind($fp);
+			$csv = stream_get_contents($fp);
+			fclose($fp);
+			
+			if ($lineBreakCodes !== 'LF') {
+				
+				$csv = str_replace("\n", "\r\n", str_replace("\r\n", "\n", $csv));
+				
+			}
+			
+			return array(
+				'status' => 'success',
+				'csv' => $csv,
+				'count' => count($rows),
+			);
 			
 		}
 		
@@ -9219,11 +9816,55 @@
 			
 		}
 		
+		private function isStripeIntentMethodAllowed($method) {
+			
+			if (is_ssl() === false) {
+				
+				return false;
+				
+			}
+			$stripe_active = intval(get_option($this->prefix . 'stripe_active', 0));
+			$public_key = get_option($this->prefix . 'stripe_public_key', null);
+			$secret_key = get_option($this->prefix . 'stripe_secret_key', null);
+			if ($stripe_active !== 1 || empty($public_key) || empty($secret_key)) {
+				
+				return false;
+				
+			}
+			$currency = strtolower(trim((string) get_option($this->prefix . 'currency', 'usd')));
+			if (($method === 'stripe_paypay' || $method === 'stripe_konbini') && $currency !== 'jpy') {
+				
+				return false;
+				
+			}
+			$accountKey = isset($_POST['accountKey']) ? intval($_POST['accountKey']) : 0;
+			if ($accountKey <= 0) {
+				
+				return false;
+				
+			}
+			$calendarAccount = $this->getCalendarAccount($accountKey);
+			if (!is_array($calendarAccount) || !isset($calendarAccount['paymentMethod'])) {
+				
+				return false;
+				
+			}
+			$allowed = array_filter(array_map('trim', explode(',', strtolower((string) $calendarAccount['paymentMethod']))));
+			return in_array($method, $allowed, true);
+			
+		}
+		
 		public function intentForStripe() {
 
 			if (has_filter('booking_package_schedule_intent_stripe')) {
 				
 				return apply_filters('booking_package_schedule_intent_stripe', array('status' => false));
+				
+			}
+
+			if ($this->isStripeIntentMethodAllowed('stripe') === false) {
+				
+				return array('status' => false);
 				
 			}
 
@@ -9256,6 +9897,12 @@
 				
 			}
 
+			if ($this->isStripeIntentMethodAllowed('stripe') === false) {
+				
+				return array('status' => false);
+				
+			}
+
 			global $wpdb;
 			$verifyAmount = $this->getVerifyAmountForStripePayments($_POST['amount']);
 			if ($verifyAmount !== false && $verifyAmount !== 0) {
@@ -9285,6 +9932,12 @@
 				
 			}
 
+			if ($this->isStripeIntentMethodAllowed('stripe_paypay') === false) {
+				
+				return array('status' => false);
+				
+			}
+
 			global $wpdb;
 			$verifyAmount = $this->getVerifyAmountForStripePayments($_POST['amount']);
 			if ($verifyAmount !== false && $verifyAmount !== 0) {
@@ -9311,6 +9964,12 @@
 			if (has_filter('booking_package_schedule_intent_stripe_konbini')) {
 				
 				return apply_filters('booking_package_schedule_intent_stripe_konbini', array('status' => false));
+				
+			}
+
+			if ($this->isStripeIntentMethodAllowed('stripe_konbini') === false) {
+				
+				return array('status' => false);
 				
 			}
 
@@ -9474,7 +10133,7 @@
 			
 		}
 		
-		public function blocksEmail($user_id, $emails) {
+		public function blocksEmail($user_id, $emails, $clientIp = null) {
 			
 			global $wpdb;
 			$response = array('status' => 'success', 'message' => null);
@@ -9483,17 +10142,44 @@
 				
 				for ($i = 0; $i < count($emails); $i++) {
 					
-					$email = $emails[$i];
+					$email = strtolower(trim(sanitize_email($emails[$i])));
+					if ($email === '') {
+						
+						continue;
+						
+					}
 					$sql = $wpdb->prepare(
-						"SELECT `key` FROM `" . $table_name . "` WHERE `value` = %s;", 
-						array(sanitize_email($email))
+						"SELECT `key` FROM `" . $table_name . "` WHERE `type` = %s AND LOWER(`value`) = %s;", 
+						array('email', $email)
 					);
 					$row = $wpdb->get_row($sql, ARRAY_A);
 					if (!is_null($row)) {
 						
 						$response['status'] = 'error';
 						$response['message'] = __('Sorry, we have blocked your booking.', 'booking-package');
-						break;
+						return $response;
+						
+					}
+					
+				}
+				
+			}
+			
+			$resolvedIp = ($clientIp !== null) ? booking_package_setting::normalizeIp($clientIp) : booking_package_setting::getNormalizedClientIp();
+			if ($resolvedIp !== null) {
+				
+				$sql = $wpdb->prepare(
+					"SELECT `value` FROM `" . $table_name . "` WHERE `type` = %s;", 
+					array('ip')
+				);
+				$ipRows = $wpdb->get_results($sql, ARRAY_A);
+				foreach ((array) $ipRows as $ipRow) {
+					
+					if (isset($ipRow['value']) && booking_package_setting::ipMatchesRule($resolvedIp, $ipRow['value'])) {
+						
+						$response['status'] = 'error';
+						$response['message'] = __('Sorry, we have blocked your booking.', 'booking-package');
+						return $response;
 						
 					}
 					
@@ -10471,11 +11157,15 @@
 				
 			}
 			
-			$blocksEmailEesult = $this->blocksEmail($response_user['user_id'], $emails);
-			if ($blocksEmailEesult['status'] == 'error') {
+			if ($administrator === false) {
 				
-				$this->cancelPayment();
-				return $blocksEmailEesult;
+				$blocksEmailEesult = $this->blocksEmail($response_user['user_id'], $emails);
+				if ($blocksEmailEesult['status'] == 'error') {
+					
+					$this->cancelPayment();
+					return $blocksEmailEesult;
+					
+				}
 				
 			}
 			
@@ -10867,7 +11557,58 @@
 						$stripe_konbini = 0;
 						$stripe_paypay = 0;
 						$onlinePaymentErrorResponse = array();
-						$available_methods = array_filter(array_map('trim', explode(",", strtolower($calendarAccount['paymentMethod']))));
+						$raw_methods = array_filter(array_map('trim', explode(",", strtolower($calendarAccount['paymentMethod']))));
+						$active_currency = strtolower(trim((string) get_option($this->prefix . "currency", "usd")));
+						$stripe_ready = (
+							is_ssl() === true
+							&& intval(get_option($this->prefix . 'stripe_active', 0)) === 1
+							&& !empty(get_option($this->prefix . 'stripe_public_key', null))
+							&& !empty(get_option($this->prefix . 'stripe_secret_key', null))
+						);
+						$paypal_ready = (
+							intval(get_option($this->prefix . 'paypal_active', 0)) === 1
+							&& !empty(get_option($this->prefix . 'paypal_client_id', null))
+							&& !empty(get_option($this->prefix . 'paypal_secret_key', null))
+						);
+						$available_methods = array();
+						foreach ($raw_methods as $m) {
+							
+							if ($m === 'locally') {
+								
+								$available_methods[] = $m;
+								
+							} else if ($m === 'stripe') {
+								
+								if ($stripe_ready) {
+									
+									$available_methods[] = $m;
+									
+								}
+								
+							} else if ($m === 'stripe_paypay' || $m === 'stripe_konbini') {
+								
+								if ($stripe_ready && $active_currency === 'jpy') {
+									
+									$available_methods[] = $m;
+									
+								}
+								
+							} else if ($m === 'paypal') {
+								
+								if ($paypal_ready) {
+									
+									$available_methods[] = $m;
+									
+								}
+								
+							}
+							
+						}
+						if (count($available_methods) === 0) {
+							
+							$available_methods = array('locally');
+							
+						}
 						$online_methods = array('stripe', 'stripe_paypay', 'stripe_konbini', 'paypal');
 						$has_online_method = !empty(array_intersect($available_methods, $online_methods));
 						$allows_locally = in_array('locally', $available_methods, true);
@@ -11104,8 +11845,7 @@
 						}
 						
 						$status = $this->getStatus();
-						if (isset($stripe_konbini) && intval($stripe_konbini) === 1 && isset($payResponse) && is_array($payResponse) && isset($payResponse['status']) && $payResponse['status'] === 'requires_action') {
-							
+						if (intval($stripe_konbini) === 1 && is_array($payResponse) && isset($payResponse['status']) && in_array($payResponse['status'], array('requires_action', 'requires_payment_method'), true)) {							
 							$status = 'pending';
 							
 						}
@@ -12397,6 +13137,13 @@
 				
 			}
 			
+			$ipAddress = null;
+			if ($administrator === false && intval(get_option($this->prefix . 'saveIpAddress', 0)) === 1) {
+				
+				$ipAddress = booking_package_setting::getNormalizedClientIp();
+				
+			}
+			
 			$table_name = $wpdb->prefix . "booking_package_booked_customers";
 			$valueArray = array(
 				'reserveTime' => intval($sendDate), 
@@ -12436,6 +13183,7 @@
 				'coupon' => sanitize_text_field($coupon),
 				'emails' => sanitize_text_field( json_encode($emails )),
 				'locale' => sanitize_text_field( get_locale() ),
+				'ipAddress' => $ipAddress,
 			);
 			
 			$bool = $wpdb->insert(
@@ -12445,7 +13193,7 @@
 					'%d', '%d', '%s', '%d', '%s', '%s', '%s', '%d', '%s', '%d', 
 					'%d', '%s', '%d', '%d', '%d', '%s', '%s', '%s', '%s', '%s', 
 					'%s', '%s', '%d', '%d', '%s', '%s', '%s', '%s', '%s', '%s', 
-					'%s', '%d', '%s', '%s', '%s', '%s', '%s', 
+					'%s', '%d', '%s', '%s', '%s', '%s', '%s', '%s', 
 				)
 			);
 			#$ressponse['insert'] = $bool;
@@ -12537,6 +13285,7 @@
         			
         		}
         		$row['guests'] = $guests;
+        		unset($row['ipAddress']);
         		
         		return array("status" => "success", "details" => $row);
         		
@@ -12696,6 +13445,61 @@
 						
 					}
 					
+					$setting = new booking_package_setting($this->prefix, $this->pluginName);
+					if (isset($_POST['refound']) && intval($_POST['refound']) == 1 && is_user_logged_in() && $setting->verifyPermissionRules('deleteBookingData') === true) {
+						
+						$normalizedPayId = strtolower(trim((string) $payId));
+						$trimmedPayToken = trim((string) $payToken);
+						$refundablePayIds = array('stripe', 'stripe_konbini', 'stripe_paypay', 'paypal');
+						if (in_array($normalizedPayId, $refundablePayIds, true) && $trimmedPayToken !== '') {
+							
+							$payment_live = 0;
+							$stripe_public_key = null;
+							$stripe_secret_key = null;
+							if ($normalizedPayId === 'stripe' || $normalizedPayId === 'stripe_konbini' || $normalizedPayId === 'stripe_paypay') {
+								
+								$stripe_secret_key = get_option($this->prefix . "stripe_secret_key", null);
+								if (empty($stripe_secret_key)) {
+									
+									return array('status' => 'error', 'message' => __('Payment API credentials are not configured for refund.', 'booking-package'));
+									
+								}
+								
+							} else if ($normalizedPayId === 'paypal') {
+								
+								$payment_live = get_option($this->prefix . "paypal_live", "0");
+								$stripe_public_key = get_option($this->prefix . "paypal_client_id", null);
+								$stripe_secret_key = get_option($this->prefix . "paypal_secret_key", null);
+								if (empty($stripe_public_key) || empty($stripe_secret_key)) {
+									
+									return array('status' => 'error', 'message' => __('Payment API credentials are not configured for refund.', 'booking-package'));
+									
+								}
+								
+							}
+							
+							$creditCard = new booking_package_CreditCard($this->pluginName, $this->prefix);
+							$refound = $creditCard->cancel($normalizedPayId, $stripe_public_key, $stripe_secret_key, $payment_live, $trimmedPayToken);
+							if ((isset($refound['status']) && $refound['status'] === 'error') || isset($refound['error'])) {
+								
+								if (!isset($refound['status'])) {
+									
+									$refound['status'] = 'error';
+									
+								}
+								if (!isset($refound['message']) && isset($refound['error'])) {
+									
+									$refound['message'] = $refound['error'];
+									
+								}
+								return $refound;
+								
+							}
+							
+						}
+						
+					}
+					
 					if ($status != 'canceled' || $forceRelease === true) {
 						
 						if ($calendarAccount['type'] == 'hotel') {
@@ -12815,58 +13619,6 @@
 						$this->updateBookingCount('remove', $scheduleKey, intval($applicantCount));
 						
             		}
-					
-					$setting = new booking_package_setting($this->prefix, $this->pluginName);
-					if (isset($_POST['refound']) && intval($_POST['refound']) == 1 && is_user_logged_in() && $setting->verifyPermissionRules('deleteBookingData') === true) {
-						
-						$payment_active = 0;
-						$payment_mode = 0;
-						$payment_live = 0;
-						$stripe_public_key = null;
-						$stripe_secret_key = null;
-						if ($payId == 'stripe' || $payId == 'stripe_konbini' || $payId == 'stripe_paypay') {
-							
-							#$payment_active = get_option($this->prefix."stripe_active", "0");
-							$payment_active = 0;
-							if (!is_bool(array_search(strtolower($payId), $paymentMethod))) {
-								
-								$payment_active = 1;
-								
-							}
-							
-							$stripe_secret_key = get_option($this->prefix."stripe_secret_key", null);
-							
-						} else if($payId == 'paypal') {
-							
-							#$payment_active = get_option($this->prefix."paypal_active", "0");
-							$payment_active = 0;
-							if (!is_bool(array_search(strtolower($payId), $paymentMethod))) {
-								
-								$payment_active = 1;
-								
-							}
-							
-							$payment_live = get_option($this->prefix."paypal_live", "0");
-							$stripe_public_key = get_option($this->prefix."paypal_client_id", null);
-							$stripe_secret_key = get_option($this->prefix."paypal_secret_key", null);
-							
-						}
-						
-						
-						if (intval($payment_active) == 1 && !is_null($stripe_secret_key)) {
-							
-							$creditCard = new booking_package_CreditCard($this->pluginName, $this->prefix);
-							$refound = $creditCard->cancel($payId, $stripe_public_key, $stripe_secret_key, $payment_live, $payToken);
-							if (isset($refound['status']) && $refound['status'] == 'error') {
-								
-								return $refound;
-								die();
-								
-							}
-							
-						}
-						
-					}
 					
 					if (intval($sendEmail) == 1) {
 						

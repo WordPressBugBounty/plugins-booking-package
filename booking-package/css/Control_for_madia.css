@@ -160,13 +160,6 @@
         
     }
     
-    #incompletelyDeletedScheduleAlertPanel {
-        
-        margin: 0 5%;
-        left: 0;
-        
-    }
-    
     #loadSchedulesPanel {
         
         z-index: 170002;
@@ -975,35 +968,13 @@
     
     #selectionSchedule {
         
-        top: 50px;
-        bottom: 0px;
         z-index: 160002;
-        
-    }
-    
-    #selectionSchedule .buttonPanel {
-        
-        position: absolute;
-        bottom: 0;
         
     }
     
     #loadSchedulesPanel .fromTo {
         
         display: block;
-        
-    }
-    
-    #loadSchedulesPanel .from, #loadSchedulesPanel .to {
-        
-        display: inline-block;
-        width: 50px;
-        
-    }
-    
-    #selectionSchedule .openAnimation {
-        
-        height: 250px;
         
     }
     

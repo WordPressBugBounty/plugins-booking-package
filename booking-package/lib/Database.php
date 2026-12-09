@@ -333,6 +333,7 @@
 					"coupon"						=> "`coupon` TEXT DEFAULT NULL",
 					"bookingReminder"				=> "`bookingReminder` INT(11) DEFAULT 0",
 					"locale"						=> "`locale` VARCHAR(10) DEFAULT 'en_US'",
+					"ipAddress"						=> "`ipAddress` VARCHAR(45) DEFAULT NULL",
 				),
 			);
 			
