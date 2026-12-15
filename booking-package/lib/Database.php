@@ -127,6 +127,8 @@
 					"customizeLayoutsBool"							=> "`customizeLayoutsBool` INT(1) DEFAULT 0",
 					"customizeLayouts"								=> "`customizeLayouts` TEXT DEFAULT NULL",
 					"maxBookingSlotsPerDay"							=> "`maxBookingSlotsPerDay` TEXT DEFAULT NULL",
+					"aiAgentMode"									=> "`aiAgentMode` VARCHAR(32) NOT NULL DEFAULT 'disabled'",
+					"aiAgentNotes"									=> "`aiAgentNotes` TEXT DEFAULT NULL",
 				),
 			);
 			
@@ -505,6 +507,47 @@
 					"date"					=> "`date` INT(11) DEFAULT NULL",
 				),
 			);
+
+			$table_name = $wpdb->prefix . 'booking_package_ai_logs';
+			$this->db_object[$table_name] = array(
+				"table" => $table_name,
+				"sql" => "CREATE TABLE " . $table_name . " (%s) " . $charset_collate . ";",
+				"columns" => array(
+					"key"                  => "`key` BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY",
+					"created"              => "`created` INT(11) NOT NULL",
+					"channel"              => "`channel` VARCHAR(20) NOT NULL DEFAULT ''",
+					"ability"              => "`ability` VARCHAR(100) NOT NULL DEFAULT ''",
+					"booking_context"      => "`booking_context` VARCHAR(20) NOT NULL DEFAULT ''",
+					"actor_user_id"        => "`actor_user_id` BIGINT(20) UNSIGNED NOT NULL DEFAULT 0",
+					"actor_role"           => "`actor_role` VARCHAR(50) NOT NULL DEFAULT ''",
+					"client_ip"            => "`client_ip` VARCHAR(64) DEFAULT NULL",
+					"user_agent"           => "`user_agent` VARCHAR(255) DEFAULT NULL",
+					"calendar_key"         => "`calendar_key` INT(11) NOT NULL DEFAULT 0",
+					"booking_key"          => "`booking_key` INT(11) NOT NULL DEFAULT 0",
+					"schedule_key"         => "`schedule_key` INT(11) NOT NULL DEFAULT 0",
+					"idempotency_key"      => "`idempotency_key` VARCHAR(128) DEFAULT NULL",
+					"request_hash"         => "`request_hash` CHAR(64) DEFAULT NULL",
+					"result_status"        => "`result_status` VARCHAR(20) NOT NULL DEFAULT ''",
+					"error_code"           => "`error_code` VARCHAR(64) DEFAULT NULL",
+					"http_status"          => "`http_status` SMALLINT(3) NOT NULL DEFAULT 200",
+					"payment_method"       => "`payment_method` VARCHAR(30) DEFAULT NULL",
+					"payment_token_type"   => "`payment_token_type` VARCHAR(30) DEFAULT NULL",
+					"approval_protocol"    => "`approval_protocol` VARCHAR(30) DEFAULT NULL",
+					"approval_mandate_id"  => "`approval_mandate_id` VARCHAR(255) DEFAULT NULL",
+					"approval_verified_at" => "`approval_verified_at` INT(11) DEFAULT NULL",
+					"amount_minor"         => "`amount_minor` BIGINT(20) DEFAULT NULL",
+					"currency"             => "`currency` VARCHAR(10) DEFAULT NULL",
+					"duration_ms"          => "`duration_ms` INT(11) NOT NULL DEFAULT 0",
+					"summary_json"         => "`summary_json` TEXT DEFAULT NULL",
+				),
+				"indexes" => array(
+					"idx_created"          => "KEY `idx_created` (`created`)",
+					"idx_calendar_created" => "KEY `idx_calendar_created` (`calendar_key`, `created`)",
+					"idx_booking_key"      => "KEY `idx_booking_key` (`booking_key`)",
+					"idx_idempotency"      => "KEY `idx_idempotency` (`ability`, `idempotency_key`)",
+					"idx_approval_mandate" => "KEY `idx_approval_mandate` (`approval_mandate_id`(191))",
+				),
+			);
 			
 			/**
 			$table_name = $wpdb->prefix . 'booking_package_test';
@@ -533,7 +576,7 @@
 			global $wpdb;
 			require_once(ABSPATH . 'wp-admin/includes/upgrade.php');
 			
-			$queries = array('tables' => array(), 'columns' => array(), 'lastUpdate' => date('r'));
+			$queries = array('tables' => array(), 'columns' => array(), 'indexes' => array(), 'lastUpdate' => date('r'));
 			update_option('_' . $this->prefix . 'databaseUpdateErrors', json_encode($queries));
 			
 			/**
@@ -666,9 +709,22 @@
 				
 				if (!in_array($table_name, $all_existing_tables)) {
 					
-					$columns = implode(", ", array_values($table_object['columns']));
+					$columnDefs = array_values($table_object['columns']);
+					if (isset($table_object['indexes']) && is_array($table_object['indexes'])) {
+						$columnDefs = array_merge($columnDefs, array_values($table_object['indexes']));
+					}
+					$columns = implode(", ", $columnDefs);
 					$create_sql = sprintf($table_object['sql'], $columns);
 					dbDelta($create_sql);
+					if (isset($table_object['indexes']) && is_array($table_object['indexes'])) {
+						$indexErrors = $this->syncTableIndexes($table_name, $table_object['indexes']);
+						if (!empty($indexErrors)) {
+							foreach ($indexErrors as $idxErrKey => $idxErrVal) {
+								$queries['indexes'][$table_name . '_' . $idxErrKey] = $idxErrVal;
+							}
+							update_option('_' . $this->prefix . 'databaseUpdateErrors', json_encode($queries));
+						}
+					}
 					
 				} else {
 					
@@ -699,6 +755,16 @@
 						
 					}
 					
+					if (isset($table_object['indexes']) && is_array($table_object['indexes'])) {
+						$indexErrors = $this->syncTableIndexes($table_name, $table_object['indexes']);
+						if (!empty($indexErrors)) {
+							foreach ($indexErrors as $idxErrKey => $idxErrVal) {
+								$queries['indexes'][$table_name . '_' . $idxErrKey] = $idxErrVal;
+							}
+							update_option('_' . $this->prefix . 'databaseUpdateErrors', json_encode($queries));
+						}
+					}
+					
 				}
 				
 			}
@@ -709,7 +775,7 @@
         
         public function create() {
 			
-			$queries = array('tables' => array(), 'columns' => array(), 'lastUpdate' => date('r'));
+			$queries = array('tables' => array(), 'columns' => array(), 'indexes' => array(), 'lastUpdate' => date('r'));
 			if (is_null(get_option('_' . $this->prefix . 'databaseUpdateErrors', null))) {
 				
 				add_option('_' . $this->prefix . 'databaseUpdateErrors', json_encode($queries));
@@ -737,7 +803,11 @@
 					
 					if (array_search($key, $createdTables) === false) {
 						
-						$columns = implode(", ", array_values($value['columns']));
+						$columnDefs = array_values($value['columns']);
+						if (isset($value['indexes']) && is_array($value['indexes'])) {
+							$columnDefs = array_merge($columnDefs, array_values($value['indexes']));
+						}
+						$columns = implode(", ", $columnDefs);
 						$columns = str_replace("\t", " ", $columns);
 						#$columns = str_replace('`', '', $columns);
 						$sql = sprintf($value['sql'], $columns);
@@ -762,6 +832,15 @@
 						if (is_null($result) === true) {
 							
 							$queries['tables'][$value['table']] = $sql;
+							
+						} else if (isset($value['indexes']) && is_array($value['indexes'])) {
+							
+							$indexErrors = $this->syncTableIndexes($value['table'], $value['indexes']);
+							if (!empty($indexErrors)) {
+								foreach ($indexErrors as $idxErrKey => $idxErrVal) {
+									$queries['indexes'][$value['table'] . '_' . $idxErrKey] = $idxErrVal;
+								}
+							}
 							
 						}
 						
@@ -805,6 +884,15 @@
 								
 							}
 							
+						}
+						
+						if (isset($value['indexes']) && is_array($value['indexes'])) {
+							$indexErrors = $this->syncTableIndexes($value['table'], $value['indexes']);
+							if (!empty($indexErrors)) {
+								foreach ($indexErrors as $idxErrKey => $idxErrVal) {
+									$queries['indexes'][$value['table'] . '_' . $idxErrKey] = $idxErrVal;
+								}
+							}
 						}
 						
 					}
@@ -909,6 +997,108 @@
         	
         }
 		
+		/**
+		 * Normalize an index definition string into ordered column descriptors ("col" or "col(len)").
+		 *
+		 * @param string $indexSql Index SQL fragment (e.g., "KEY `idx_name` (`col1`, `col2`(191))").
+		 * @return array<int, string>
+		 */
+		private function parseIndexColumnSpecs($indexSql) {
+			if (!is_string($indexSql)) {
+				return array();
+			}
+			$pos = strpos($indexSql, '(');
+			$end = strrpos($indexSql, ')');
+			if ($pos === false || $end === false || $end <= $pos) {
+				return array();
+			}
+			$inner = substr($indexSql, $pos + 1, $end - $pos - 1);
+			if (!is_string($inner) || trim($inner) === '') {
+				return array();
+			}
+			$parts = explode(',', $inner);
+			$specs = array();
+			foreach ($parts as $part) {
+				$clean = trim(str_replace('`', '', (string) $part));
+				$clean = preg_replace('/\s+/', '', $clean);
+				if (is_string($clean) && $clean !== '') {
+					if (preg_match('/^([A-Za-z0-9_]+)\((\d+)\)/', $clean, $m)) {
+						$specs[] = strtolower($m[1]) . '(' . intval($m[2]) . ')';
+					} else if (preg_match('/^([A-Za-z0-9_]+)/', $clean, $m)) {
+						$specs[] = strtolower($m[1]);
+					}
+				}
+			}
+			return $specs;
+		}
+
+		/**
+		 * Synchronize table indexes with exact ordered column/prefix comparison and failure reporting.
+		 *
+		 * @param string               $table_name Table name.
+		 * @param array<string,string> $indexes    Map of index name => KEY SQL definition.
+		 * @return array<string, string> Map of index name => error details for failed ALTER statements.
+		 */
+		private function syncTableIndexes($table_name, $indexes) {
+			$errors = array();
+			if (!is_array($indexes) || empty($indexes)) {
+				return $errors;
+			}
+			global $wpdb;
+			$existingRows = $wpdb->get_results("SHOW INDEX FROM `" . $table_name . "`;", ARRAY_A);
+			if ($existingRows === null && !empty($wpdb->last_error)) {
+				$errors['_show_index'] = 'Table: ' . $table_name . ', ' . $wpdb->last_error;
+				return $errors;
+			}
+			$existingByIndex = array();
+			if (is_array($existingRows)) {
+				foreach ($existingRows as $idxRow) {
+					if (!isset($idxRow['Key_name']) || !isset($idxRow['Column_name'])) {
+						continue;
+					}
+					$kName = (string) $idxRow['Key_name'];
+					$seq = isset($idxRow['Seq_in_index']) ? intval($idxRow['Seq_in_index']) : 0;
+					$colName = strtolower((string) $idxRow['Column_name']);
+					$subPart = (isset($idxRow['Sub_part']) && $idxRow['Sub_part'] !== null && intval($idxRow['Sub_part']) > 0)
+						? '(' . intval($idxRow['Sub_part']) . ')'
+						: '';
+					if (!isset($existingByIndex[$kName])) {
+						$existingByIndex[$kName] = array();
+					}
+					$existingByIndex[$kName][$seq] = $colName . $subPart;
+				}
+			}
+			foreach ($existingByIndex as $kName => $seqMap) {
+				ksort($seqMap, SORT_NUMERIC);
+				$existingByIndex[$kName] = array_values($seqMap);
+			}
+
+			foreach ($indexes as $indexName => $indexSql) {
+				$addSql = preg_replace('/^KEY\s+/i', 'ADD INDEX ', trim((string) $indexSql));
+				if (!is_string($addSql) || $addSql === '') {
+					continue;
+				}
+				if (!isset($existingByIndex[$indexName])) {
+					$alterSql = "ALTER TABLE `" . $table_name . "` " . $addSql . ";";
+					$res = $wpdb->query($alterSql);
+					if ($res === false) {
+						$errors[$indexName] = 'Table: ' . $table_name . ', ' . $alterSql . (!empty($wpdb->last_error) ? ' (' . $wpdb->last_error . ')' : '');
+					}
+				} else {
+					$expectedSpecs = $this->parseIndexColumnSpecs($indexSql);
+					$actualSpecs = $existingByIndex[$indexName];
+					if (!empty($expectedSpecs) && $expectedSpecs !== $actualSpecs) {
+						$alterSql = "ALTER TABLE `" . $table_name . "` DROP INDEX `" . str_replace('`', '', (string) $indexName) . "`, " . $addSql . ";";
+						$res = $wpdb->query($alterSql);
+						if ($res === false) {
+							$errors[$indexName] = 'Table: ' . $table_name . ', ' . $alterSql . (!empty($wpdb->last_error) ? ' (' . $wpdb->last_error . ')' : '');
+						}
+					}
+				}
+			}
+			return $errors;
+		}
+
         public function uninstall($delete = true){
         	
         	if ($delete === false) {

@@ -127,6 +127,7 @@
 				'deleteCalendarAccount'                 => array( 'edit_others_posts' => false, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
 				'updateCss'                             => array( 'edit_others_posts' => false, $this->prefix . 'manager' => false, $this->prefix . 'editor' => false ), 
 				'updateJavaScript'                      => array( 'edit_others_posts' => false, $this->prefix . 'manager' => false, $this->prefix . 'editor' => false ), 
+				'updateAiAgentSetting'                  => array( 'edit_others_posts' => false, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ),
                 
 			);
 			
@@ -1098,6 +1099,21 @@
                 } else {
                     
                     $object = json_decode($json, true);
+                    if (is_array($object)) {
+                        
+                        if (isset($object['content']) && is_string($object['content'])) {
+                            
+                            $object['content'] = htmlspecialchars_decode($object['content'], ENT_QUOTES | ENT_HTML5);
+                            
+                        }
+                        
+                        if (isset($object['contentForAdmin']) && is_string($object['contentForAdmin'])) {
+                            
+                            $object['contentForAdmin'] = htmlspecialchars_decode($object['contentForAdmin'], ENT_QUOTES | ENT_HTML5);
+                            
+                        }
+                        
+                    }
                     
                 }
                 $emailMessageList[$uniqueKey] = $object;
@@ -2120,6 +2136,39 @@
             if ($this->maxBookingSlotsPerDay === 0) {
                 
                 unset($calendarAccount['maxBookingSlotsPerDay']);
+                
+            }
+            
+            if (defined('BOOKING_PACKAGE_ENABLE_AI_AGENT') && BOOKING_PACKAGE_ENABLE_AI_AGENT === true) {
+                
+                $calendarAccount['aiAgentMode'] = array(
+                    'key' => 'aiAgentMode',
+                    'name' => __('AI Agent Access Mode', 'booking-package'),
+                    'target' => 'both',
+                    'disabled' => 0,
+                    'value' => 'disabled',
+                    'inputLimit' => 1,
+                    'inputType' => 'SELECT',
+                    'isExtensionsValid' => 0,
+                    'option' => 0,
+                    'valueList' => array(
+                        'disabled' => __('Disabled', 'booking-package'),
+                        'read_only' => __('Read-only (Inquiry / Availability)', 'booking-package'),
+                        'booking_enabled' => __('Booking Enabled (Read + Booking)', 'booking-package'),
+                    ),
+                );
+                $calendarAccount['aiAgentNotes'] = array(
+                    'key' => 'aiAgentNotes',
+                    'name' => __('AI Agent Notes', 'booking-package'),
+                    'target' => 'both',
+                    'disabled' => 0,
+                    'value' => '',
+                    'inputLimit' => 2,
+                    'inputType' => 'TEXTAREA',
+                    'isExtensionsValid' => 0,
+                    'option' => 0,
+                    'message' => __('Optional instructions or guidelines for AI agents (max 1000 characters).', 'booking-package'),
+                );
                 
             }
             
@@ -3448,9 +3497,20 @@
             global $wpdb;
             $id = strtoupper(uniqid('coupon_'));
             $expirationDate = $this->validExpirationDate();
-            $expirationDateStatus = $expirationDate['expirationDateStatus'];
-            $expirationDateFrom = $expirationDate['expirationDateFrom'];
-            $expirationDateTo = $expirationDate['expirationDateTo'];
+            $expirationDateStatus = intval($expirationDate['expirationDateStatus']);
+            $expirationDateFrom = intval($expirationDate['expirationDateFrom']);
+            $expirationDateTo = intval($expirationDate['expirationDateTo']);
+            if (!$this->getExtensionsValid()) {
+                if ($expirationDateStatus === 1) {
+                    return array(
+                        'status' => 'error',
+                        'message' => __('Expiration date for coupons requires a paid plan.', 'booking-package'),
+                    );
+                }
+                $expirationDateStatus = 0;
+                $expirationDateFrom = 0;
+                $expirationDateTo = 0;
+            }
             $active = 0;
             if (intval($_POST['active']) == 1) {
                 
@@ -3547,9 +3607,27 @@
                 }
                 
                 $expirationDate = $this->validExpirationDate();
-                $expirationDateStatus = $expirationDate['expirationDateStatus'];
-                $expirationDateFrom = $expirationDate['expirationDateFrom'];
-                $expirationDateTo = $expirationDate['expirationDateTo'];
+                $expirationDateStatus = intval($expirationDate['expirationDateStatus']);
+                $expirationDateFrom = intval($expirationDate['expirationDateFrom']);
+                $expirationDateTo = intval($expirationDate['expirationDateTo']);
+                if (!$this->getExtensionsValid()) {
+                    $existingExpStatus = isset($coupon['expirationDateStatus']) ? intval($coupon['expirationDateStatus']) : 0;
+                    $existingExpFrom = isset($coupon['expirationDateFrom']) ? intval($coupon['expirationDateFrom']) : 0;
+                    $existingExpTo = isset($coupon['expirationDateTo']) ? intval($coupon['expirationDateTo']) : 0;
+                    if (
+                        isset($_POST['expirationDateStatus']) &&
+                        $expirationDateStatus === 1 &&
+                        ($existingExpStatus !== 1 || $expirationDateFrom !== $existingExpFrom || $expirationDateTo !== $existingExpTo)
+                    ) {
+                        return array(
+                            'status' => 'error',
+                            'message' => __('Expiration date for coupons requires a paid plan.', 'booking-package'),
+                        );
+                    }
+                    $expirationDateStatus = $existingExpStatus;
+                    $expirationDateFrom = $existingExpFrom;
+                    $expirationDateTo = $existingExpTo;
+                }
                 $active = 0;
                 if (intval($_POST['active']) == 1) {
                     
@@ -4861,7 +4939,7 @@
             
         }
         
-        public function getTaxes($accountKey, $sort = 'no') {
+        public function getTaxes($accountKey, $sort = 'no', $taxType = null) {
             
             global $wpdb;
             $table_name = $wpdb->prefix . "booking_package_taxes";
@@ -4871,7 +4949,17 @@
                 $sql = $wpdb->prepare("SELECT * FROM " . $table_name . " WHERE `accountKey` = %d ORDER BY (type = 'surcharge') DESC, (type = 'tax') DESC, ranking ASC;", array(intval($accountKey)));
                 
             }
-            if (isset($_POST['taxType']) === true) {
+            if ($taxType !== null) {
+                
+                $sql = $wpdb->prepare(
+                    "SELECT * FROM " . $table_name . " WHERE `accountKey` = %d AND `type` = %s ORDER BY ranking ASC;", 
+                    array(
+                        intval($accountKey),
+                        sanitize_text_field($taxType)
+                    )
+                );
+                
+            } else if (isset($_POST['taxType']) === true) {
                 
                 $sql = $wpdb->prepare(
                     "SELECT * FROM " . $table_name . " WHERE `accountKey` = %d AND `type` = %s ORDER BY ranking ASC;", 

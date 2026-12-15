@@ -88,6 +88,19 @@
 			delete_option('booking_package_setup_wizard_skipped');
 			delete_option('booking_package_setup_wizard_start_of_week');
 			delete_option('booking_package_setup_wizard_draft');
+			delete_option('booking_package_ai_agent_enabled');
+			delete_option('booking_package_ai_agent_public_read');
+			delete_option('booking_package_ai_agent_admin_read');
+			delete_option('booking_package_ai_agent_admin_include_pii');
+			delete_option('booking_package_ai_agent_public_booking');
+			delete_option('booking_package_ai_agent_member_self_service');
+			delete_option('booking_package_ai_agent_admin_booking_write');
+			delete_option('booking_package_ai_agent_admin_schedule_write');
+			delete_option('booking_package_ai_agent_log_retention_days');
+			delete_option('booking_package_ai_agent_anonymize_ip');
+			delete_option('booking_package_ai_agent_log_readonly');
+			delete_option('booking_package_ai_agent_accept_agent_payment_tokens');
+			delete_option('booking_package_ai_agent_webmcp_enabled');
 			
 			/**
 			delete_site_option($option_name);

@@ -4,7 +4,7 @@ Donate link: https://saasproject.net/donate/
 Tags: booking, appointment, reservation, hotel booking, 予約システム
 Requires at least: 5.0
 Tested up to: 7.2
-Stable tag: 1.7.54
+Stable tag: 1.7.55
 Requires PHP: 7.2
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -309,6 +309,11 @@ Please post your questions on the [WordPress.org support forum](https://wordpres
 = 1.7.54 =
 * Improved: Enhanced the stability and reliability of online payment processing.
 * Improved: Refined the admin dashboard editing experience in Users and Calendar Accounts by hiding top toolbar controls during item addition and editing, and scrolling to the top upon saving.
+
+= 1.7.55 =
+* Improved: Refined the booking completion view to display submitted customer and guest details in a clean read-only format.
+* Fixed: Resolved guest count validation and schedule display issues in the admin calendar.
+* Fixed: Improved frontend script stability and variable scoping.
 
 == Upgrade notice ==
 -

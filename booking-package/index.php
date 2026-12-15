@@ -3,7 +3,7 @@
 Plugin Name: Booking Package
 Plugin URI:  https://saasproject.net/plans/
 Description: Booking Package is a high-performance booking calendar system that anyone can easily use.
-Version:     1.7.54
+Version:     1.7.55
 Author:      SAASPROJECT Booking Package
 Author URI:  https://saasproject.net/
 License:     GPL2
@@ -25,10 +25,22 @@ Domain Path: /languages
 	define('BOOKING_PACKAGE_MY_SUBSCRIPTION_URL', "https://saasproject.net/update-subscription/");
 	
 	define("BOOKING_PACKAGE_MAX_DEADLINE_TIME", 1440);
+
+	if (!defined('BOOKING_PACKAGE_ENABLE_AI_AGENT')) {
+		
+		define('BOOKING_PACKAGE_ENABLE_AI_AGENT', false);
+		
+	}
+
+	if (!defined('BOOKING_PACKAGE_ENABLE_ADMIN_AI_AGENT')) {
+		
+		define('BOOKING_PACKAGE_ENABLE_ADMIN_AI_AGENT', false);
+		
+	}
 	
 	class BOOKING_PACKAGE {
 		
-		public $db_version = "1.2.2";
+		public $db_version = "1.2.4";
 		
 		public $plugin_version = 0;
 		
@@ -75,6 +87,8 @@ Domain Path: /languages
 		public $setupWizardTestMode = 0;
 		
 		private $setupWizardInstance = null;
+		
+		private $aiAgent = null;
 		
 		private $enable_upgrade_banner = true;
 		
@@ -265,6 +279,21 @@ Domain Path: /languages
 			
 			$this->setupWizardInstance = new booking_package_setup_wizard($this, $this->setting, $this->prefix, $this->plugin_name, $this->action_control, $this->currencies, $this->userRoleName, $this->setupWizardTestMode);
 			$this->setupWizardInstance->registerHooks();
+			
+			$enablePublicAiAgent = (defined('BOOKING_PACKAGE_ENABLE_AI_AGENT') && BOOKING_PACKAGE_ENABLE_AI_AGENT === true);
+			$enableAdminAiAgent = (defined('BOOKING_PACKAGE_ENABLE_ADMIN_AI_AGENT') && BOOKING_PACKAGE_ENABLE_ADMIN_AI_AGENT === true);
+			if ($enablePublicAiAgent || $enableAdminAiAgent) {
+				
+				require_once(plugin_dir_path( __FILE__ ) . 'lib/AiAgent.php');
+				$this->aiAgent = new booking_package_AiAgent($this->prefix, $this->plugin_name, $this->currencies, $this->userRoleName, $this->setting);
+				$this->aiAgent->registerHooks();
+				
+			}
+			if (!$enablePublicAiAgent && function_exists('wp_next_scheduled') && function_exists('wp_clear_scheduled_hook') && wp_next_scheduled('booking_package_ai_logs_cleanup') !== false) {
+				
+				wp_clear_scheduled_hook('booking_package_ai_logs_cleanup');
+				
+			}
 			
 			if (is_admin() === false) {
 				
@@ -1882,6 +1911,10 @@ Domain Path: /languages
 			}
 			
 			$this->set_class_selector_in_footer($calendarAccount);
+
+			if (defined('BOOKING_PACKAGE_ENABLE_AI_AGENT') && BOOKING_PACKAGE_ENABLE_AI_AGENT === true && $this->aiAgent instanceof booking_package_AiAgent) {
+				$this->aiAgent->enqueueWebMcpFrontend(array($accountKey));
+			}
 			$html = apply_filters('booking_package_front_end_page', $html);
 			
 			return $html;
@@ -2100,7 +2133,7 @@ Domain Path: /languages
 		
 		public function exclude_js_from_autoptimize($exclude) {
 			
-			$bp_excludes = 'booking-package/js/, booking_package_load_plugin, booking_package_nonce_data, reservation_info';
+			$bp_excludes = 'booking-package/js/, booking_package_load_plugin, booking_package_nonce_data, reservation_info, bookingPackageAiWebMcpConfig';
 			if (empty($exclude)) {
 				return $bp_excludes;
 			}
@@ -2495,6 +2528,9 @@ Domain Path: /languages
 			wp_enqueue_script('Member_js', plugin_dir_url( __FILE__ ).'js/Member_manage.js', array(), $this->get_plugin_asset_version('js/Member_manage.js') );
 			wp_localize_script('Member_js', 'setting_data', $localize_script);
 			wp_localize_script('Member_js', $this->prefix.'dictionary', $dictionary);
+			if (defined('BOOKING_PACKAGE_ENABLE_ADMIN_AI_AGENT') && BOOKING_PACKAGE_ENABLE_ADMIN_AI_AGENT === true && $this->aiAgent instanceof booking_package_AiAgent) {
+				$this->aiAgent->enqueueWebMcpAdmin($isExtensionsValid, 'users');
+			}
 			
 			wp_enqueue_style('Control.css', plugin_dir_url( __FILE__ ).'css/Control.css', array(), $this->get_plugin_asset_version('css/Control.css') );
 			wp_enqueue_style('Control_for_madia_css', plugin_dir_url( __FILE__ ).'css/Control_for_madia.css', array(), $this->get_plugin_asset_version('css/Control_for_madia.css') );
@@ -3030,6 +3066,9 @@ Domain Path: /languages
 			wp_enqueue_script('schedule_pange', plugin_dir_url( __FILE__ ).'js/Schedule.js', array(), $this->get_plugin_asset_version('js/Schedule.js') );
 			wp_localize_script('schedule_pange', $this->prefix.'dictionary', $dictionary);
 			wp_localize_script('schedule_pange', 'schedule_data', $localize_script);
+			if (defined('BOOKING_PACKAGE_ENABLE_ADMIN_AI_AGENT') && BOOKING_PACKAGE_ENABLE_ADMIN_AI_AGENT === true && $this->aiAgent instanceof booking_package_AiAgent) {
+				$this->aiAgent->enqueueWebMcpAdmin($isExtensionsValid);
+			}
 			wp_enqueue_script('jquery');
 			wp_enqueue_script('wp-color-picker');
 			wp_enqueue_script('jquery-ui-sortable');
@@ -4051,16 +4090,25 @@ Domain Path: /languages
 					
 					<div id="tabFrame">
 						<div style="overflow-x: auto;">
+<?php
+$enablePublicAiAgent = (defined('BOOKING_PACKAGE_ENABLE_AI_AGENT') && BOOKING_PACKAGE_ENABLE_AI_AGENT === true);
+$enableAdminAiAgent = (defined('BOOKING_PACKAGE_ENABLE_ADMIN_AI_AGENT') && BOOKING_PACKAGE_ENABLE_ADMIN_AI_AGENT === true);
+$aiAgentTabEnabled = (($enablePublicAiAgent || $enableAdminAiAgent) && $this->aiAgent instanceof booking_package_AiAgent);
+$menuColOffset = $aiAgentTabEnabled ? 1 : 0;
+?>
 							<div id="menuList" class="menuList" style="grid-template-columns: auto;">
 								<div id="settingLink" class="menuItem active hidden_panel" style="grid-column-start: 1;"><?php _e("Settings", 'booking-package'); ?></div>
-								<div id="holidayLink" class="menuItem hidden_panel" style="grid-column-start: 2;"><?php _e("Closing Days", 'booking-package'); ?></div>
-								<div id="nationalHolidayLink" class="menuItem hidden_panel" style="grid-column-start: 3;"><?php _e("Public Holidays", 'booking-package'); ?></div>
-								<div id="blockEmailListsLink" class="menuItem hidden_panel"  style="grid-column-start: 4;"><?php _e("Blocks List", 'booking-package'); ?></div>
-								<div id="memberLink" class="menuItem hidden_panel"  style="grid-column-start: 5;"><?php _e("Users", 'booking-package'); ?></div>
-								<div id="syncLink" class="menuItem hidden_panel"  style="grid-column-start: 6;"><?php _e("Sync", 'booking-package'); ?></div>
-								<div id="cssLink" class="menuItem hidden_panel"  style="grid-column-start: 7;">CSS</div>
-								<div id="javascriptLink" class="menuItem hidden_panel"  style="grid-column-start: 8;">JavaScript</div>
-								<div id="subscriptionLink" class="menuItem hidden_panel"  style="grid-column-start: 9;"><?php _e("Paid Subscription", 'booking-package'); ?></div>
+<?php if ($aiAgentTabEnabled) : ?>
+								<div id="aiAgentLink" class="menuItem hidden_panel" style="grid-column-start: 2;"><?php esc_html_e("AI Agent", 'booking-package'); ?></div>
+<?php endif; ?>
+								<div id="holidayLink" class="menuItem hidden_panel" style="grid-column-start: <?php echo 2 + $menuColOffset; ?>;"><?php _e("Closing Days", 'booking-package'); ?></div>
+								<div id="nationalHolidayLink" class="menuItem hidden_panel" style="grid-column-start: <?php echo 3 + $menuColOffset; ?>;"><?php _e("Public Holidays", 'booking-package'); ?></div>
+								<div id="blockEmailListsLink" class="menuItem hidden_panel" style="grid-column-start: <?php echo 4 + $menuColOffset; ?>;"><?php _e("Blocks List", 'booking-package'); ?></div>
+								<div id="memberLink" class="menuItem hidden_panel" style="grid-column-start: <?php echo 5 + $menuColOffset; ?>;"><?php _e("Users", 'booking-package'); ?></div>
+								<div id="syncLink" class="menuItem hidden_panel" style="grid-column-start: <?php echo 6 + $menuColOffset; ?>;"><?php _e("Sync", 'booking-package'); ?></div>
+								<div id="cssLink" class="menuItem hidden_panel" style="grid-column-start: <?php echo 7 + $menuColOffset; ?>;">CSS</div>
+								<div id="javascriptLink" class="menuItem hidden_panel" style="grid-column-start: <?php echo 8 + $menuColOffset; ?>;">JavaScript</div>
+								<div id="subscriptionLink" class="menuItem hidden_panel" style="grid-column-start: <?php echo 9 + $menuColOffset; ?>;"><?php _e("Paid Subscription", 'booking-package'); ?></div>
 							</div>
 						</div>
 						<div id="contentPanel" class="content">
@@ -4246,6 +4294,802 @@ Domain Path: /languages
 								
 							</div>
 							<div id="subscriptionPanel" class="hidden_panel"></div>
+<?php
+if ($aiAgentTabEnabled) :
+	$aiAgentSettings = $this->aiAgent->getSettings();
+	$aiAgentCalendarAdminUrl = admin_url('admin.php?page=' . $this->plugin_name . '_schedule_page');
+?>
+							<div id="aiAgentPanel" class="hidden_panel">
+								<div class="title"><?php esc_html_e("AI Agent", 'booking-package'); ?></div>
+<?php if ($enablePublicAiAgent) : ?>
+								<p class="description"><?php esc_html_e("Let AI assistants such as ChatGPT, Claude, and browser AI check availability and create bookings on your site. Follow the 3 steps below to get started.", 'booking-package'); ?></p>
+<?php else : ?>
+								<p class="description"><?php esc_html_e("Manage the Dashboard AI Assistant used in Calendar Accounts to generate and update schedules in bulk.", 'booking-package'); ?></p>
+<?php endif; ?>
+
+<?php if ($enableAdminAiAgent) : ?>
+<?php
+	$adminCloudSettings = $this->aiAgent->getAdminCloudSettings();
+	$adminDefaultEngine = (string) $adminCloudSettings['defaultEngine'];
+	$adminCloudProviders = $adminCloudSettings['providers'];
+?>
+								<!-- Dashboard AI Assistant Setting -->
+								<section class="bp-ai-step bp-ai-admin-step" aria-labelledby="bp_ai_admin_section_title">
+									<div class="bp-ai-step-header">
+										<span class="bp-ai-step-badge"><?php esc_html_e("Dashboard AI", 'booking-package'); ?></span>
+										<h3 id="bp_ai_admin_section_title" class="bp-ai-step-title"><?php esc_html_e("Dashboard AI Schedule Assistant", 'booking-package'); ?></h3>
+									</div>
+									<p class="bp-ai-step-desc"><?php esc_html_e("Configure Cloud AI providers (Gemini API, OpenAI API, Anthropic Claude API) or local browser AI for the Dashboard AI Assistant on Calendar Accounts screens. API keys must be obtained from each developer platform (separate from consumer chat plans).", 'booking-package'); ?></p>
+									<table class="form-table bp-ai-basic-table">
+										<tr valign="top">
+											<th scope="row"><?php esc_html_e("Enable Dashboard AI Assistant", 'booking-package'); ?></th>
+											<td>
+												<div class="valuePanel">
+													<label>
+														<input id="<?php echo esc_attr($this->prefix . 'ai_agent_admin_assistant_enabled'); ?>" type="checkbox" value="1" <?php checked(1, $aiAgentSettings['ai_agent_admin_assistant_enabled']); ?>>
+														<span class="radio_title"><?php esc_html_e("Enabled", 'booking-package'); ?></span>
+													</label>
+													<p class="description"><?php esc_html_e("Enables bulk configuration assistance and admin WebMCP tools on the Calendar Accounts screen for administrators and Booking Package managers.", 'booking-package'); ?></p>
+												</div>
+											</td>
+										</tr>
+										<tr valign="top">
+											<th scope="row"><label for="<?php echo esc_attr($this->prefix . 'ai_agent_admin_default_engine'); ?>"><?php esc_html_e("Default AI Engine", 'booking-package'); ?></label></th>
+											<td>
+												<div class="valuePanel">
+													<select id="<?php echo esc_attr($this->prefix . 'ai_agent_admin_default_engine'); ?>" class="bp-ai-cloud-engine-select">
+														<option value="auto" <?php selected('auto', $adminDefaultEngine); ?>><?php esc_html_e("Auto (Cloud AI first, then Local Browser AI)", 'booking-package'); ?></option>
+														<option value="cloud_gemini" <?php selected('cloud_gemini', $adminDefaultEngine); ?>><?php esc_html_e("Cloud AI: Google Gemini API", 'booking-package'); ?></option>
+														<option value="cloud_openai" <?php selected('cloud_openai', $adminDefaultEngine); ?>><?php esc_html_e("Cloud AI: OpenAI API", 'booking-package'); ?></option>
+														<option value="cloud_claude" <?php selected('cloud_claude', $adminDefaultEngine); ?>><?php esc_html_e("Cloud AI: Anthropic Claude API", 'booking-package'); ?></option>														
+														<option value="local" <?php selected('local', $adminDefaultEngine); ?>><?php esc_html_e("Local Browser AI", 'booking-package'); ?></option>
+													</select>
+													<p class="description"><?php esc_html_e("Preferred AI engine selected automatically when opening the Dashboard AI Assistant modal.", 'booking-package'); ?></p>
+												</div>
+											</td>
+										</tr>
+<?php foreach ($adminCloudProviders as $providerKey => $providerData) :
+	$keyInputId = $this->prefix . 'ai_agent_admin_' . $providerKey . '_api_key';
+	$clearInputId = $this->prefix . 'ai_agent_admin_' . $providerKey . '_api_key_clear';
+	$statusSpanId = $this->prefix . 'ai_agent_admin_' . $providerKey . '_api_key_status';
+	$modelInputId = $this->prefix . 'ai_agent_admin_' . $providerKey . '_model';
+	$isConfigured = !empty($providerData['configured']);
+?>
+										<tr valign="top">
+											<th scope="row">
+<?php if (!empty($providerData['consoleUrl']) && !empty($providerData['consoleLabel'])) : ?>
+												<a href="<?php echo esc_url($providerData['consoleUrl']); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html($providerData['consoleLabel']); ?> &#8599;</a><?php if (!empty($providerData['apiLabel'])) : ?> (<?php echo esc_html($providerData['apiLabel']); ?>)<?php endif; ?>
+<?php else : ?>
+												<?php echo esc_html($providerData['label']); ?>
+<?php endif; ?>
+											</th>
+											<td>
+												<div class="valuePanel bp-ai-cloud-provider-fields">
+													<div class="bp-ai-cloud-field-line">
+														<label class="bp-ai-cloud-sublabel" for="<?php echo esc_attr($keyInputId); ?>"><?php esc_html_e("API Key", 'booking-package'); ?></label>
+														<div class="bp-ai-cloud-key-row">
+															<input id="<?php echo esc_attr($keyInputId); ?>" type="password" value="" autocomplete="new-password" placeholder="<?php echo esc_attr($providerData['placeholder']); ?>" class="regular-text bp-ai-cloud-key-input">
+															<span id="<?php echo esc_attr($statusSpanId); ?>" class="bp-ai-badge bp-ai-cloud-status-badge <?php echo $isConfigured ? 'bp-ai-badge-success' : 'bp-ai-badge-muted'; ?>">
+																<?php echo esc_html($isConfigured ? __('Configured', 'booking-package') : __('Not configured', 'booking-package')); ?>
+															</span>
+															<label class="bp-ai-cloud-clear-label">
+																<input id="<?php echo esc_attr($clearInputId); ?>" type="checkbox" value="1">
+																<span><?php esc_html_e("Clear", 'booking-package'); ?></span>
+															</label>
+														</div>
+
+													</div>													
+													<div class="bp-ai-cloud-field-line">
+														<label class="bp-ai-cloud-sublabel" for="<?php echo esc_attr($modelInputId); ?>"><?php esc_html_e("Model", 'booking-package'); ?></label>
+														<input id="<?php echo esc_attr($modelInputId); ?>" type="text" value="<?php echo esc_attr($providerData['model']); ?>" placeholder="<?php echo esc_attr($providerData['defaultModel']); ?>" class="regular-text bp-ai-cloud-model-input">
+														<p class="description"><?php echo esc_html(sprintf(__('Default: %s', 'booking-package'), $providerData['defaultModel'])); ?></p>
+													</div>
+												</div>
+											</td>
+										</tr>
+<?php endforeach; ?>
+									</table>
+
+<?php if (!$enablePublicAiAgent) : ?>
+									<div class="bottomButtonPanel">
+										<button id="save_ai_agent_setting" type="button" class="w3tc-button-save button-primary"><?php esc_html_e("Save Changes", 'booking-package'); ?></button>
+										<span id="ai_agent_save_status" class="bp-ai-agent-save-status" aria-live="polite"></span>
+										<a href="<?php echo esc_url($aiAgentCalendarAdminUrl); ?>" class="button button-secondary bp-ai-manage-cal-link"><?php esc_html_e("Open Calendar Accounts", 'booking-package'); ?></a>
+									</div>
+<?php endif; ?>
+								</section>
+<?php endif; ?>
+
+<?php
+if ($enablePublicAiAgent) :
+	$aiAgentOverview = $this->aiAgent->getAdminSetupOverview();
+	$aiAgentHealth = $aiAgentOverview['health'];
+	$aiAgentCalendars = $aiAgentOverview['calendars'];
+	$aiAgentTotalCalendars = intval($aiAgentOverview['totalCalendars']);
+	$aiAgentActiveCalendars = intval($aiAgentOverview['activeCalendars']);
+	$aiAgentHasHealthWarning = !empty($aiAgentOverview['hasHealthWarning']);
+	$aiAgentRestBaseUrl = (string) $aiAgentHealth['restApiBaseUrl'];
+	$aiAgentRestBaseTrimmed = untrailingslashit($aiAgentRestBaseUrl);
+	$aiAgentOpenApiUrl = isset($aiAgentOverview['openapiUrl']) ? (string) $aiAgentOverview['openapiUrl'] : ($aiAgentRestBaseTrimmed . '/openapi.json');
+	$aiAgentMcpUrl = (string) $aiAgentOverview['mcpServerUrl'];
+	$aiAgentSiteName = (string) $aiAgentOverview['siteName'];
+	$aiAgentBookingPageUrl = (string) $aiAgentOverview['bookingPageUrl'];
+	$aiAgentSampleCalKey = intval($aiAgentOverview['sampleCalendarKey']);
+	$aiAgentAppPassUrl = admin_url('profile.php#application-passwords-section');
+	$aiAgentCurrentUser = wp_get_current_user();
+	$aiAgentCurrentUserLogin = ($aiAgentCurrentUser instanceof WP_User) ? (string) $aiAgentCurrentUser->user_login : '';
+	$aiAgentMcpSnippet = wp_json_encode(
+		array(
+			'url'     => $aiAgentMcpUrl,
+			'headers' => array(
+				'Authorization' => 'Basic <base64(username:application_password)>',
+			),
+		),
+		JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES
+	);
+	if (!is_string($aiAgentMcpSnippet)) {
+		$aiAgentMcpSnippet = '';
+	}
+	$aiAgentPromptAvailability = sprintf(
+		/* translators: 1: Site name, 2: OpenAPI / AI Agent URL */
+		__('Check booking availability and plans on "%1$s" using the Booking Package AI Agent OpenAPI schema & guide at %2$s. First list the available calendars, then inspect services (including service sub-options), guest types with min/max ranges and prices, and open dates/time slots for the next 7 days and summarize what is available.', 'booking-package'),
+		$aiAgentSiteName,
+		$aiAgentOpenApiUrl
+	);
+	$aiAgentPromptTestBooking = sprintf(
+		/* translators: 1: Site name, 2: OpenAPI / AI Agent URL */
+		__('Using an MCP client connected to "%1$s" (OpenAPI reference: %2$s), help me place a test booking. First discover the available calendars, services (including any service sub-options in services[].options), guest types with their selectable min/max ranges and prices, hotel options (for hotel calendars), payment methods, required customer fields, and open time slots or dates. Do not auto-select any service, service option, guest count, hotel option, or dummy customer details on my behalf-present all choices with their selectable ranges and ask me to pick each item and provide the required details before calling bookings/prepare. Then show the prepared quote with total pricing and wait for my explicit confirmation before finalizing.', 'booking-package'),
+		$aiAgentSiteName,
+		$aiAgentOpenApiUrl
+	);
+	$aiAgentPromptAdminList = sprintf(
+		/* translators: 1: Site name */
+		__('Using an MCP client connected to "%1$s" with my WordPress Application Password, call the MCP tool booking-package/list-bookings to list the upcoming reservations on "%1$s" for the next 7 days including dates, start times, services, and booking status, and let me know if any need status updates or schedule adjustments.', 'booking-package'),
+		$aiAgentSiteName
+	);
+	$aiAgentPromptEndUser = sprintf(
+		/* translators: 1: Site name, 2: Booking page URL, 3: OpenAPI / AI Agent URL */
+		__("Check Availability with AI (ChatGPT, etc.) on %1\$s\nCopy and paste the prompt below into your AI assistant to check open dates, services, and prices, then complete your reservation on our booking page (or via a WebMCP-enabled browser / Claude in Chrome):\n\n\"Please check available booking dates, plans, and prices on %1\$s.\nAI Agent OpenAPI URL: %3\$s\nBooking page: %2\$s\nPlease list the available calendars, services (including any service sub-options), guest types with their selectable min/max number ranges and prices, hotel options (if applicable), and open slots for my preferred dates. Do not guess my choices or fill in personal details automatically. Once I decide, guide me to complete my reservation on the booking page (or confirm the summary and total price first if booking actions are connected).\"", 'booking-package'),
+		$aiAgentSiteName,
+		$aiAgentBookingPageUrl,
+		$aiAgentOpenApiUrl
+	);
+?>
+								<!-- Step 1: Enable AI Agent & Check Calendars -->
+								<section class="bp-ai-step" aria-labelledby="bp_ai_step_1_title">
+									<div class="bp-ai-step-header">
+										<span class="bp-ai-step-badge"><?php esc_html_e("Step 1", 'booking-package'); ?></span>
+										<h3 id="bp_ai_step_1_title" class="bp-ai-step-title"><?php esc_html_e("Enable AI Agent & Check Calendars", 'booking-package'); ?></h3>
+									</div>
+									<p class="bp-ai-step-desc"><?php esc_html_e("Turn on AI Agent access for your site and choose what visitors' AI assistants are allowed to do. All options are opt-in and disabled by default.", 'booking-package'); ?></p>
+
+									<table class="form-table bp-ai-basic-table">
+										<tr valign="top">
+											<th scope="row"><?php esc_html_e("Enable AI Agent Integration", 'booking-package'); ?></th>
+											<td>
+												<div class="valuePanel">
+													<label>
+														<input id="<?php echo esc_attr($this->prefix . 'ai_agent_enabled'); ?>" type="checkbox" value="1" <?php checked(1, $aiAgentSettings['ai_agent_enabled']); ?>>
+														<span class="radio_title"><?php esc_html_e("Enabled", 'booking-package'); ?></span>
+													</label>
+													<p class="description"><?php esc_html_e("Master switch to activate AI Agent endpoints and WordPress Abilities on this site.", 'booking-package'); ?></p>
+												</div>
+											</td>
+										</tr>
+										<tr valign="top">
+											<th scope="row"><?php esc_html_e("Public Read Access", 'booking-package'); ?></th>
+											<td>
+												<div class="valuePanel">
+													<label>
+														<input id="<?php echo esc_attr($this->prefix . 'ai_agent_public_read'); ?>" type="checkbox" value="1" <?php checked(1, $aiAgentSettings['ai_agent_public_read']); ?>>
+														<span class="radio_title"><?php esc_html_e("Enabled", 'booking-package'); ?></span>
+													</label>
+													<p class="description"><?php esc_html_e("Allows visitors' AI assistants and public REST endpoints to check services and open time slots on enabled calendars.", 'booking-package'); ?></p>
+												</div>
+											</td>
+										</tr>
+										<tr valign="top">
+											<th scope="row"><?php esc_html_e("Public Booking Creation", 'booking-package'); ?></th>
+											<td>
+												<div class="valuePanel">
+													<label>
+														<input id="<?php echo esc_attr($this->prefix . 'ai_agent_public_booking'); ?>" type="checkbox" value="1" <?php checked(1, $aiAgentSettings['ai_agent_public_booking']); ?>>
+														<span class="radio_title"><?php esc_html_e("Enabled", 'booking-package'); ?></span>
+													</label>
+													<p class="description"><?php esc_html_e("Allows visitors and logged-in members to prepare quotes and finalize bookings via AI Agent after explicit confirmation.", 'booking-package'); ?></p>
+												</div>
+											</td>
+										</tr>
+										<tr valign="top">
+											<th scope="row"><?php esc_html_e("Member Self-Service", 'booking-package'); ?></th>
+											<td>
+												<div class="valuePanel">
+													<label>
+														<input id="<?php echo esc_attr($this->prefix . 'ai_agent_member_self_service'); ?>" type="checkbox" value="1" <?php checked(1, $aiAgentSettings['ai_agent_member_self_service']); ?>>
+														<span class="radio_title"><?php esc_html_e("Enabled", 'booking-package'); ?></span>
+													</label>
+													<p class="description"><?php esc_html_e("Allows authenticated logged-in members to view and cancel their own bookings via AI Agent (no refunds; standard cancellation rules apply).", 'booking-package'); ?></p>
+												</div>
+											</td>
+										</tr>
+										<tr valign="top">
+											<th scope="row"><?php esc_html_e("Enable WebMCP (In-Browser AI)", 'booking-package'); ?></th>
+											<td>
+												<div class="valuePanel">
+													<label>
+														<input id="<?php echo esc_attr($this->prefix . 'ai_agent_webmcp_enabled'); ?>" type="checkbox" value="1" <?php checked(1, $aiAgentSettings['ai_agent_webmcp_enabled']); ?>>
+														<span class="radio_title"><?php esc_html_e("Enabled", 'booking-package'); ?></span>
+													</label>
+													<p class="description"><?php esc_html_e("Registers WebMCP tools on front-end booking pages when Public Read Access is enabled so WebMCP-capable browsers and in-browser AI assistants can check availability and create public bookings.", 'booking-package'); ?></p>
+												</div>
+											</td>
+										</tr>
+									</table>
+
+									<details id="bp_ai_agent_advanced_settings" class="bp-ai-details bp-ai-advanced-details">
+										<summary class="bp-ai-details-summary">
+											<span class="bp-ai-details-title"><?php esc_html_e("Advanced Permissions & Audit Log Settings", 'booking-package'); ?></span>
+											<span class="bp-ai-details-hint"><?php esc_html_e("Admin API permissions, customer PII, log retention & IP anonymization", 'booking-package'); ?></span>
+										</summary>
+										<div class="bp-ai-details-body">
+											<table class="form-table">
+												<tr valign="top">
+													<th scope="row"><?php esc_html_e("Admin Read Access", 'booking-package'); ?></th>
+													<td>
+														<div class="valuePanel">
+															<label>
+																<input id="<?php echo esc_attr($this->prefix . 'ai_agent_admin_read'); ?>" type="checkbox" value="1" <?php checked(1, $aiAgentSettings['ai_agent_admin_read']); ?>>
+																<span class="radio_title"><?php esc_html_e("Enabled", 'booking-package'); ?></span>
+															</label>
+															<p class="description"><?php esc_html_e("Allows authenticated administrator/manager/editor clients to inspect calendar context, availability, and reservation lists.", 'booking-package'); ?></p>
+														</div>
+													</td>
+												</tr>
+												<tr valign="top">
+													<th scope="row"><?php esc_html_e("Include Customer PII in Admin Context", 'booking-package'); ?></th>
+													<td>
+														<div class="valuePanel">
+															<label>
+																<input id="<?php echo esc_attr($this->prefix . 'ai_agent_admin_include_pii'); ?>" type="checkbox" value="1" <?php checked(1, $aiAgentSettings['ai_agent_admin_include_pii']); ?>>
+																<span class="radio_title"><?php esc_html_e("Enabled", 'booking-package'); ?></span>
+															</label>
+															<p class="description"><?php esc_html_e("Opt-in setting reserved for authenticated admin tools. Public read tools never expose customer PII.", 'booking-package'); ?></p>
+														</div>
+													</td>
+												</tr>
+												<tr valign="top">
+													<th scope="row"><?php esc_html_e("Admin Booking Write & Status/Cancel", 'booking-package'); ?></th>
+													<td>
+														<div class="valuePanel">
+															<label>
+																<input id="<?php echo esc_attr($this->prefix . 'ai_agent_admin_booking_write'); ?>" type="checkbox" value="1" <?php checked(1, $aiAgentSettings['ai_agent_admin_booking_write']); ?>>
+																<span class="radio_title"><?php esc_html_e("Enabled", 'booking-package'); ?></span>
+															</label>
+															<p class="description"><?php esc_html_e("Allows authenticated administrator/manager/staff clients to create bookings, update booking status, and cancel or refund bookings (role and paid-plan checks apply).", 'booking-package'); ?></p>
+														</div>
+													</td>
+												</tr>
+												<tr valign="top">
+													<th scope="row"><?php esc_html_e("Admin Schedule Slot Write", 'booking-package'); ?></th>
+													<td>
+														<div class="valuePanel">
+															<label>
+																<input id="<?php echo esc_attr($this->prefix . 'ai_agent_admin_schedule_write'); ?>" type="checkbox" value="1" <?php checked(1, $aiAgentSettings['ai_agent_admin_schedule_write']); ?>>
+																<span class="radio_title"><?php esc_html_e("Enabled", 'booking-package'); ?></span>
+															</label>
+															<p class="description"><?php esc_html_e("Allows authenticated administrator or manager clients to create, update, pause, and delete calendar schedule slots via AI Agent.", 'booking-package'); ?></p>
+														</div>
+													</td>
+												</tr>
+												<tr valign="top">
+													<th scope="row"><?php esc_html_e("Audit Log Retention Period", 'booking-package'); ?></th>
+													<td>
+														<div class="valuePanel">
+															<select id="<?php echo esc_attr($this->prefix . 'ai_agent_log_retention_days'); ?>">
+																<?php
+																$retentionChoices = array(7, 14, 30, 60, 90, 180, 365);
+																foreach ($retentionChoices as $retentionDay) :
+																?>
+																<option value="<?php echo esc_attr((string) $retentionDay); ?>" <?php selected(intval($aiAgentSettings['ai_agent_log_retention_days']), $retentionDay); ?>><?php echo esc_html(sprintf(__('%d days', 'booking-package'), $retentionDay)); ?></option>
+																<?php endforeach; ?>
+															</select>
+															<p class="description"><?php esc_html_e("Automatically deletes AI Agent audit log entries older than the selected number of days.", 'booking-package'); ?></p>
+														</div>
+													</td>
+												</tr>
+												<tr valign="top">
+													<th scope="row"><?php esc_html_e("Anonymize Client IP in Audit Logs", 'booking-package'); ?></th>
+													<td>
+														<div class="valuePanel">
+															<label>
+																<input id="<?php echo esc_attr($this->prefix . 'ai_agent_anonymize_ip'); ?>" type="checkbox" value="1" <?php checked(1, $aiAgentSettings['ai_agent_anonymize_ip']); ?>>
+																<span class="radio_title"><?php esc_html_e("Enabled", 'booking-package'); ?></span>
+															</label>
+															<p class="description"><?php esc_html_e("Masks client IP addresses with wp_privacy_anonymize_ip() before storing AI Agent audit logs.", 'booking-package'); ?></p>
+														</div>
+													</td>
+												</tr>
+												<tr valign="top">
+													<th scope="row"><?php esc_html_e("Log Read-Only Operations", 'booking-package'); ?></th>
+													<td>
+														<div class="valuePanel">
+															<label>
+																<input id="<?php echo esc_attr($this->prefix . 'ai_agent_log_readonly'); ?>" type="checkbox" value="1" <?php checked(1, $aiAgentSettings['ai_agent_log_readonly']); ?>>
+																<span class="radio_title"><?php esc_html_e("Enabled", 'booking-package'); ?></span>
+															</label>
+															<p class="description"><?php esc_html_e("Also records successful read-only and prepare-booking calls in the audit log (write calls and errors are always logged).", 'booking-package'); ?></p>
+														</div>
+													</td>
+												</tr>
+												<tr valign="top">
+													<th scope="row"><?php esc_html_e("Accept Agent Payment Tokens", 'booking-package'); ?></th>
+													<td>
+														<div class="valuePanel">
+															<label>
+																<input id="<?php echo esc_attr($this->prefix . 'ai_agent_accept_agent_payment_tokens'); ?>" type="checkbox" value="1" <?php checked(1, $aiAgentSettings['ai_agent_accept_agent_payment_tokens']); ?>>
+																<span class="radio_title"><?php esc_html_e("Enabled", 'booking-package'); ?></span>
+															</label>
+															<p class="description"><?php esc_html_e("Allows AI agents to submit single-use agent payment tokens (Stripe SPT or Agent Network Tokens) when a paid plan and Stripe are active. When disabled, online bookings require browser checkout.", 'booking-package'); ?></p>
+														</div>
+													</td>
+												</tr>
+											</table>
+										</div>
+									</details>
+
+									<div class="bottomButtonPanel">
+										<button id="save_ai_agent_setting" type="button" class="w3tc-button-save button-primary"><?php esc_html_e("Save Changes", 'booking-package'); ?></button>
+										<span id="ai_agent_save_status" class="bp-ai-agent-save-status" aria-live="polite"></span>
+									</div>
+
+									<!-- Calendar AI Agent Mode Overview -->
+									<div class="bp-ai-calendar-section" id="bp_ai_agent_calendar_status">
+										<div class="bp-ai-calendar-header">
+											<div class="bp-ai-calendar-heading-group">
+												<h4 class="bp-ai-subsection-title"><?php esc_html_e("Calendar AI Agent Status", 'booking-package'); ?></h4>
+												<span class="bp-ai-badge <?php echo $aiAgentActiveCalendars > 0 ? 'bp-ai-badge-success' : 'bp-ai-badge-warning'; ?>">
+													<?php
+													echo esc_html(sprintf(
+														/* translators: 1: Active calendar count, 2: Total calendar count */
+														__('%1$d of %2$d calendars enabled', 'booking-package'),
+														$aiAgentActiveCalendars,
+														$aiAgentTotalCalendars
+													));
+													?>
+												</span>
+											</div>
+											<a href="<?php echo esc_url($aiAgentCalendarAdminUrl); ?>" class="button button-secondary bp-ai-manage-cal-link"><?php esc_html_e("Open Calendar Accounts", 'booking-package'); ?></a>
+										</div>
+
+										<?php if ($aiAgentActiveCalendars === 0) : ?>
+										<div id="bp_ai_agent_zero_calendars_notice" class="bp-ai-alert bp-ai-alert-warning" role="alert">
+											<div class="bp-ai-alert-content">
+												<strong><?php esc_html_e("Action Required: No calendars are enabled for AI Agent.", 'booking-package'); ?></strong>
+												<p>
+													<?php
+													if ($aiAgentTotalCalendars === 0) {
+														esc_html_e("Create a calendar in Calendar Accounts and set its AI Agent Access Mode to Read-only or Booking Enabled.", 'booking-package');
+													} else {
+														esc_html_e("Open Calendar Accounts, edit a calendar, set its Status to Open, and change \"AI Agent Access Mode\" to Read-only or Booking Enabled.", 'booking-package');
+													}
+													?>
+												</p>
+											</div>
+											<a href="<?php echo esc_url($aiAgentCalendarAdminUrl); ?>" class="button button-primary bp-ai-alert-btn"><?php esc_html_e("Go to Calendar Accounts", 'booking-package'); ?></a>
+										</div>
+										<?php endif; ?>
+
+										<?php if (!empty($aiAgentCalendars)) : ?>
+										<div class="bp-ai-calendar-list-wrap">
+											<ul class="bp-ai-calendar-list">
+												<?php foreach ($aiAgentCalendars as $aiCal) :
+													$calKey = isset($aiCal['calendarKey']) ? intval($aiCal['calendarKey']) : 0;
+													$calName = (isset($aiCal['name']) && trim((string) $aiCal['name']) !== '')
+														? (string) $aiCal['name']
+														: sprintf(__('Calendar #%d', 'booking-package'), $calKey);
+													$calType = (isset($aiCal['type']) && $aiCal['type'] === 'hotel')
+														? __('Hotel', 'booking-package')
+														: __('Day', 'booking-package');
+													$calStatus = isset($aiCal['status']) ? (string) $aiCal['status'] : 'closed';
+													$calMode = isset($aiCal['aiAgentMode']) ? (string) $aiCal['aiAgentMode'] : 'disabled';
+													$isOpen = ($calStatus === 'open');
+													if ($calMode === 'booking_enabled' && $isOpen) {
+														$modeBadgeClass = 'bp-ai-badge-success';
+														$modeLabel = __('ON: Booking Enabled', 'booking-package');
+													} elseif ($calMode === 'read_only' && $isOpen) {
+														$modeBadgeClass = 'bp-ai-badge-info';
+														$modeLabel = __('ON: Read-only', 'booking-package');
+													} elseif ($calMode !== 'disabled' && !$isOpen) {
+														$modeBadgeClass = 'bp-ai-badge-warning';
+														$modeLabel = __('OFF: Calendar Closed', 'booking-package');
+													} else {
+														$modeBadgeClass = 'bp-ai-badge-muted';
+														$modeLabel = __('OFF: Disabled', 'booking-package');
+													}
+												?>
+												<li class="bp-ai-calendar-item">
+													<div class="bp-ai-calendar-item-info">
+														<span class="bp-ai-calendar-name"><?php echo esc_html($calName); ?></span>
+														<span class="bp-ai-calendar-meta">
+															<?php
+															echo esc_html(sprintf(
+																'#%1$d | %2$s | %3$s',
+																$calKey,
+																$calType,
+																$isOpen ? __('Open', 'booking-package') : __('Closed', 'booking-package')
+															));
+															?>
+														</span>
+													</div>
+													<span class="bp-ai-badge <?php echo esc_attr($modeBadgeClass); ?>"><?php echo esc_html($modeLabel); ?></span>
+												</li>
+												<?php endforeach; ?>
+											</ul>
+										</div>
+										<p class="description bp-ai-calendar-footnote"><?php esc_html_e("To turn a calendar ON or OFF for AI Agent, go to Calendar Accounts, click the calendar, and edit \"AI Agent Access Mode\".", 'booking-package'); ?></p>
+										<?php endif; ?>
+									</div>
+								</section>
+
+								<!-- Step 2: Connect Your AI -->
+								<section class="bp-ai-step" aria-labelledby="bp_ai_step_2_title">
+									<div class="bp-ai-step-header">
+										<span class="bp-ai-step-badge"><?php esc_html_e("Step 2", 'booking-package'); ?></span>
+										<h3 id="bp_ai_step_2_title" class="bp-ai-step-title"><?php esc_html_e("Connect Your AI", 'booking-package'); ?></h3>
+									</div>
+									<p class="bp-ai-step-desc"><?php esc_html_e("Choose the AI tool you plan to use. Each tool has its own recommended connection method.", 'booking-package'); ?></p>
+
+									<div class="bp-ai-tabs" role="tablist" aria-label="<?php esc_attr_e('AI Tool Connection Guides', 'booking-package'); ?>">
+										<button type="button" id="bp_ai_tab_chatgpt" class="bp-ai-tab-btn is-active" role="tab" aria-selected="true" aria-controls="bp_ai_panel_chatgpt" data-ai-tab="chatgpt">
+											<?php esc_html_e("REST API / OpenAPI (ChatGPT, etc.)", 'booking-package'); ?>
+										</button>
+										<button type="button" id="bp_ai_tab_mcp" class="bp-ai-tab-btn" role="tab" aria-selected="false" aria-controls="bp_ai_panel_mcp" data-ai-tab="mcp">
+											<?php esc_html_e("Claude / Antigravity / Codex (MCP)", 'booking-package'); ?>
+										</button>
+										<button type="button" id="bp_ai_tab_webmcp" class="bp-ai-tab-btn" role="tab" aria-selected="false" aria-controls="bp_ai_panel_webmcp" data-ai-tab="webmcp">
+											<?php esc_html_e("Browser AI (WebMCP)", 'booking-package'); ?>
+										</button>
+									</div>
+
+									<!-- Tab Panel 1: REST API / OpenAPI -->
+									<div id="bp_ai_panel_chatgpt" class="bp-ai-tab-panel is-active" role="tabpanel" aria-labelledby="bp_ai_tab_chatgpt">
+										<div class="bp-ai-panel-top">
+											<span class="bp-ai-badge bp-ai-badge-success"><?php esc_html_e("Public Read-Only | No Login Required", 'booking-package'); ?></span>
+											<p class="bp-ai-panel-lead"><?php esc_html_e("Share this single URL (/agent/openapi.json) with an AI chat to check public availability, services, and prices (read-only, no login required). It is also the entry point for developers and external apps that build a custom REST API integration.", 'booking-package'); ?></p>
+										</div>
+
+										<div class="bp-ai-alert bp-ai-alert-warning bp-ai-admin-unavailable">
+											<div class="bp-ai-alert-content">
+												<strong><?php esc_html_e("Not available for administrator tasks", 'booking-package'); ?></strong>
+												<p><?php esc_html_e("Pasting /agent/openapi.json into a regular AI chat cannot pass your WordPress credentials, so it cannot be used by administrators to list reservations, cancel bookings, or manage schedules. For administrator operations, use the \"Claude / Antigravity / Codex (MCP)\" tab instead.", 'booking-package'); ?></p>
+											</div>
+										</div>
+
+										<div class="bp-ai-subcard bp-ai-subcard-highlight">
+											<div class="bp-ai-subcard-header">
+												<h4 class="bp-ai-mini-title"><?php esc_html_e("Single AI Agent OpenAPI URL", 'booking-package'); ?></h4>
+												<span class="bp-ai-badge bp-ai-badge-success"><?php esc_html_e("Regular Chat | Read-Only", 'booking-package'); ?></span>
+											</div>
+											<p class="bp-ai-subcard-desc"><?php esc_html_e("This one URL contains the complete OpenAPI 3.1.0 endpoint specification and built-in AI booking rules and capabilities.", 'booking-package'); ?></p>
+											<div class="bp-ai-field-group">
+												<label class="bp-ai-field-label" for="bp_ai_openapi_url"><?php esc_html_e("AI Agent OpenAPI URL (/agent/openapi.json)", 'booking-package'); ?></label>
+												<div class="bp-ai-copy-row">
+													<input id="bp_ai_openapi_url" type="text" readonly class="bp-ai-copy-input" value="<?php echo esc_attr($aiAgentOpenApiUrl); ?>">
+													<button type="button" class="button button-secondary bp-ai-copy-btn" data-copy-target="bp_ai_openapi_url"><?php esc_html_e("Copy", 'booking-package'); ?></button>
+												</div>
+												<span class="bp-ai-copy-feedback" aria-live="polite"></span>
+											</div>
+										</div>
+
+										<div class="bp-ai-subcard">
+											<div class="bp-ai-subcard-header">
+												<h4 class="bp-ai-mini-title"><?php esc_html_e("1. Public Availability (No Login Needed)", 'booking-package'); ?></h4>
+												<span class="bp-ai-badge bp-ai-badge-success"><?php esc_html_e("Availability | Read-Only", 'booking-package'); ?></span>
+											</div>
+											<ul class="bp-ai-checklist">
+												<li>
+													<strong><?php esc_html_e("Regular AI Chat:", 'booking-package'); ?></strong>
+													<?php esc_html_e("Simply paste the URL above into any normal AI conversation (or copy a ready-made prompt from Step 3) to check available dates, services, and prices without signing in.", 'booking-package'); ?>
+												</li>
+												<li>
+													<strong><?php esc_html_e("Completing a Booking:", 'booking-package'); ?></strong>
+													<?php esc_html_e("After checking availability in chat, complete the reservation on your booking page.", 'booking-package'); ?>
+												</li>
+												<li>
+													<strong><?php esc_html_e("Browser AI Tools:", 'booking-package'); ?></strong>
+													<?php esc_html_e("WebMCP-capable browsers and browser-control assistants such as Claude in Chrome can also check availability and create new bookings directly on your public booking page.", 'booking-package'); ?>
+												</li>
+											</ul>
+										</div>
+
+										<div class="bp-ai-subcard">
+											<div class="bp-ai-subcard-header">
+												<h4 class="bp-ai-mini-title"><?php esc_html_e("2. Custom REST API Integration (Developers & Automation Tools)", 'booking-package'); ?></h4>
+												<span class="bp-ai-badge bp-ai-badge-info"><?php esc_html_e("Developers | Advanced", 'booking-package'); ?></span>
+											</div>
+											<p class="bp-ai-subcard-desc"><?php esc_html_e("Developers and automation tools can call the REST endpoints described in the OpenAPI schema from their own apps or scripts. Member and administrator endpoints require HTTP Basic authentication (a WordPress username and an Application Password) sent by your own code.", 'booking-package'); ?></p>
+											<p class="description">
+												<?php esc_html_e("Create a dedicated Application Password under", 'booking-package'); ?>
+												<a href="<?php echo esc_url($aiAgentAppPassUrl); ?>"><?php esc_html_e("Users > Profile > Application Passwords", 'booking-package'); ?></a>.
+												<?php esc_html_e("It is separate from your normal WordPress login password and can be revoked or regenerated at any time.", 'booking-package'); ?>
+											</p>
+										</div>
+									</div>
+
+									<!-- Tab Panel 2: MCP Clients -->
+									<div id="bp_ai_panel_mcp" class="bp-ai-tab-panel" role="tabpanel" aria-labelledby="bp_ai_tab_mcp" hidden>
+										<div class="bp-ai-panel-top">
+											<span class="bp-ai-badge bp-ai-badge-info"><?php esc_html_e("MCP Client | WordPress Application Password", 'booking-package'); ?></span>
+											<p class="bp-ai-panel-lead"><?php esc_html_e("Best for MCP-compatible tools such as Claude Web, Claude Desktop, Antigravity CLI, and Codex CLI. Sign in as an administrator to inspect reservations (list bookings), change booking statuses, cancel or refund bookings, and create, update, or delete schedule slots-while also supporting public booking and member self-service via WordPress Abilities.", 'booking-package'); ?></p>
+										</div>
+
+										<div class="bp-ai-alert bp-ai-alert-info">
+											<div class="bp-ai-alert-content">
+												<strong><?php esc_html_e("Claude Web & Claude Desktop", 'booking-package'); ?></strong>
+												<p><?php esc_html_e("Both Claude Web and Claude Desktop can connect to the WordPress MCP Server URL below through a custom connector (as can Antigravity CLI and Codex CLI). Administrators can inspect reservations, change statuses, cancel or refund bookings, and manage schedules, while public booking and member self-service are also supported. Generate the Authorization header with the tool below.", 'booking-package'); ?></p>
+											</div>
+										</div>
+
+										<?php if (!$aiAgentHealth['mcpAdapterDetected']) : ?>
+										<div class="bp-ai-alert bp-ai-alert-info">
+											<div class="bp-ai-alert-content">
+												<strong><?php esc_html_e("Official WordPress MCP Adapter was not detected.", 'booking-package'); ?></strong>
+												<p><?php esc_html_e("Install and activate the official WordPress MCP Adapter plugin to use the MCP Server URL below, or use the single OpenAPI URL (/agent/openapi.json) in the REST API / OpenAPI tab instead.", 'booking-package'); ?></p>
+											</div>
+										</div>
+										<?php endif; ?>
+
+										<div class="bp-ai-field-group">
+											<label class="bp-ai-field-label" for="bp_ai_mcp_server_url"><?php esc_html_e("WordPress MCP Server URL", 'booking-package'); ?></label>
+											<div class="bp-ai-copy-row">
+												<input id="bp_ai_mcp_server_url" type="text" readonly class="bp-ai-copy-input" value="<?php echo esc_attr($aiAgentMcpUrl); ?>">
+												<button type="button" class="button button-secondary bp-ai-copy-btn" data-copy-target="bp_ai_mcp_server_url"><?php esc_html_e("Copy", 'booking-package'); ?></button>
+											</div>
+											<span class="bp-ai-copy-feedback" aria-live="polite"></span>
+										</div>
+
+										<div class="bp-ai-subcard bp-ai-basic-tool" id="bp_ai_basic_tool">
+											<div class="bp-ai-subcard-header">
+												<h4 class="bp-ai-mini-title"><?php esc_html_e("Basic Authorization Header Generator", 'booking-package'); ?></h4>
+												<span class="bp-ai-badge bp-ai-badge-success"><?php esc_html_e("Runs in your browser only", 'booking-package'); ?></span>
+											</div>
+											<p class="bp-ai-subcard-desc"><?php esc_html_e("Enter your WordPress username and an Application Password to generate the Authorization header value (Basic + Base64 of username:application_password).", 'booking-package'); ?></p>
+											<div class="bp-ai-field-group">
+												<label class="bp-ai-field-label" for="bp_ai_basic_username"><?php esc_html_e("WordPress Username", 'booking-package'); ?></label>
+												<input id="bp_ai_basic_username" type="text" class="bp-ai-copy-input" autocomplete="off" autocapitalize="off" spellcheck="false" value="<?php echo esc_attr($aiAgentCurrentUserLogin); ?>">
+											</div>
+											<div class="bp-ai-field-group">
+												<label class="bp-ai-field-label" for="bp_ai_basic_password"><?php esc_html_e("Application Password", 'booking-package'); ?></label>
+												<div class="bp-ai-copy-row bp-ai-basic-row">
+													<input id="bp_ai_basic_password" type="password" class="bp-ai-copy-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="xxxx xxxx xxxx xxxx xxxx xxxx" value="">
+													<button type="button" id="bp_ai_basic_toggle" class="button button-secondary bp-ai-copy-btn" data-show-label="<?php esc_attr_e("Show", 'booking-package'); ?>" data-hide-label="<?php esc_attr_e("Hide", 'booking-package'); ?>" aria-controls="bp_ai_basic_password"><?php esc_html_e("Show", 'booking-package'); ?></button>
+												</div>
+											</div>
+											<div class="bp-ai-field-group">
+												<label class="bp-ai-field-label" for="bp_ai_basic_output"><?php esc_html_e("Authorization Header Value", 'booking-package'); ?></label>
+												<div class="bp-ai-copy-row bp-ai-basic-row">
+													<input id="bp_ai_basic_output" type="text" readonly class="bp-ai-copy-input" autocomplete="off" value="">
+													<button type="button" class="button button-secondary bp-ai-copy-btn" data-copy-target="bp_ai_basic_output"><?php esc_html_e("Copy", 'booking-package'); ?></button>
+													<button type="button" id="bp_ai_basic_clear" class="button button-secondary bp-ai-clear-btn"><?php esc_html_e("Clear", 'booking-package'); ?></button>
+												</div>
+												<span class="bp-ai-copy-feedback" aria-live="polite"></span>
+											</div>
+											<p class="description bp-ai-basic-note"><?php esc_html_e("Privacy: encoding happens entirely in your browser memory. The username, password, and generated value are never sent to the server, saved to the database or browser storage, or written to the console.", 'booking-package'); ?></p>
+										</div>
+
+										<div class="bp-ai-subcard bp-ai-claude-guide">
+											<div class="bp-ai-subcard-header">
+												<h4 class="bp-ai-mini-title"><?php esc_html_e("Connect Claude (Web / Desktop) with a Custom Connector", 'booking-package'); ?></h4>
+											</div>
+											<ol class="bp-ai-ordered-list">
+												<li><?php esc_html_e("Add a custom connector in Claude (Web or Desktop).", 'booking-package'); ?></li>
+												<li><strong><?php esc_html_e("Server URL:", 'booking-package'); ?></strong> <?php esc_html_e("paste the WordPress MCP Server URL shown above.", 'booking-package'); ?></li>
+												<li><strong><?php esc_html_e("Sign-in method:", 'booking-package'); ?></strong> <code>API Key</code></li>
+												<li><strong><?php esc_html_e("Send as:", 'booking-package'); ?></strong> <code>Authorization (no prefix)</code></li>
+												<li><strong><?php esc_html_e("API Key:", 'booking-package'); ?></strong> <?php esc_html_e("paste the generated value, including the leading \"Basic \" and the space (for example: Basic dXNlcjpwYXNz).", 'booking-package'); ?></li>
+											</ol>
+											<div class="bp-ai-alert bp-ai-alert-warning">
+												<div class="bp-ai-alert-content">
+													<strong><?php esc_html_e("Choose \"Authorization (no prefix)\"", 'booking-package'); ?></strong>
+													<p><?php esc_html_e("If \"Send as\" is left on the default (such as Bearer), the connection fails with a 401 error. Select the option without a prefix. Labels in Claude may change after Claude updates.", 'booking-package'); ?></p>
+												</div>
+											</div>
+										</div>
+
+										<div class="bp-ai-mcp-steps">
+											<h4 class="bp-ai-mini-title"><?php esc_html_e("Connect with a WordPress Application Password", 'booking-package'); ?></h4>
+											<div class="bp-ai-alert bp-ai-alert-info">
+												<div class="bp-ai-alert-content">
+													<strong><?php esc_html_e("No Server-Level Basic Auth Needed", 'booking-package'); ?></strong>
+													<p><?php esc_html_e("You do NOT need to configure server-wide Basic Authentication or edit .htaccess. Just create a dedicated Application Password in WordPress under Users > Profile (separate from your normal login password, and removable or regenerable at any time).", 'booking-package'); ?></p>
+												</div>
+											</div>
+											<ol class="bp-ai-ordered-list">
+												<li>
+													<?php esc_html_e("Open your WordPress Profile page to generate an Application Password:", 'booking-package'); ?>
+													<a href="<?php echo esc_url($aiAgentAppPassUrl); ?>"><?php esc_html_e("Users > Profile > Application Passwords", 'booking-package'); ?></a>
+												</li>
+												<li><?php esc_html_e("Encode username:application_password with Base64 and pass it in the Authorization header.", 'booking-package'); ?></li>
+												<li><?php esc_html_e("Register the URL above as an HTTP / Streamable MCP server in your client settings:", 'booking-package'); ?></li>
+											</ol>
+											<div class="bp-ai-code-wrap">
+												<pre id="bp_ai_mcp_config_example" class="bp-ai-code-block"><?php echo esc_html($aiAgentMcpSnippet); ?></pre>
+												<button type="button" class="button button-secondary bp-ai-copy-btn bp-ai-copy-btn-sm" data-copy-target="bp_ai_mcp_config_example"><?php esc_html_e("Copy Example", 'booking-package'); ?></button>
+												<span class="bp-ai-copy-feedback" aria-live="polite"></span>
+											</div>
+											<p class="description"><?php esc_html_e("Tip: If your MCP client only supports OAuth or no authentication, use the single OpenAPI URL (/agent/openapi.json) in the REST API / OpenAPI tab instead.", 'booking-package'); ?></p>
+										</div>
+									</div>
+
+									<!-- Tab Panel 3: Browser AI (WebMCP) -->
+									<div id="bp_ai_panel_webmcp" class="bp-ai-tab-panel" role="tabpanel" aria-labelledby="bp_ai_tab_webmcp" hidden>
+										<div class="bp-ai-panel-top">
+											<span class="bp-ai-badge bp-ai-badge-success"><?php esc_html_e("Automatic | No URL Setup Needed", 'booking-package'); ?></span>
+											<p class="bp-ai-panel-lead"><?php esc_html_e("For WebMCP-capable browsers and browser-control AI assistants (such as Claude in Chrome). Visitors can check open dates/time slots and create new bookings directly on your public booking page with no extra URL or password setup.", 'booking-package'); ?></p>
+										</div>
+										<ul class="bp-ai-checklist">
+											<li><?php esc_html_e("Turn on \"Enable AI Agent Integration\", \"Public Read Access\", and \"Enable WebMCP (In-Browser AI)\" (plus optionally \"Public Booking Creation\") in Step 1.", 'booking-package'); ?></li>
+											<li><?php esc_html_e("Ensure at least one calendar is Open and has its AI Agent Access Mode enabled.", 'booking-package'); ?></li>
+											<li><?php esc_html_e("When Public Read Access and Enable WebMCP are turned on, Booking Package automatically exposes discovery metadata (/agent/openapi.json) and registers WebMCP tools on front-end booking pages so WebMCP browsers and tools like Claude in Chrome can check availability and complete new public bookings.", 'booking-package'); ?></li>
+										</ul>
+									</div>
+								</section>
+
+								<!-- Step 3: Ready-to-Use Prompt Templates -->
+								<section class="bp-ai-step" aria-labelledby="bp_ai_step_3_title">
+									<div class="bp-ai-step-header">
+										<span class="bp-ai-step-badge"><?php esc_html_e("Step 3", 'booking-package'); ?></span>
+										<h3 id="bp_ai_step_3_title" class="bp-ai-step-title"><?php esc_html_e("Ready-to-Use Prompt Templates", 'booking-package'); ?></h3>
+									</div>
+									<p class="bp-ai-step-desc"><?php esc_html_e("Your site name and Unified AI Agent OpenAPI URL are pre-filled below. Copy a prompt and paste it directly into your AI assistant.", 'booking-package'); ?></p>
+
+									<h4 class="bp-ai-subsection-title"><?php esc_html_e("For Administrators & Testing", 'booking-package'); ?></h4>
+									<div class="bp-ai-prompt-grid">
+										<div class="bp-ai-prompt-card">
+											<div class="bp-ai-prompt-card-header">
+												<span class="bp-ai-prompt-card-title"><?php esc_html_e("1. Check Availability", 'booking-package'); ?></span>
+												<span class="bp-ai-badge bp-ai-badge-success"><?php esc_html_e("Public | Standard Chat OK", 'booking-package'); ?></span>
+											</div>
+											<p class="bp-ai-prompt-card-desc"><?php esc_html_e("Works in standard ChatGPT chat (GET) or any AI tool to check calendars, plans, and open time slots without signing in.", 'booking-package'); ?></p>
+											<textarea id="bp_ai_prompt_availability" class="bp-ai-prompt-box" rows="4" readonly><?php echo esc_textarea($aiAgentPromptAvailability); ?></textarea>
+											<div class="bp-ai-prompt-actions">
+												<button type="button" class="button button-secondary bp-ai-copy-btn" data-copy-target="bp_ai_prompt_availability"><?php esc_html_e("Copy Prompt", 'booking-package'); ?></button>
+												<span class="bp-ai-copy-feedback" aria-live="polite"></span>
+											</div>
+										</div>
+
+										<div class="bp-ai-prompt-card">
+											<div class="bp-ai-prompt-card-header">
+												<span class="bp-ai-prompt-card-title"><?php esc_html_e("2. Run a Test Booking", 'booking-package'); ?></span>
+												<span class="bp-ai-badge bp-ai-badge-info"><?php esc_html_e("MCP Client", 'booking-package'); ?></span>
+											</div>
+											<p class="bp-ai-prompt-card-desc"><?php esc_html_e("For an MCP client connected to this site. Verifies option discovery without auto-selecting choices, quote preparation, and human-confirmed booking.", 'booking-package'); ?></p>
+											<textarea id="bp_ai_prompt_test_booking" class="bp-ai-prompt-box" rows="4" readonly><?php echo esc_textarea($aiAgentPromptTestBooking); ?></textarea>
+											<div class="bp-ai-prompt-actions">
+												<button type="button" class="button button-secondary bp-ai-copy-btn" data-copy-target="bp_ai_prompt_test_booking"><?php esc_html_e("Copy Prompt", 'booking-package'); ?></button>
+												<span class="bp-ai-copy-feedback" aria-live="polite"></span>
+											</div>
+										</div>
+
+										<div class="bp-ai-prompt-card">
+											<div class="bp-ai-prompt-card-header">
+												<span class="bp-ai-prompt-card-title"><?php esc_html_e("3. Inspect Reservations", 'booking-package'); ?></span>
+												<span class="bp-ai-badge bp-ai-badge-info"><?php esc_html_e("Admin | MCP", 'booking-package'); ?></span>
+											</div>
+											<p class="bp-ai-prompt-card-desc"><?php esc_html_e("Connect an MCP client (Claude, Antigravity, Codex) with your WordPress Application Password to inspect booked reservations with booking-package/list-bookings and perform admin management tasks (status updates, cancellations, or schedule changes).", 'booking-package'); ?></p>
+											<textarea id="bp_ai_prompt_admin_list" class="bp-ai-prompt-box" rows="4" readonly><?php echo esc_textarea($aiAgentPromptAdminList); ?></textarea>
+											<div class="bp-ai-prompt-actions">
+												<button type="button" class="button button-secondary bp-ai-copy-btn" data-copy-target="bp_ai_prompt_admin_list"><?php esc_html_e("Copy Prompt", 'booking-package'); ?></button>
+												<span class="bp-ai-copy-feedback" aria-live="polite"></span>
+											</div>
+										</div>
+									</div>
+
+									<div class="bp-ai-enduser-card">
+										<div class="bp-ai-prompt-card-header">
+											<h4 class="bp-ai-subsection-title"><?php esc_html_e("For Your Website Visitors (End-User Guidance Template)", 'booking-package'); ?></h4>
+											<span class="bp-ai-badge bp-ai-badge-info"><?php esc_html_e("Share on Booking Page / FAQ", 'booking-package'); ?></span>
+										</div>
+										<p class="bp-ai-prompt-card-desc"><?php esc_html_e("Website visitors cannot see this WordPress admin screen. Paste the message below onto your booking page or FAQ so visitors can check availability and plans in a regular AI chat, then complete the booking on your booking page (or through a WebMCP-capable browser / Claude in Chrome).", 'booking-package'); ?></p>
+										<textarea id="bp_ai_prompt_end_user" class="bp-ai-prompt-box bp-ai-prompt-box-lg" rows="6" readonly><?php echo esc_textarea($aiAgentPromptEndUser); ?></textarea>
+										<div class="bp-ai-prompt-actions">
+											<button type="button" class="button button-primary bp-ai-copy-btn" data-copy-target="bp_ai_prompt_end_user"><?php esc_html_e("Copy Visitor Guide", 'booking-package'); ?></button>
+											<span class="bp-ai-copy-feedback" aria-live="polite"></span>
+										</div>
+										<p class="description bp-ai-calendar-footnote"><?php esc_html_e("If you have multiple booking pages, replace the Booking page URL above with the specific page containing your [booking_package] shortcode.", 'booking-package'); ?></p>
+									</div>
+								</section>
+
+								<!-- Developer & Environment Details (Collapsed unless warnings exist) -->
+								<details id="bp_ai_agent_dev_details" class="bp-ai-details bp-ai-dev-details<?php echo $aiAgentHasHealthWarning ? ' has-warning' : ''; ?>"<?php echo $aiAgentHasHealthWarning ? ' open' : ''; ?>>
+									<summary class="bp-ai-details-summary">
+										<span class="bp-ai-details-title"><?php esc_html_e("Developer & Environment Details", 'booking-package'); ?></span>
+										<?php if ($aiAgentHasHealthWarning) : ?>
+										<span class="bp-ai-badge bp-ai-badge-error"><?php esc_html_e("Action Needed", 'booking-package'); ?></span>
+										<?php elseif (!$aiAgentHealth['mcpAdapterDetected']) : ?>
+										<span class="bp-ai-badge bp-ai-badge-info"><?php esc_html_e("REST Ready | MCP Adapter Optional", 'booking-package'); ?></span>
+										<?php else : ?>
+										<span class="bp-ai-badge bp-ai-badge-success"><?php esc_html_e("All Checks Passed", 'booking-package'); ?></span>
+										<?php endif; ?>
+									</summary>
+									<div class="bp-ai-details-body">
+										<?php if ($aiAgentHasHealthWarning) : ?>
+										<div id="bp_ai_agent_health_warning" class="bp-ai-alert bp-ai-alert-error" role="alert">
+											<div class="bp-ai-alert-content">
+												<strong><?php esc_html_e("Environment Warning Detected", 'booking-package'); ?></strong>
+												<ul class="bp-ai-warning-list">
+													<?php if (!$aiAgentHealth['httpsEnabled']) : ?>
+													<li><?php esc_html_e("HTTPS is disabled. External AI clients and WordPress Application Passwords require HTTPS.", 'booking-package'); ?></li>
+													<?php endif; ?>
+													<?php if (!$aiAgentHealth['abilitiesApi']) : ?>
+													<li><?php esc_html_e("WordPress Abilities API was not detected. MCP abilities require WordPress Abilities API support (public REST endpoints remain available).", 'booking-package'); ?></li>
+													<?php endif; ?>
+												</ul>
+											</div>
+										</div>
+										<?php endif; ?>
+
+										<table class="form-table bp-ai-agent-health-table">
+											<tr valign="top">
+												<th scope="row"><?php esc_html_e("WordPress Version", 'booking-package'); ?></th>
+												<td><?php echo esc_html($aiAgentHealth['wordpressVersion']); ?></td>
+											</tr>
+											<tr valign="top">
+												<th scope="row"><?php esc_html_e("Abilities API", 'booking-package'); ?></th>
+												<td>
+													<span class="bp-ai-badge <?php echo $aiAgentHealth['abilitiesApi'] ? 'bp-ai-badge-success' : 'bp-ai-badge-error'; ?>">
+														<?php echo $aiAgentHealth['abilitiesApi'] ? esc_html__("Available", 'booking-package') : esc_html__("Not available", 'booking-package'); ?>
+													</span>
+												</td>
+											</tr>
+											<tr valign="top">
+												<th scope="row"><?php esc_html_e("Official MCP Adapter", 'booking-package'); ?></th>
+												<td>
+													<span class="bp-ai-badge <?php echo $aiAgentHealth['mcpAdapterDetected'] ? 'bp-ai-badge-success' : 'bp-ai-badge-muted'; ?>">
+														<?php echo $aiAgentHealth['mcpAdapterDetected'] ? esc_html__("Detected", 'booking-package') : esc_html__("Not detected", 'booking-package'); ?>
+													</span>
+												</td>
+											</tr>
+											<tr valign="top">
+												<th scope="row"><?php esc_html_e("HTTPS Status", 'booking-package'); ?></th>
+												<td>
+													<span class="bp-ai-badge <?php echo $aiAgentHealth['httpsEnabled'] ? 'bp-ai-badge-success' : 'bp-ai-badge-error'; ?>">
+														<?php echo $aiAgentHealth['httpsEnabled'] ? esc_html__("Enabled (HTTPS)", 'booking-package') : esc_html__("Disabled (HTTP)", 'booking-package'); ?>
+													</span>
+												</td>
+											</tr>
+											<tr valign="top">
+												<th scope="row"><?php esc_html_e("Primary OpenAPI / AI Agent URL", 'booking-package'); ?></th>
+												<td>
+													<code><?php echo esc_html($aiAgentOpenApiUrl); ?></code>
+													<p class="description"><?php esc_html_e("Unified OpenAPI 3.1.0 schema and embedded AI guide for public availability checks in standard chat and for custom REST API integrations (Authentication None for public, Basic for member/admin).", 'booking-package'); ?></p>
+													<p class="description">
+														<?php esc_html_e("Legacy backward-compatible guide endpoint:", 'booking-package'); ?>
+														<code><?php echo esc_html($aiAgentRestBaseTrimmed); ?></code>
+													</p>
+												</td>
+											</tr>
+											<tr valign="top">
+												<th scope="row"><?php esc_html_e("Sample REST Request", 'booking-package'); ?></th>
+												<td>
+													<code><?php echo esc_html('GET ' . $aiAgentRestBaseTrimmed . '/calendars/' . $aiAgentSampleCalKey . '/availability?startDate=2026-12-15&endDate=2026-12-15'); ?></code>
+													<p class="description"><?php esc_html_e("Returns open slots and remaining capacity for the specified calendar and date range.", 'booking-package'); ?></p>
+												</td>
+											</tr>
+											<tr valign="top">
+												<th scope="row"><?php esc_html_e("MCP Server Endpoint", 'booking-package'); ?></th>
+												<td>
+													<code><?php echo esc_html($aiAgentMcpUrl); ?></code>
+													<p class="description"><?php esc_html_e("Requires Authorization: Basic base64(username:application_password).", 'booking-package'); ?></p>
+												</td>
+											</tr>
+										</table>
+										<p class="description bp-ai-agent-hosting-note"><?php echo esc_html__('If external AI clients cannot connect, check your hosting provider\'s overseas IP restrictions, WAF, or REST API security settings.', 'booking-package'); ?></p>
+									</div>
+								</details>
+<?php endif; ?>
+							</div>
+<?php endif; ?>
 							
 						</div>
 					</div>
@@ -4360,30 +5204,48 @@ Domain Path: /languages
 			$queries = get_option('_' . $this->prefix . 'databaseUpdateErrors', null);
 			if (is_null($queries)) {
 				
-				$queries = array('tables' => array(), 'columns' => array());
+				$queries = array('tables' => array(), 'columns' => array(), 'indexes' => array());
 				
 			} else {
 				
 				$queries = json_decode($queries, true);
+				if (!is_array($queries)) {
+					$queries = array('tables' => array(), 'columns' => array(), 'indexes' => array());
+				}
 				
 			}
 			
-			if (count($queries['tables']) > 0 || count($queries['columns']) > 0) {
+			$hasTableErrors = !empty($queries['tables']) && is_array($queries['tables']);
+			$hasColumnErrors = !empty($queries['columns']) && is_array($queries['columns']);
+			$hasIndexErrors = !empty($queries['indexes']) && is_array($queries['indexes']);
+			if ($hasTableErrors || $hasColumnErrors || $hasIndexErrors) {
 				
 				print '<div id="booking_package_databaseUpdateErrors">';
 				print '<div class="title">Table updates in the database have failed</div>';
 				print '<p>Please execute the following queries using a database client tool such as phpMyAdmin:</p>';
 				print '<div class="queries">';
-				foreach ((array) $queries['tables'] as $key => $value) {
-					
-					print '<code id="tables_' . esc_attr( $key ) . '" class="query">' . esc_html( $value ) . '</code><span id="copy_tables_' . esc_attr( $key )  . '" title="Copy" class="material-icons copy_icon">content_copy</span>';
-					
+				if ($hasTableErrors) {
+					foreach ((array) $queries['tables'] as $key => $value) {
+						
+						print '<code id="tables_' . esc_attr( $key ) . '" class="query">' . esc_html( $value ) . '</code><span id="copy_tables_' . esc_attr( $key )  . '" title="Copy" class="material-icons copy_icon">content_copy</span>';
+						
+					}
 				}
 				
-				foreach ((array) $queries['columns'] as $key => $value) {
-					
-					print '<code id="columns_' . esc_attr( $key )  . '" class="query">' . esc_html( $value ) . '</code><span id="copy_columns_' . esc_attr( $key )  . '" title="Copy" class="material-icons copy_icon">content_copy</span>';
-					
+				if ($hasColumnErrors) {
+					foreach ((array) $queries['columns'] as $key => $value) {
+						
+						print '<code id="columns_' . esc_attr( $key )  . '" class="query">' . esc_html( $value ) . '</code><span id="copy_columns_' . esc_attr( $key )  . '" title="Copy" class="material-icons copy_icon">content_copy</span>';
+						
+					}
+				}
+
+				if ($hasIndexErrors) {
+					foreach ((array) $queries['indexes'] as $key => $value) {
+						
+						print '<code id="indexes_' . esc_attr( $key )  . '" class="query">' . esc_html( $value ) . '</code><span id="copy_indexes_' . esc_attr( $key )  . '" title="Copy" class="material-icons copy_icon">content_copy</span>';
+						
+					}
 				}
 				
 				print '</div>';
@@ -4603,6 +5465,63 @@ Domain Path: /languages
 			if ($_POST['mode'] == 'updateMemberSetting') {
 				
 				$response = $setting->updateMemberSetting();
+				
+			}
+			
+			$enablePublicAiAgent = (defined('BOOKING_PACKAGE_ENABLE_AI_AGENT') && BOOKING_PACKAGE_ENABLE_AI_AGENT === true);
+			$enableAdminAiAgent = (defined('BOOKING_PACKAGE_ENABLE_ADMIN_AI_AGENT') && BOOKING_PACKAGE_ENABLE_ADMIN_AI_AGENT === true);
+			if ($_POST['mode'] == 'updateAiAgentSetting' && ($enablePublicAiAgent || $enableAdminAiAgent)) {
+				
+				$updatedSettings = array();
+				$adminCloudStatus = null;
+				if ($enableAdminAiAgent && ($this->aiAgent instanceof booking_package_AiAgent)) {
+					$adminCloudResult = $this->aiAgent->saveAdminAiSettings($_POST);
+					if (isset($adminCloudResult['settings']) && is_array($adminCloudResult['settings'])) {
+						$updatedSettings = array_merge($updatedSettings, $adminCloudResult['settings']);
+					}
+					if (isset($adminCloudResult['cloudStatus']) && is_array($adminCloudResult['cloudStatus'])) {
+						$adminCloudStatus = $adminCloudResult['cloudStatus'];
+					}
+				}
+				if ($enablePublicAiAgent) {
+					$boolOptionKeys = array(
+						'ai_agent_enabled',
+						'ai_agent_public_read',
+						'ai_agent_admin_read',
+						'ai_agent_admin_include_pii',
+						'ai_agent_public_booking',
+						'ai_agent_member_self_service',
+						'ai_agent_admin_booking_write',
+						'ai_agent_admin_schedule_write',
+						'ai_agent_webmcp_enabled',
+						'ai_agent_anonymize_ip',
+						'ai_agent_log_readonly',
+						'ai_agent_accept_agent_payment_tokens',
+					);
+					foreach ($boolOptionKeys as $optKey) {
+						if (array_key_exists($optKey, $_POST)) {
+							$val = (intval($_POST[$optKey]) === 1) ? 1 : 0;
+							update_option($this->prefix . $optKey, $val);
+							$updatedSettings[$optKey] = $val;
+						}
+					}
+					if (array_key_exists('ai_agent_log_retention_days', $_POST)) {
+						$allowedRetentionDays = array(7, 14, 30, 60, 90, 180, 365);
+						$retentionDays = intval($_POST['ai_agent_log_retention_days']);
+						if (!in_array($retentionDays, $allowedRetentionDays, true)) {
+							$retentionDays = 90;
+						}
+						update_option($this->prefix . 'ai_agent_log_retention_days', $retentionDays);
+						$updatedSettings['ai_agent_log_retention_days'] = $retentionDays;
+					}
+				}
+				$response = array(
+					'status'   => 'success',
+					'settings' => $updatedSettings,
+				);
+				if ($adminCloudStatus !== null) {
+					$response['cloudStatus'] = $adminCloudStatus;
+				}
 				
 			}
 			
@@ -6458,6 +7377,7 @@ Domain Path: /languages
 			
 			wp_clear_scheduled_hook('retry_to_send_to_server');
 			wp_clear_scheduled_hook('booking_package_notification');
+			wp_clear_scheduled_hook('booking_package_ai_logs_cleanup');
 			
 			$setting = $this->setting;
 			$setting->setPaidSubscription('deactivation');
@@ -7406,6 +8326,9 @@ Domain Path: /languages
 				$dictionary['The subscription has been canceled, so the paid subscription will end after the current expiration date unless this plugin is uninstalled.'] = __('The subscription has been canceled, so the paid subscription will end after the current expiration date unless this plugin is uninstalled.', 'booking-package');
 				$dictionary['Reset the subscription immediately.'] = __('Reset the subscription immediately.', 'booking-package');
 				$dictionary['Resetting the subscription will deactivate all premium features. Are you sure you want to reset the subscription?'] = __('Resetting the subscription will deactivate all premium features. Are you sure you want to reset the subscription?', 'booking-package');
+				$dictionary['Saved'] = __('Saved', 'booking-package');
+				$dictionary['Copied!'] = __('Copied!', 'booking-package');
+				$dictionary['Copy failed'] = __('Copy failed', 'booking-package');
 				
 			} else if ($mode == "Upgrade_js") {
 				

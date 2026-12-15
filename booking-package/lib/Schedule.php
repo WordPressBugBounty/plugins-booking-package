@@ -31,6 +31,10 @@
         
         public $request_timeout = 30;
         
+        private $aiAgentVerifiedQuoteToken = null;
+        
+        private $aiAgentLastPaymentOutcome = null;
+        
         public function __construct($prefix, $pluginName, $currencies, $userRoleName = 'booking_package_user'){
             
             global $wpdb;
@@ -3438,6 +3442,23 @@
 			$_POST['maxAccountScheduleDay'] = $this->getOnlyNumbers($_POST['maxAccountScheduleDay']);
 			
 			$_POST = $this->applyFreePlanLimits($_POST);
+			$allowedAiAgentModes = array('disabled', 'read_only', 'booking_enabled');
+			$aiAgentMode = 'disabled';
+			if (isset($_POST['aiAgentMode'])) {
+				$candidateAiAgentMode = sanitize_text_field(wp_unslash($_POST['aiAgentMode']));
+				if (in_array($candidateAiAgentMode, $allowedAiAgentModes, true)) {
+					$aiAgentMode = $candidateAiAgentMode;
+				}
+			}
+			$aiAgentNotes = '';
+			if (isset($_POST['aiAgentNotes'])) {
+				$aiAgentNotes = sanitize_textarea_field(wp_unslash($_POST['aiAgentNotes']));
+				if (function_exists('mb_substr')) {
+					$aiAgentNotes = mb_substr($aiAgentNotes, 0, 1000, 'UTF-8');
+				} else {
+					$aiAgentNotes = substr($aiAgentNotes, 0, 1000);
+				}
+			}
 			$date = date('U');
 			global $wpdb;
 			$table_name = $wpdb->prefix . "booking_package_calendar_accounts";
@@ -3519,6 +3540,8 @@
 					'messagingService' => sanitize_text_field($messagingService),
 					'autoPublish' => intval($_POST['autoPublish']),
 					'maxBookingSlotsPerDay' => sanitize_text_field( json_encode($_POST['maxBookingSlotsPerDay']) ),
+					'aiAgentMode' => $aiAgentMode,
+					'aiAgentNotes' => $aiAgentNotes,
 				), 
 				array(
 					'%s', '%s', '%s', '%s', '%d', '%s', '%s', '%d', '%d', '%d',
@@ -3528,7 +3551,7 @@
 					'%d', '%d', '%d', '%d', '%d', '%d', '%d', '%d', '%d', '%d',
 					'%d', '%d', '%d', '%d', '%d', '%d', '%d', '%d', '%d', '%d',
 					'%s', '%s', '%d', '%s', '%d', '%s', '%s', '%d', '%d', '%d',
-					'%d', '%s', '%d', '%s',
+					'%d', '%s', '%d', '%s', '%s', '%s',
 				)
 			);
 			
@@ -3813,6 +3836,27 @@
 			$_POST['numberOfPeopleInRoom'] = $this->getOnlyNumbers($_POST['numberOfPeopleInRoom']);
 			
 			$_POST = $this->applyFreePlanLimits($_POST);
+			$allowedAiAgentModes = array('disabled', 'read_only', 'booking_enabled');
+			$aiAgentMode = (is_array($calendarAccount) && isset($calendarAccount['aiAgentMode']) && in_array($calendarAccount['aiAgentMode'], $allowedAiAgentModes, true))
+				? $calendarAccount['aiAgentMode']
+				: 'disabled';
+			if (isset($_POST['aiAgentMode'])) {
+				$candidateAiAgentMode = sanitize_text_field(wp_unslash($_POST['aiAgentMode']));
+				if (in_array($candidateAiAgentMode, $allowedAiAgentModes, true)) {
+					$aiAgentMode = $candidateAiAgentMode;
+				}
+			}
+			$aiAgentNotes = (is_array($calendarAccount) && array_key_exists('aiAgentNotes', $calendarAccount))
+				? $calendarAccount['aiAgentNotes']
+				: null;
+			if (isset($_POST['aiAgentNotes'])) {
+				$aiAgentNotes = sanitize_textarea_field(wp_unslash($_POST['aiAgentNotes']));
+				if (function_exists('mb_substr')) {
+					$aiAgentNotes = mb_substr($aiAgentNotes, 0, 1000, 'UTF-8');
+				} else {
+					$aiAgentNotes = substr($aiAgentNotes, 0, 1000);
+				}
+			}
 			$date = date('U');
 			global $wpdb;
 			$table_name = $wpdb->prefix . "booking_package_calendar_accounts";
@@ -3891,6 +3935,8 @@
 						'messagingService' => sanitize_text_field($messagingService),
 						'autoPublish' => intval($_POST['autoPublish']),
 						'maxBookingSlotsPerDay' => sanitize_text_field( json_encode($_POST['maxBookingSlotsPerDay']) ),
+						'aiAgentMode' => $aiAgentMode,
+						'aiAgentNotes' => $aiAgentNotes,
 					),
 					array('key' => intval($_POST['accountKey'])),
 					array(
@@ -3900,7 +3946,7 @@
 						'%d', '%s', '%s', '%s', '%s', '%s', '%d', '%d', '%d', '%d',
 						'%d', '%d', '%d', '%d', '%d', '%d', '%d', '%d', '%d', '%d',
 						'%d', '%d', '%d', '%d', '%s', '%s', '%s', '%d', '%s', '%s',
-						'%d', '%d', '%d', '%d', '%s', '%d', '%s',
+						'%d', '%d', '%d', '%d', '%s', '%d', '%s', '%s', '%s',
 					),
 					array('%d')
 				);
@@ -4217,6 +4263,27 @@
 			
 			$calendarAccount = $this->getCalendarAccount($accountKey);
 			$calendarList = $this->getCalendarList($month, $day, $year, $calendarAccount['startOfWeek']);
+			$maxAccountScheduleDay = (is_array($calendarAccount) && isset($calendarAccount['maxAccountScheduleDay']))
+				? intval($calendarAccount['maxAccountScheduleDay'])
+				: 0;
+			$accountTzName = (is_array($calendarAccount) && isset($calendarAccount['timezone']) && is_string($calendarAccount['timezone']) && $calendarAccount['timezone'] !== '' && $calendarAccount['timezone'] !== 'none')
+				? $calendarAccount['timezone']
+				: date_default_timezone_get();
+			try {
+				$accountTz = new DateTimeZone($accountTzName);
+			} catch (Exception $e) {
+				$accountTz = new DateTimeZone('UTC');
+			}
+			$todayDt = new DateTimeImmutable('today', $accountTz);
+			$autoRangeStartYmd = intval($todayDt->format('Ymd'));
+			$autoRangeEndYmd = ($maxAccountScheduleDay > 0)
+				? intval($todayDt->modify('+' . ($maxAccountScheduleDay - 1) . ' days')->format('Ymd'))
+				: 0;
+			$scheduleData['autoScheduleRange'] = array(
+				'startYmd' => $autoRangeStartYmd,
+				'endYmd'   => $autoRangeEndYmd,
+				'maxDays'  => $maxAccountScheduleDay,
+			);
 			
 			$list = array();
 			$deletedList = array();
@@ -4305,13 +4372,17 @@
 						$key = $row['year'].sprintf("%02d%02d", $row['month'], $row['day']);
 						if (isset($deletedList[$key])) {
 							
-							$deletedList[$key]['status'] = 1;
-							
-						}
-						
-						if (is_bool(array_search(intval($deletedList[$key]['week']), $templateSchedule))) {
-							
-							$deletedList[$key]['status'] = 0;
+							$rowYmd = intval($key);
+							$inAutoScheduleRange = ($maxAccountScheduleDay > 0 && $rowYmd >= $autoRangeStartYmd && $rowYmd <= $autoRangeEndYmd);
+							if ($inAutoScheduleRange && !is_bool(array_search(intval($deletedList[$key]['week']), $templateSchedule))) {
+								
+								$deletedList[$key]['status'] = 1;
+								
+							} else {
+								
+								$deletedList[$key]['status'] = 0;
+								
+							}
 							
 						}
 						
@@ -5765,9 +5836,8 @@
 							if ($type == 'hotel') {
 								
 								$SQL = $wpdb->prepare(
-									//"SELECT `key`, `accountKey`, `cancellationToken`, `checkin`, `checkout` FROM `" . $customer_table_name . "` WHERE `accountKey` = %d AND (`checkOut` >= %d AND `checkOut` < %d) OR (`checkIn` >= %d AND `checkIn` < %d);", 
-									"SELECT `key`, `accountKey`, `cancellationToken`, `checkin`, `checkout` FROM `" . $customer_table_name . "` WHERE `accountKey` = %d AND ( (`checkOut` >= %d AND `checkOut` < %d) OR (`checkIn` >= %d AND `checkIn` < %d) );",
-									array($accountKeys[$i], intval($unixTime_from), intval($unixTime_to), intval($unixTime_from), intval($unixTime_to))
+									"SELECT `key`, `accountKey`, `cancellationToken`, `checkin`, `checkout` FROM `" . $customer_table_name . "` WHERE `status` != 'canceled' AND `accountKey` = %d AND (`checkIn` <= %d AND `checkOut` > %d);",
+									array($accountKeys[$i], intval($unixTime_to), intval($unixTime_from))
 								);
 								
 							}
@@ -6122,16 +6192,22 @@
 			
 		}
     	
-    	public function getReservationData($month, $day, $year, $ical = false, $public = false) {
+    	public function getReservationData($month, $day, $year, $ical = false, $public = false, $accountKey = null) {
     		
-			$accountKey = 1;
+			$resolvedAccountKey = 1;
 			$accountCalendarKey = 1;
-			if(isset($_POST['accountKey'])){
+			if ($accountKey !== null) {
 				
-				$accountKey = $_POST['accountKey'];
+				$resolvedAccountKey = intval($accountKey);
+				$accountCalendarKey = intval($accountKey);
+				
+			} else if (isset($_POST['accountKey'])) {
+				
+				$resolvedAccountKey = $_POST['accountKey'];
 				$accountCalendarKey = $_POST['accountKey'];
 				
 			}
+			$accountKey = $resolvedAccountKey;
 			
 			global $wpdb;
 			$account = $this->getCalendarAccount($accountKey);
@@ -9079,6 +9155,7 @@
 					
 					$adultInRoom = 0;
 					$childrenInRoom = 0;
+					$requiredGuestsTotalInRoom = 0;
 					$roomPersonAmount = 0;
 					$roomOptionsAmount = 0;
 					/** guests **/
@@ -9134,8 +9211,12 @@
 									
 								}
 								
-								if (isset($requiredGuests[$key]) && intval($guestsArray[$i]['number']) < 1) {
+								$selectedGuestNumber = intval($guestsArray[$i]['number']);
+								if ($selectedGuestNumber < 0) {
 									return array('status' => 'error', 'message' => __('Invalid booking data.', 'booking-package'));
+								}
+								if (isset($requiredGuests[$key])) {
+									$requiredGuestsTotalInRoom += $selectedGuestNumber;
 								}
 								$selected = true;
 								$guestsArray[$i]['selected'] = 1;
@@ -9180,6 +9261,9 @@
 						
 					}
 					
+					if (!empty($requiredGuests) && $requiredGuestsTotalInRoom < 1) {
+						return array('status' => 'error', 'message' => __('Invalid booking data.', 'booking-package'));
+					}
 					if ($countGuests) {
 						$occupancy = $adultInRoom + (intval($policy['includeChildrenInRoom']) === 1 ? $childrenInRoom : 0);
 						if ($occupancy < 1 || $occupancy > intval($policy['numberOfPeopleInRoom'])) {
@@ -10944,6 +11028,45 @@
 			
 		}
 		
+		/**
+		 * Authorize CAPTCHA skip strictly for a verified AI Agent quote execution.
+		 *
+		 * @param string $quoteToken 48-char hex quote token.
+		 * @param mixed  $caller     Must be an instance of booking_package_AiAgent.
+		 * @return bool
+		 */
+		public function setAiAgentVerifiedQuote($quoteToken, $caller) {
+			
+			$this->aiAgentVerifiedQuoteToken = null;
+			$this->aiAgentLastPaymentOutcome = null;
+			if (
+				defined('BOOKING_PACKAGE_ENABLE_AI_AGENT')
+				&& BOOKING_PACKAGE_ENABLE_AI_AGENT === true
+				&& ($caller instanceof booking_package_AiAgent)
+				&& is_string($quoteToken)
+				&& preg_match('/^[a-f0-9]{48}$/', $quoteToken) === 1
+			) {
+				$quoteData = get_transient('bp_ai_quote_' . $quoteToken);
+				if (is_array($quoteData)) {
+					$this->aiAgentVerifiedQuoteToken = $quoteToken;
+					return true;
+				}
+			}
+			return false;
+			
+		}
+		
+		/**
+		 * Return sanitized payment outcome metadata for the last verified AI Agent booking.
+		 *
+		 * @return array<string, mixed>|null
+		 */
+		public function getAiAgentLastPaymentOutcome() {
+			
+			return $this->aiAgentLastPaymentOutcome;
+			
+		}
+		
 		public function sendBooking($administrator = false) {
 			
 			$accountKey = 1;
@@ -10969,7 +11092,22 @@
 				
 			}
 			
-			if ($administrator === false) {
+			$this->aiAgentLastPaymentOutcome = null;
+			$isAiAgentVerified = false;
+			if (
+				defined('BOOKING_PACKAGE_ENABLE_AI_AGENT')
+				&& BOOKING_PACKAGE_ENABLE_AI_AGENT === true
+				&& is_string($this->aiAgentVerifiedQuoteToken)
+				&& $this->aiAgentVerifiedQuoteToken !== ''
+			) {
+				$aiAgentQuoteData = get_transient('bp_ai_quote_' . $this->aiAgentVerifiedQuoteToken);
+				if (is_array($aiAgentQuoteData)) {
+					$isAiAgentVerified = true;
+				}
+				$this->aiAgentVerifiedQuoteToken = null;
+			}
+			
+			if ($administrator === false && $isAiAgentVerified === false) {
 
 				$ip_address = isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'])) : 'unknown';
 				$booking_rate_key = 'booking_package_booking_rate_' . md5($ip_address);
@@ -11808,6 +11946,19 @@
 											$payMode = "stripePayPay";
 											
 										}
+										if ($isAiAgentVerified === true) {
+											
+											$this->aiAgentLastPaymentOutcome = array(
+												'status'        => (is_array($payResponse) && isset($payResponse['status'])) ? strtolower((string) $payResponse['status']) : 'succeeded',
+												'payId'         => $payId,
+												'stripeKonbini' => intval($stripe_konbini),
+												'stripePayPay'  => intval($stripe_paypay),
+												'captureMethod' => ($selected_pay_type === 'stripe' && intval($stripe_konbini) === 0 && intval($stripe_paypay) === 0)
+													? (string) get_option($this->prefix . 'stripe_capture_method', 'automatic')
+													: 'automatic',
+											);
+											
+										}
 										
 									}
 									
@@ -11819,6 +11970,15 @@
 						
 						if ( $onlinePaymentStatus === false || ($requires_online === true && empty($cardToken)) ) {
 							
+							if ($isAiAgentVerified === true) {
+								
+								$this->aiAgentLastPaymentOutcome = array(
+									'status'  => 'failed',
+									'payId'   => ($stripe_konbini == 1) ? 'stripe_konbini' : (($stripe_paypay == 1) ? 'stripe_paypay' : $selected_pay_type),
+									'message' => isset($onlinePaymentErrorResponse['message']) ? (string) $onlinePaymentErrorResponse['message'] : '',
+								);
+								
+							}
 							$souce = array( array("mode" => "reduce", "sql" => $account_sql, "values" => $valueArray), );
 							$this->updateRemainderSeart($souce, $applicantCount);
 							$this->cancelPayment();
@@ -12073,7 +12233,13 @@
 				}
 
 				$transientKey = $this->prefix . 'pi_' . md5($sanitizedToken);
-				if (get_transient($transientKey) === false) {
+				$piMarker = get_transient($transientKey);
+				if ($piMarker === false) {
+					
+					return;
+					
+				}
+				if (is_array($piMarker) && !empty($piMarker['agentToken'])) {
 					
 					return;
 					
@@ -14313,6 +14479,7 @@
 				
 			}
 			
+			$refundResult = null;
 			if ($status === 'canceled') {
 				
 				$_POST['sendEmail'] = 0;
@@ -14335,6 +14502,9 @@
 					}
 					return $deleteResult;
 					
+				}
+				if (is_array($deleteResult) && array_key_exists('refound', $deleteResult)) {
+					$refundResult = $deleteResult['refound'];
 				}
 				
 			}
@@ -14407,6 +14577,9 @@
 			$ressponse['services'] = $services;
 			$ressponse['status'] = $status;
 			$ressponse['sendEmail'] = $sendEmail;
+			if ($refundResult !== null) {
+				$ressponse['refound'] = $refundResult;
+			}
 			
 			if ($updatedRows === 1) {
 				

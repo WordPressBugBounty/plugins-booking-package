@@ -2077,8 +2077,8 @@
                 let hasSelectedReflectServices = [];
                 if (reflectService > 0) {
                     
-                    amount1 = 0;
-                    amount2 = 0;
+                    var amount1 = 0;
+                    var amount2 = 0;
                     
                     var hasSelectedReflectService = false;
                     if (parseInt(object._calendarAccount.guestsBool) == 1) {
@@ -2303,8 +2303,8 @@
                             if (reflectService > 0) {
                                 
                                 //amount *= reflectService;
-                                subtotal1 = 0;
-                                subtotal2 = 0;
+                                var subtotal1 = 0;
+                                var subtotal2 = 0;
                                 var hasSelectedReflectOption = false;
                                 if (parseInt(object._calendarAccount.guestsBool) == 1) {
                                     
@@ -10108,24 +10108,58 @@
                     storeage.setObject('post_data', bookingPost);
                     var liveInputFormPanel = document.getElementById('booking-package_inputFormPanel');
                     if (liveInputFormPanel != null) {
-                        
+
                         var clonedInputFormPanel = liveInputFormPanel.cloneNode(true);
-                        var clonedPaymentMethod = clonedInputFormPanel.querySelector('#booking-package_paymentMethod');
-                        if (clonedPaymentMethod && clonedPaymentMethod.parentNode) {
-                            
-                            clonedPaymentMethod.parentNode.removeChild(clonedPaymentMethod);
-                            
+                        var liveRows = Array.prototype.slice.call(liveInputFormPanel.querySelectorAll('.row'));
+                        var clonedRows = clonedInputFormPanel.querySelectorAll('.row');
+                        for (var cKey in formPanelList) {
+
+                            var rowIdx = liveRows.indexOf(formPanelList[cKey]);
+                            if (rowIdx === -1 || !clonedRows[rowIdx]) {
+
+                                continue;
+
+                            }
+                            clonedRows[rowIdx].querySelectorAll(':scope > .value').forEach(function(el) { el.remove(); });
+                            var vals = (typeof valueList[cKey] === 'string') ? JSON.parse(valueList[cKey]) : valueList[cKey];
+                            if (Array.isArray(vals)) {
+
+                                vals.forEach(function(v) {
+                                    var div = document.createElement('div');
+                                    div.className = 'value';
+                                    div.textContent = v;
+                                    clonedRows[rowIdx].appendChild(div);
+                                });
+
+                            }
+
                         }
-                        var clonedPaymentPanel = clonedInputFormPanel.querySelector('#paymentPanel');
-                        if (clonedPaymentPanel && clonedPaymentPanel.parentNode) {
-                            
-                            clonedPaymentPanel.parentNode.removeChild(clonedPaymentPanel);
-                            
+                        if (calendarAccount.type == 'day' && parseInt(calendarAccount.guestsBool) == 1) {
+
+                            object.getGuestsList().forEach(function(guest) {
+                                var gEl = clonedInputFormPanel.querySelector('#' + object._prefix + 'guests_' + guest.key + ' .value');
+                                var gJson = (typeof guest.json === 'string') ? JSON.parse(guest.json) : guest.json;
+                                if (gEl && gJson && gJson[guest.index] != null) {
+
+                                    gEl.textContent = gJson[guest.index].name;
+
+                                }
+                            });
+
                         }
+                        var hideSelectors = ['.' + object._prefix + 'user_information_button', '#' + object._prefix + 'reCAPTCHA', '#' + object._prefix + 'hCaptcha'];
+                        if (object.getCoupon() == null) {
+
+                            hideSelectors.push('#booking_package_coupons');
+
+                        }
+                        clonedInputFormPanel.querySelectorAll(hideSelectors.join(',')).forEach(function(el) { el.classList.add('hidden_panel'); });
+                        clonedInputFormPanel.querySelectorAll('#booking-package_paymentMethod, #paymentPanel').forEach(function(el) { el.remove(); });
                         clonedInputFormPanel.classList.add('hidden_panel');
                         storeage.setHTML('saved_booking_completed_panel', clonedInputFormPanel);
-                        
+
                     }
+                    
                     if (calendarAccount.type === 'hotel') {
                         
                         var liveDurationStayPanel = document.getElementById('booking-package_durationStay');

@@ -57,6 +57,10 @@
                             $errMsg = isset($capBody['error']['message']) ? $capBody['error']['message'] : __('Payment capture failed. Please try again.', 'booking-package');
                             $response = array('error' => $errMsg . ' (' . $capHttpCode . ')');
                             
+                        } else {
+                            
+                            $response['status'] = 'succeeded';
+                            
                         }
                         
                     } else if ($intent_status !== 'succeeded') {
@@ -340,6 +344,127 @@
             
         }
         
+        /**
+         * Create and confirm a Stripe PaymentIntent from a single-use AI Agent payment token
+         * (stripe_spt or agent_network_token) without handling raw card numbers or CVC.
+         *
+         * @param string $tokenType      'stripe_spt' or 'agent_network_token'.
+         * @param string $secret         Stripe secret key.
+         * @param string $token          Single-use agent token.
+         * @param int    $amount         Authoritative amount in smallest currency unit.
+         * @param string $currency       Lowercase ISO currency code.
+         * @param string $captureMethod  'automatic' or 'manual'.
+         * @param string $idempotencyKey Optional Stripe Idempotency-Key.
+         * @return array<string, mixed>
+         */
+        public function createAndConfirmIntentFromAgentToken($tokenType, $secret, $token, $amount, $currency, $captureMethod = 'automatic', $idempotencyKey = '') {
+
+            if (has_filter('booking_package_creditcard_agent_token_intent')) {
+                return apply_filters('booking_package_creditcard_agent_token_intent', $tokenType, $secret, $token, $amount, $currency, $captureMethod, $idempotencyKey);
+            }
+
+            $tokenType = is_string($tokenType) ? strtolower(trim($tokenType)) : '';
+            $secret = is_string($secret) ? trim($secret) : '';
+            $token = is_string($token) ? trim($token) : '';
+            $expectedCurrency = is_string($currency) ? strtolower(trim($currency)) : '';
+            $expectedAmount = intval($amount);
+
+            if (!in_array($tokenType, array('stripe_spt', 'agent_network_token'), true)) {
+                return array('error' => __('Unsupported agent payment token type.', 'booking-package'), 'errorCode' => 'INVALID_PAYMENT_TOKEN_TYPE', 'httpCode' => 400);
+            }
+            if ($expectedAmount <= 0 || $expectedCurrency === '' || $secret === '' || $token === '') {
+                return array('error' => __('Invalid payment configuration or token.', 'booking-package'), 'errorCode' => 'PAYMENT_NOT_CONFIRMED', 'httpCode' => 400);
+            }
+            $digitsOnly = preg_replace('/[\s-]+/', '', $token);
+            if (is_string($digitsOnly) && preg_match('/^\d{13,19}$/', $digitsOnly) === 1) {
+                return array('error' => __('Raw card numbers are not allowed.', 'booking-package'), 'errorCode' => 'RAW_CARD_DATA_NOT_ALLOWED', 'httpCode' => 400);
+            }
+
+            $params = array(
+                'amount'                    => $expectedAmount,
+                'currency'                  => $expectedCurrency,
+                'confirm'                   => 'true',
+                'capture_method'            => ($captureMethod === 'manual') ? 'manual' : 'automatic',
+                'automatic_payment_methods' => array(
+                    'enabled'         => 'true',
+                    'allow_redirects' => 'never',
+                ),
+            );
+
+            if ($tokenType === 'stripe_spt') {
+                $params['shared_payment_granted_token'] = $token;
+            } else if (strpos($token, 'tok_') === 0) {
+                $params['payment_method_data'] = array(
+                    'type' => 'card',
+                    'card' => array('token' => $token),
+                );
+            } else {
+                $params['payment_method'] = $token;
+            }
+
+            $headers = array(
+                'Authorization' => 'Basic ' . base64_encode($secret . ':'),
+            );
+            if (is_string($idempotencyKey) && trim($idempotencyKey) !== '') {
+                $headers['Idempotency-Key'] = substr(trim($idempotencyKey), 0, 255);
+            }
+
+            $args = array(
+                'method'  => 'POST',
+                'timeout' => $this->request_timeout,
+                'body'    => http_build_query($params),
+                'headers' => $headers,
+            );
+
+            $raw = wp_remote_request('https://api.stripe.com/v1/payment_intents', $args);
+            if (is_wp_error($raw)) {
+                return array('error' => $raw->get_error_message(), 'errorCode' => 'PAYMENT_PROVIDER_ERROR', 'httpCode' => 502);
+            }
+
+            $httpCode = intval(wp_remote_retrieve_response_code($raw));
+            $response = json_decode(wp_remote_retrieve_body($raw), true);
+
+            if ($httpCode <= 0 || $httpCode >= 400 || !is_array($response) || empty($response['id'])) {
+                $errMsg = (is_array($response) && isset($response['error']['message']) && is_string($response['error']['message']))
+                    ? $response['error']['message']
+                    : __('Payment processing failed. Please try again.', 'booking-package');
+                return array('error' => $errMsg, 'errorCode' => 'PAYMENT_FAILED', 'httpCode' => $httpCode);
+            }
+
+            $intentAmount = isset($response['amount']) ? intval($response['amount']) : -1;
+            $intentCurrency = isset($response['currency']) ? strtolower(trim((string) $response['currency'])) : '';
+            $intentStatus = isset($response['status']) ? (string) $response['status'] : '';
+
+            if ($intentAmount !== $expectedAmount || $intentCurrency !== $expectedCurrency) {
+                return array(
+                    'error'     => __('Payment amount or currency mismatch.', 'booking-package'),
+                    'errorCode' => 'AMOUNT_OR_CURRENCY_MISMATCH',
+                    'httpCode'  => $httpCode,
+                    'intentId'  => sanitize_text_field(trim((string) $response['id'])),
+                );
+            }
+
+            if (!in_array($intentStatus, array('succeeded', 'requires_capture'), true)) {
+                $errMsg = isset($response['last_payment_error']['message']) && is_string($response['last_payment_error']['message'])
+                    ? $response['last_payment_error']['message']
+                    : __('Payment was not completed.', 'booking-package');
+                return array(
+                    'error'     => $errMsg,
+                    'errorCode' => 'PAYMENT_NOT_CONFIRMED',
+                    'httpCode'  => $httpCode,
+                    'intentId'  => sanitize_text_field(trim((string) $response['id'])),
+                );
+            }
+
+            return array(
+                'id'       => (string) $response['id'],
+                'status'   => $intentStatus,
+                'amount'   => $intentAmount,
+                'currency' => $intentCurrency,
+            );
+
+        }
+
         public function commitStripe($payId, $stripe_konbini, $stripe_paypay, $secret, $token, $amont, $currency, $key, $name, $email, $bookingDate) {
             
             if (has_filter('booking_package_creditcard_commit_stripe')) {
@@ -949,6 +1074,175 @@
             
         }
         
+        /**
+         * Idempotently cancel or refund a Stripe PaymentIntent created from a single-use agent payment token
+         * when booking persistence fails after provider confirmation.
+         *
+         * @param string $secret          Stripe secret key.
+         * @param string $paymentIntentId PaymentIntent ID created in the current request.
+         * @param string $idempotencyBase Deterministic idempotency key prefix for Stripe API retries.
+         * @return array<string, mixed>
+         */
+        public function compensateAgentPaymentIntent($secret, $paymentIntentId, $idempotencyBase = '') {
+
+            if (has_filter('booking_package_creditcard_compensate_agent_intent')) {
+                return apply_filters('booking_package_creditcard_compensate_agent_intent', $secret, $paymentIntentId, $idempotencyBase);
+            }
+
+            $piId = trim((string) $paymentIntentId);
+            $secretKey = trim((string) $secret);
+            if ($secretKey === '' || preg_match('/^pi_[A-Za-z0-9_-]+$/', $piId) !== 1) {
+                return array(
+                    'compensationStatus' => 'reconciliation_required',
+                    'paymentIntentId'    => $piId,
+                    'refundId'           => null,
+                    'httpCode'           => 400,
+                    'error'              => 'Invalid Stripe secret key or PaymentIntent ID for agent compensation.',
+                );
+            }
+
+            $authHeader = 'Basic ' . base64_encode($secretKey . ':');
+            $getResp = wp_remote_request(
+                'https://api.stripe.com/v1/payment_intents/' . rawurlencode($piId),
+                array(
+                    'method'  => 'GET',
+                    'timeout' => $this->request_timeout,
+                    'headers' => array('Authorization' => $authHeader),
+                )
+            );
+            if (is_wp_error($getResp)) {
+                return array(
+                    'compensationStatus' => 'reconciliation_required',
+                    'paymentIntentId'    => $piId,
+                    'refundId'           => null,
+                    'httpCode'           => 0,
+                    'error'              => $getResp->get_error_message(),
+                );
+            }
+
+            $getHttpCode = intval(wp_remote_retrieve_response_code($getResp));
+            $piBody = json_decode(wp_remote_retrieve_body($getResp), true);
+            if ($getHttpCode <= 0 || $getHttpCode >= 400 || !is_array($piBody)) {
+                return array(
+                    'compensationStatus' => 'reconciliation_required',
+                    'paymentIntentId'    => $piId,
+                    'refundId'           => null,
+                    'httpCode'           => $getHttpCode,
+                    'error'              => 'Failed to retrieve PaymentIntent status before compensation.',
+                );
+            }
+
+            $piStatus = isset($piBody['status']) ? strtolower(trim((string) $piBody['status'])) : '';
+            if ($piStatus === 'canceled') {
+                return array(
+                    'compensationStatus' => 'canceled',
+                    'paymentIntentId'    => $piId,
+                    'refundId'           => null,
+                    'httpCode'           => $getHttpCode,
+                );
+            }
+
+            $baseIdem = trim((string) $idempotencyBase);
+            if (in_array($piStatus, array('requires_capture', 'requires_payment_method', 'requires_confirmation', 'requires_action'), true)) {
+                $cancelHeaders = array('Authorization' => $authHeader);
+                if ($baseIdem !== '') {
+                    $cancelHeaders['Idempotency-Key'] = substr($baseIdem . '_cancel', 0, 255);
+                }
+                $cancelResp = wp_remote_request(
+                    'https://api.stripe.com/v1/payment_intents/' . rawurlencode($piId) . '/cancel',
+                    array(
+                        'method'  => 'POST',
+                        'timeout' => $this->request_timeout,
+                        'headers' => $cancelHeaders,
+                    )
+                );
+                if (is_wp_error($cancelResp)) {
+                    return array(
+                        'compensationStatus' => 'reconciliation_required',
+                        'paymentIntentId'    => $piId,
+                        'refundId'           => null,
+                        'httpCode'           => 0,
+                        'error'              => $cancelResp->get_error_message(),
+                    );
+                }
+                $cancelHttpCode = intval(wp_remote_retrieve_response_code($cancelResp));
+                $cancelBody = json_decode(wp_remote_retrieve_body($cancelResp), true);
+                if ($cancelHttpCode >= 200 && $cancelHttpCode < 300 && is_array($cancelBody) && ($cancelBody['status'] ?? '') === 'canceled') {
+                    return array(
+                        'compensationStatus' => 'canceled',
+                        'paymentIntentId'    => $piId,
+                        'refundId'           => null,
+                        'httpCode'           => $cancelHttpCode,
+                    );
+                }
+                $errMsg = (is_array($cancelBody) && isset($cancelBody['error']['message']) && is_string($cancelBody['error']['message']))
+                    ? $cancelBody['error']['message']
+                    : 'PaymentIntent cancellation failed.';
+                return array(
+                    'compensationStatus' => 'reconciliation_required',
+                    'paymentIntentId'    => $piId,
+                    'refundId'           => null,
+                    'httpCode'           => $cancelHttpCode,
+                    'error'              => $errMsg,
+                );
+            }
+
+            if ($piStatus === 'succeeded') {
+                $refundHeaders = array('Authorization' => $authHeader);
+                if ($baseIdem !== '') {
+                    $refundHeaders['Idempotency-Key'] = substr($baseIdem . '_refund', 0, 255);
+                }
+                $refundResp = wp_remote_request(
+                    'https://api.stripe.com/v1/refunds',
+                    array(
+                        'method'  => 'POST',
+                        'timeout' => $this->request_timeout,
+                        'body'    => array('payment_intent' => $piId),
+                        'headers' => $refundHeaders,
+                    )
+                );
+                if (is_wp_error($refundResp)) {
+                    return array(
+                        'compensationStatus' => 'reconciliation_required',
+                        'paymentIntentId'    => $piId,
+                        'refundId'           => null,
+                        'httpCode'           => 0,
+                        'error'              => $refundResp->get_error_message(),
+                    );
+                }
+                $refundHttpCode = intval(wp_remote_retrieve_response_code($refundResp));
+                $refundBody = json_decode(wp_remote_retrieve_body($refundResp), true);
+                $refundStatus = (is_array($refundBody) && isset($refundBody['status'])) ? strtolower(trim((string) $refundBody['status'])) : '';
+                if ($refundHttpCode >= 200 && $refundHttpCode < 300 && is_array($refundBody) && !empty($refundBody['id']) && in_array($refundStatus, array('succeeded', 'pending'), true)) {
+                    return array(
+                        'compensationStatus' => 'refunded',
+                        'paymentIntentId'    => $piId,
+                        'refundId'           => sanitize_text_field((string) $refundBody['id']),
+                        'httpCode'           => $refundHttpCode,
+                    );
+                }
+                $errMsg = (is_array($refundBody) && isset($refundBody['error']['message']) && is_string($refundBody['error']['message']))
+                    ? $refundBody['error']['message']
+                    : 'Automatic refund failed.';
+                return array(
+                    'compensationStatus' => 'reconciliation_required',
+                    'paymentIntentId'    => $piId,
+                    'refundId'           => null,
+                    'httpCode'           => $refundHttpCode,
+                    'error'              => $errMsg,
+                );
+            }
+
+            return array(
+                'compensationStatus' => 'reconciliation_required',
+                'paymentIntentId'    => $piId,
+                'refundId'           => null,
+                'httpCode'           => $getHttpCode,
+                'error'              => sprintf('Unexpected PaymentIntent status "%s" during compensation.', $piStatus),
+            );
+
+        }
+
         public function cancelStripe($payId, $secret, $chargeId, $allowRefund = true) {
 
             if (has_filter('booking_package_creditcard_cancel_stripe')) {

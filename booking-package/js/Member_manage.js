@@ -11,11 +11,13 @@
 /* globals Booking_Package_DatabaseUpdateErrors */
 /* globals Booking_Package_Elements */
 
+var memberManage = null;
 document.addEventListener('DOMContentLoaded', function() {
     
     window.addEventListener('load', function(){
         
-        new Member_manage(setting_data, users_data, booking_package_dictionary);
+        memberManage = new Member_manage(setting_data, users_data, booking_package_dictionary);
+        window.memberManage = memberManage;
         
     });
     
@@ -347,6 +349,33 @@ Member_manage.prototype.getSelectedKey = function(){
     
 };
 
+Member_manage.prototype.refreshAiTab = function(linkId, userState) {
+    if (linkId === 'settingLink' && userState && userState.settings && this._userFunctions) {
+        var keyMap = {
+            allowUserAccounts: 'function_for_member',
+            rejectNonMembers: 'reject_non_membder',
+            allowCustomerRegistration: 'visitors_registration_for_member',
+            verifyEmailOnRegistrationAndUpdate: 'check_email_for_member',
+            acceptSubscribersAsUsers: 'accept_subscribers_as_users',
+            acceptContributorsAsUsers: 'accept_contributors_as_users',
+            showUserToolbar: 'user_toolbar',
+            enableLostPassword: 'lost_password'
+        };
+        for (var aiKey in keyMap) {
+            if (Object.prototype.hasOwnProperty.call(userState.settings, aiKey)) {
+                var legacyKey = keyMap[aiKey];
+                if (this._userFunctions[legacyKey]) {
+                    this._userFunctions[legacyKey].value = userState.settings[aiKey] ? '1' : '0';
+                }
+            }
+        }
+    }
+    var link = document.getElementById(linkId);
+    if (link && !link.classList.contains('hidden_panel')) {
+        link.click();
+    }
+};
+
 Member_manage.prototype.loadTabFrame = function() {
     
     var object = this;
@@ -585,6 +614,7 @@ Member_manage.prototype.formFieldsPanel = function(formFields) {
     mainPanel.textContent = null;
     mainPanel.classList.remove("bp-item-editing");
     mainPanel.appendChild(buttonPanel);
+    window.dispatchEvent(new CustomEvent('bp_admin_toolbar', { detail: { panel: buttonPanel, feature: 'userFormFields' } }));
     
     function areObjectKeyOrdersEqual(obj1, obj2) {
         
@@ -1469,6 +1499,14 @@ Member_manage.prototype.emailSettingPanel = function(emailMessageList, formData)
     object._console.log(formData);
     object._console.log(emailMessageList);
     var mailSettingPanel = document.getElementById("mailSettingPanel");
+    if (parseInt(object._notificationsForUser, 10) === 1) {
+        var mailSettingButtonPanel = document.getElementById("mailSettingButtonPanel");
+        if (mailSettingButtonPanel != null) {
+            mailSettingButtonPanel.textContent = null;
+            mailSettingButtonPanel.classList.add("top_bar", "bp-ai-email-toolbar");
+            window.dispatchEvent(new CustomEvent('bp_admin_toolbar', { detail: { panel: mailSettingButtonPanel, feature: 'userNotifications' } }));
+        }
+    }
     var content_area = document.getElementById("content_area");
     content_area.textContent = null;
     
@@ -1744,6 +1782,7 @@ Member_manage.prototype.userSettingPanel = function () {
     var table = object.create('table', null, null, null, null, 'form-table', null);
     var mainPanel = document.getElementById("userSettingPanel");
     mainPanel.textContent = null;
+    
     mainPanel.appendChild(table);
     var saveButton = object.createButton(null, 'margin-right: 10px;', 'w3tc-button-save button-primary', null, object._i18n.get("Save") );
     var buttonPanel = object.create('div', null, [saveButton], null, null, 'bottomButtonPanel', null);

@@ -10903,7 +10903,7 @@
     display: flex !important;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
     gap: 8px;
     padding: 12px 14px !important;
     margin: 0 0 14px 0;
@@ -10947,13 +10947,13 @@
     color: #ffffff;
 }
 
-#booking_pacage_users #formFieldsPanel > div:first-child button:last-child {
+#booking_pacage_users #formFieldsPanel > div:first-child button:not(:first-child):not(.bp-ai-admin-launch-btn) {
     background-color: #ffffff;
     border: 1px solid #c3c4c7;
     color: #2271b1;
 }
 
-#booking_pacage_users #formFieldsPanel > div:first-child button:last-child:hover:not(:disabled) {
+#booking_pacage_users #formFieldsPanel > div:first-child button:not(:first-child):not(.bp-ai-admin-launch-btn):hover:not(:disabled) {
     background-color: #f0f6fc;
     border-color: #2271b1;
     color: #135e96;
@@ -12372,6 +12372,12 @@
         width: 100%;
         min-width: 0;
         padding: 0 10px;
+    }
+
+    #booking_pacage_users #formFieldsPanel > div:first-child button.bp-ai-admin-launch-btn {
+        margin-left: 0;
+        width: 100%;
+        grid-column: 1 / -1;
     }
 
     #booking_pacage_users #formFieldsPanel .dnd_column {
@@ -14457,7 +14463,7 @@
     display: flex !important;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
     gap: 8px;
     padding: 12px 14px !important;
     margin: 0 0 14px 0;
@@ -14523,27 +14529,27 @@
     color: #ffffff;
 }
 
-#booking_package_calendar_accounts #formPanel > div:has(> button.button-primary) button:not(:first-child),
-#booking_package_calendar_accounts #coursePanel > div:has(> button.button-primary) button:not(:first-child),
-#booking_package_calendar_accounts #guestsPanel > div:has(> button.button-primary) button:not(:first-child),
-#booking_package_calendar_accounts #staffPanel > div:has(> button.button-primary) button:not(:first-child),
-#booking_package_calendar_accounts #optionsForHotelPanel > div:has(> button.button-primary) button:not(:first-child),
-#booking_package_calendar_accounts #extraChargesPanel > div:has(> button.button-primary) button:not(:first-child),
-#booking_package_calendar_accounts #taxesPanel > div:has(> button.button-primary) button:not(:first-child),
-#booking_package_calendar_accounts #taxPanel > div:has(> button.button-primary) button:not(:first-child) {
+#booking_package_calendar_accounts #formPanel > div:has(> button.button-primary) button:not(:first-child):not(.bp-ai-admin-launch-btn),
+#booking_package_calendar_accounts #coursePanel > div:has(> button.button-primary) button:not(:first-child):not(.bp-ai-admin-launch-btn),
+#booking_package_calendar_accounts #guestsPanel > div:has(> button.button-primary) button:not(:first-child):not(.bp-ai-admin-launch-btn),
+#booking_package_calendar_accounts #staffPanel > div:has(> button.button-primary) button:not(:first-child):not(.bp-ai-admin-launch-btn),
+#booking_package_calendar_accounts #optionsForHotelPanel > div:has(> button.button-primary) button:not(:first-child):not(.bp-ai-admin-launch-btn),
+#booking_package_calendar_accounts #extraChargesPanel > div:has(> button.button-primary) button:not(:first-child):not(.bp-ai-admin-launch-btn),
+#booking_package_calendar_accounts #taxesPanel > div:has(> button.button-primary) button:not(:first-child):not(.bp-ai-admin-launch-btn),
+#booking_package_calendar_accounts #taxPanel > div:has(> button.button-primary) button:not(:first-child):not(.bp-ai-admin-launch-btn) {
     background-color: #ffffff;
     border: 1px solid #c3c4c7;
     color: #2271b1;
 }
 
-#booking_package_calendar_accounts #formPanel > div:has(> button.button-primary) button:not(:first-child):hover:not(:disabled),
-#booking_package_calendar_accounts #coursePanel > div:has(> button.button-primary) button:not(:first-child):hover:not(:disabled),
-#booking_package_calendar_accounts #guestsPanel > div:has(> button.button-primary) button:not(:first-child):hover:not(:disabled),
-#booking_package_calendar_accounts #staffPanel > div:has(> button.button-primary) button:not(:first-child):hover:not(:disabled),
-#booking_package_calendar_accounts #optionsForHotelPanel > div:has(> button.button-primary) button:not(:first-child):hover:not(:disabled),
-#booking_package_calendar_accounts #extraChargesPanel > div:has(> button.button-primary) button:not(:first-child):hover:not(:disabled),
-#booking_package_calendar_accounts #taxesPanel > div:has(> button.button-primary) button:not(:first-child):hover:not(:disabled),
-#booking_package_calendar_accounts #taxPanel > div:has(> button.button-primary) button:not(:first-child):hover:not(:disabled) {
+#booking_package_calendar_accounts #formPanel > div:has(> button.button-primary) button:not(:first-child):not(.bp-ai-admin-launch-btn):hover:not(:disabled),
+#booking_package_calendar_accounts #coursePanel > div:has(> button.button-primary) button:not(:first-child):not(.bp-ai-admin-launch-btn):hover:not(:disabled),
+#booking_package_calendar_accounts #guestsPanel > div:has(> button.button-primary) button:not(:first-child):not(.bp-ai-admin-launch-btn):hover:not(:disabled),
+#booking_package_calendar_accounts #staffPanel > div:has(> button.button-primary) button:not(:first-child):not(.bp-ai-admin-launch-btn):hover:not(:disabled),
+#booking_package_calendar_accounts #optionsForHotelPanel > div:has(> button.button-primary) button:not(:first-child):not(.bp-ai-admin-launch-btn):hover:not(:disabled),
+#booking_package_calendar_accounts #extraChargesPanel > div:has(> button.button-primary) button:not(:first-child):not(.bp-ai-admin-launch-btn):hover:not(:disabled),
+#booking_package_calendar_accounts #taxesPanel > div:has(> button.button-primary) button:not(:first-child):not(.bp-ai-admin-launch-btn):hover:not(:disabled),
+#booking_package_calendar_accounts #taxPanel > div:has(> button.button-primary) button:not(:first-child):not(.bp-ai-admin-launch-btn):hover:not(:disabled) {
     background-color: #f0f6fc;
     border-color: #2271b1;
     color: #135e96;
@@ -16913,39 +16919,6 @@
     }
 
     /* DND Lists Mobile 2-Row Cards */
-    #booking_package_calendar_accounts #formPanel > div:has(> button.button-primary),
-    #booking_package_calendar_accounts #coursePanel > div:has(> button.button-primary),
-    #booking_package_calendar_accounts #guestsPanel > div:has(> button.button-primary),
-    #booking_package_calendar_accounts #staffPanel > div:has(> button.button-primary),
-    #booking_package_calendar_accounts #optionsForHotelPanel > div:has(> button.button-primary),
-    #booking_package_calendar_accounts #couponsPanel > div:has(> button.button-primary),
-    #booking_package_calendar_accounts #extraChargesPanel > div:has(> button.button-primary),
-    #booking_package_calendar_accounts #taxesPanel > div:has(> button.button-primary),
-    #booking_package_calendar_accounts #taxPanel > div:has(> button.button-primary) {
-        display: grid !important;
-        grid-template-columns: 1fr 1fr;
-        gap: 8px;
-        padding: 10px !important;
-    }
-
-    #booking_package_calendar_accounts #couponsPanel > div:has(> button.button-primary) {
-        grid-template-columns: 1fr;
-    }
-
-    #booking_package_calendar_accounts #formPanel > div:has(> button.button-primary) button,
-    #booking_package_calendar_accounts #coursePanel > div:has(> button.button-primary) button,
-    #booking_package_calendar_accounts #guestsPanel > div:has(> button.button-primary) button,
-    #booking_package_calendar_accounts #staffPanel > div:has(> button.button-primary) button,
-    #booking_package_calendar_accounts #optionsForHotelPanel > div:has(> button.button-primary) button,
-    #booking_package_calendar_accounts #couponsPanel > div:has(> button.button-primary) button,
-    #booking_package_calendar_accounts #extraChargesPanel > div:has(> button.button-primary) button,
-    #booking_package_calendar_accounts #taxesPanel > div:has(> button.button-primary) button,
-    #booking_package_calendar_accounts #taxPanel > div:has(> button.button-primary) button {
-        width: 100%;
-        min-width: 0;
-        padding: 0 10px;
-    }
-
     #booking_package_calendar_accounts .dnd_column,
     #booking_package_calendar_accounts .dnd_coupon_column {
         flex-direction: column;
@@ -18116,7 +18089,8 @@
 #booking_package_general_settings #syncPanel .title,
 #booking_package_general_settings #cssPanel .title,
 #booking_package_general_settings #javascriptPanel .title,
-#booking_package_general_settings #subscriptionPanel .title {
+#booking_package_general_settings #subscriptionPanel .title,
+#booking_package_general_settings #aiAgentPanel .title {
     display: block;
     font-size: 16px;
     font-weight: 600;
@@ -18146,7 +18120,8 @@
 /* 3. Settings (#settingPanel), Users (#memberPanel), Sync (#syncPanel) Tables & Forms */
 #booking_package_general_settings #settingPanel table.form-table,
 #booking_package_general_settings #memberPanel table.form-table,
-#booking_package_general_settings #syncPanel table.form-table {
+#booking_package_general_settings #syncPanel table.form-table,
+#booking_package_general_settings #aiAgentPanel table.form-table {
     width: 100%;
     max-width: 100%;
     margin: 0;
@@ -18161,20 +18136,23 @@
 
 #booking_package_general_settings #settingPanel table.form-table tr,
 #booking_package_general_settings #memberPanel table.form-table tr,
-#booking_package_general_settings #syncPanel table.form-table tr {
+#booking_package_general_settings #syncPanel table.form-table tr,
+#booking_package_general_settings #aiAgentPanel table.form-table tr {
     background-color: #ffffff;
     transition: background-color 0.12s ease;
 }
 
 #booking_package_general_settings #settingPanel table.form-table tr:hover,
 #booking_package_general_settings #memberPanel table.form-table tr:hover,
-#booking_package_general_settings #syncPanel table.form-table tr:hover {
+#booking_package_general_settings #syncPanel table.form-table tr:hover,
+#booking_package_general_settings #aiAgentPanel table.form-table tr:hover {
     background-color: #f6f7f7;
 }
 
 #booking_package_general_settings #settingPanel table.form-table th,
 #booking_package_general_settings #memberPanel table.form-table th,
-#booking_package_general_settings #syncPanel table.form-table th {
+#booking_package_general_settings #syncPanel table.form-table th,
+#booking_package_general_settings #aiAgentPanel table.form-table th {
     width: 240px;
     padding: 14px 16px;
     font-size: 13.5px;
@@ -18189,7 +18167,8 @@
 
 #booking_package_general_settings #settingPanel table.form-table td,
 #booking_package_general_settings #memberPanel table.form-table td,
-#booking_package_general_settings #syncPanel table.form-table td {
+#booking_package_general_settings #syncPanel table.form-table td,
+#booking_package_general_settings #aiAgentPanel table.form-table td {
     padding: 12px 16px;
     font-size: 13.5px;
     color: #1d2327;
@@ -18203,7 +18182,9 @@
 #booking_package_general_settings #memberPanel table.form-table tr:last-child th,
 #booking_package_general_settings #memberPanel table.form-table tr:last-child td,
 #booking_package_general_settings #syncPanel table.form-table tr:last-child th,
-#booking_package_general_settings #syncPanel table.form-table tr:last-child td {
+#booking_package_general_settings #syncPanel table.form-table tr:last-child td,
+#booking_package_general_settings #aiAgentPanel table.form-table tr:last-child th,
+#booking_package_general_settings #aiAgentPanel table.form-table tr:last-child td {
     border-bottom: none;
 }
 
@@ -18247,7 +18228,8 @@
 #booking_package_general_settings #memberPanel table.form-table textarea,
 #booking_package_general_settings #syncPanel table.form-table input[type="text"],
 #booking_package_general_settings #syncPanel table.form-table select,
-#booking_package_general_settings #syncPanel table.form-table textarea {
+#booking_package_general_settings #syncPanel table.form-table textarea,
+#booking_package_general_settings #aiAgentPanel table.form-table select {
     width: 100%;
     max-width: 540px;
     min-height: 36px;
@@ -18279,7 +18261,8 @@
 #booking_package_general_settings #memberPanel table.form-table textarea:focus,
 #booking_package_general_settings #syncPanel table.form-table input[type="text"]:focus,
 #booking_package_general_settings #syncPanel table.form-table select:focus,
-#booking_package_general_settings #syncPanel table.form-table textarea:focus {
+#booking_package_general_settings #syncPanel table.form-table textarea:focus,
+#booking_package_general_settings #aiAgentPanel table.form-table select:focus {
     border-color: #2271b1;
     box-shadow: 0 0 0 1px #2271b1;
     outline: none;
@@ -18291,7 +18274,8 @@
 #booking_package_general_settings #memberPanel table.form-table input:disabled,
 #booking_package_general_settings #syncPanel table.form-table input:disabled,
 #booking_package_general_settings #syncPanel table.form-table select:disabled,
-#booking_package_general_settings #syncPanel table.form-table textarea:disabled {
+#booking_package_general_settings #syncPanel table.form-table textarea:disabled,
+#booking_package_general_settings #aiAgentPanel table.form-table select:disabled {
     background-color: #f6f7f7;
     color: #646970;
     cursor: not-allowed;
@@ -18419,6 +18403,7 @@
 #booking_package_general_settings #memberPanel .bottomButtonPanel,
 #booking_package_general_settings #cssPanel .bottomButtonPanel,
 #booking_package_general_settings #javascriptPanel .bottomButtonPanel,
+#booking_package_general_settings #aiAgentPanel .bottomButtonPanel,
 #booking_package_general_settings #syncPanel > div:last-child {
     position: sticky;
     bottom: 0;
@@ -18443,6 +18428,7 @@
 #booking_package_general_settings #save_bookingSync,
 #booking_package_general_settings #save_css,
 #booking_package_general_settings #save_javascript,
+#booking_package_general_settings #save_ai_agent_setting,
 #booking_package_general_settings #booking_package_addBlockEmail {
     display: inline-flex;
     align-items: center;
@@ -18475,6 +18461,8 @@
 #booking_package_general_settings #save_css:focus:not(:disabled),
 #booking_package_general_settings #save_javascript:hover:not(:disabled),
 #booking_package_general_settings #save_javascript:focus:not(:disabled),
+#booking_package_general_settings #save_ai_agent_setting:hover:not(:disabled),
+#booking_package_general_settings #save_ai_agent_setting:focus:not(:disabled),
 #booking_package_general_settings #booking_package_addBlockEmail:hover:not(:disabled),
 #booking_package_general_settings #booking_package_addBlockEmail:focus:not(:disabled) {
     background-color: #135e96;
@@ -19195,7 +19183,8 @@
 #booking_package_calendar_accounts #customizePanel select,
 #booking_package_general_settings #settingPanel table.form-table select,
 #booking_package_general_settings #memberPanel table.form-table select,
-#booking_package_general_settings #syncPanel table.form-table select {
+#booking_package_general_settings #syncPanel table.form-table select,
+#booking_package_general_settings #aiAgentPanel table.form-table select {
     padding: 0 28px 0 10px;
 }
 
@@ -19372,6 +19361,11 @@
     #booking_package_general_settings #syncPanel table.form-table tr,
     #booking_package_general_settings #syncPanel table.form-table th,
     #booking_package_general_settings #syncPanel table.form-table td,
+    #booking_package_general_settings #aiAgentPanel table.form-table,
+    #booking_package_general_settings #aiAgentPanel table.form-table tbody,
+    #booking_package_general_settings #aiAgentPanel table.form-table tr,
+    #booking_package_general_settings #aiAgentPanel table.form-table th,
+    #booking_package_general_settings #aiAgentPanel table.form-table td,
     #booking_package_general_settings #subscriptionPanel table.wp-list-table,
     #booking_package_general_settings #subscriptionPanel table.wp-list-table tbody,
     #booking_package_general_settings #subscriptionPanel table.wp-list-table tr,
@@ -19385,6 +19379,7 @@
     #booking_package_general_settings #settingPanel table.form-table th,
     #booking_package_general_settings #memberPanel table.form-table th,
     #booking_package_general_settings #syncPanel table.form-table th,
+    #booking_package_general_settings #aiAgentPanel table.form-table th,
     #booking_package_general_settings #subscriptionPanel table.wp-list-table th {
         padding: 12px 12px 4px;
         background-color: transparent;
@@ -19394,6 +19389,7 @@
     #booking_package_general_settings #settingPanel table.form-table td,
     #booking_package_general_settings #memberPanel table.form-table td,
     #booking_package_general_settings #syncPanel table.form-table td,
+    #booking_package_general_settings #aiAgentPanel table.form-table td,
     #booking_package_general_settings #subscriptionPanel table.wp-list-table td {
         padding: 4px 12px 12px;
     }
@@ -19433,6 +19429,7 @@
     #booking_package_general_settings #syncPanel table.form-table input[type="text"],
     #booking_package_general_settings #syncPanel table.form-table select,
     #booking_package_general_settings #syncPanel table.form-table textarea,
+    #booking_package_general_settings #aiAgentPanel table.form-table select,
     #booking_package_general_settings #subscriptionPanel input[type="text"].regular-text {
         max-width: 100%;
     }
@@ -20089,4 +20086,1721 @@
 #booking_pacage_users #formFieldsPanel.bp-item-editing > div:first-child:not(#addCoursePanel),
 #booking_pacage_users #formFieldsPanel:has(#addCoursePanel) > div:first-child:not(#addCoursePanel) {
     display: none !important;
+}
+
+#booking_package_general_settings #aiAgentPanel,
+#booking_package_general_settings #aiAgentPanel * {
+    box-sizing: border-box;
+}
+
+#booking_package_general_settings #aiAgentPanel > p.description {
+    margin: 0 0 18px 0;
+    color: #50575e;
+    font-size: 13.5px;
+    line-height: 1.55;
+}
+
+#booking_package_general_settings #aiAgentPanel table.form-table label {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 2px 16px 2px 0;
+    padding: 0;
+    font-size: 13.5px;
+    color: #1d2327;
+    line-height: 1.4;
+    cursor: pointer;
+}
+
+#booking_package_general_settings #aiAgentPanel table.form-table input[type="checkbox"] {
+    margin: 0;
+    accent-color: #2271b1;
+    flex-shrink: 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bottomButtonPanel {
+    position: static;
+    margin: 14px 0 0 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-agent-save-status {
+    font-size: 13px;
+    font-weight: 600;
+    color: #007017;
+}
+
+/* 3-Step Card Layout */
+#booking_package_general_settings #aiAgentPanel .bp-ai-step {
+    background-color: #ffffff;
+    border: 1px solid #dcdcde;
+    border-radius: 8px;
+    padding: 20px;
+    margin: 0 0 20px 0;
+    max-width: 100%;
+    min-width: 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-step-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 8px 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-step-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background-color: #2271b1;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: 0.02em;
+    flex-shrink: 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-step-title {
+    margin: 0;
+    padding: 0;
+    font-size: 16px;
+    font-weight: 600;
+    color: #1d2327;
+    line-height: 1.35;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-step-desc {
+    margin: 0 0 16px 0;
+    color: #50575e;
+    font-size: 13.5px;
+    line-height: 1.5;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-subsection-title {
+    margin: 0 0 8px 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: #1d2327;
+    line-height: 1.4;
+}
+
+/* Status Badges */
+#booking_package_general_settings #aiAgentPanel .bp-ai-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.45;
+    white-space: nowrap;
+    max-width: 100%;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-badge-success {
+    background-color: #edfaef;
+    color: #007017;
+    border: 1px solid #b8e6bf;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-badge-info {
+    background-color: #f0f6fc;
+    color: #135e96;
+    border: 1px solid #c5d9ed;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-badge-warning {
+    background-color: #fcf9e8;
+    color: #8a5a00;
+    border: 1px solid #f0d78c;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-badge-error {
+    background-color: #fcf0f1;
+    color: #b32d2e;
+    border: 1px solid #f1b7bd;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-badge-muted {
+    background-color: #f0f0f1;
+    color: #50575e;
+    border: 1px solid #dcdcde;
+}
+
+/* Alert Banners */
+#booking_package_general_settings #aiAgentPanel .bp-ai-alert {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    margin: 0 0 14px 0;
+    border-radius: 6px;
+    border: 1px solid #dcdcde;
+    border-left-width: 4px;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-alert-content {
+    flex: 1 1 240px;
+    min-width: 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-alert-content strong {
+    display: block;
+    margin-bottom: 3px;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-alert-content p {
+    margin: 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-alert-warning {
+    background-color: #fcf9e8;
+    border-color: #f0d78c;
+    border-left-color: #dba617;
+    color: #5c3c00;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-alert-error {
+    background-color: #fcf0f1;
+    border-color: #f1b7bd;
+    border-left-color: #d63638;
+    color: #6d191a;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-alert-info {
+    background-color: #f0f6fc;
+    border-color: #c5d9ed;
+    border-left-color: #2271b1;
+    color: #1d2327;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-alert-btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-warning-list {
+    margin: 4px 0 0 18px;
+    padding: 0;
+    list-style: disc;
+}
+
+/* Collapsible Details Panels */
+#booking_package_general_settings #aiAgentPanel .bp-ai-details {
+    margin-top: 14px;
+    background-color: #fafafa;
+    border: 1px solid #dcdcde;
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-dev-details {
+    margin-top: 0;
+    background-color: #ffffff;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-dev-details.has-warning {
+    border-color: #d63638;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-details-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 12px 16px;
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    background-color: #f6f7f7;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #1d2327;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-details-summary::-webkit-details-marker {
+    display: none;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-details-summary::before {
+    content: "\25B8";
+    display: inline-block;
+    font-size: 12px;
+    color: #50575e;
+    transition: transform 0.15s ease;
+    flex-shrink: 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-details[open] > .bp-ai-details-summary::before {
+    transform: rotate(90deg);
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-details-hint {
+    font-size: 12.5px;
+    font-weight: 400;
+    color: #646970;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-details-body {
+    padding: 16px;
+    border-top: 1px solid #dcdcde;
+    background-color: #ffffff;
+}
+
+/* Step 1: Calendar Status List */
+#booking_package_general_settings #aiAgentPanel .bp-ai-calendar-section {
+    margin-top: 20px;
+    padding-top: 18px;
+    border-top: 1px solid #e5e7eb;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-calendar-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-calendar-heading-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-calendar-heading-group .bp-ai-subsection-title {
+    margin: 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-calendar-list-wrap {
+    max-height: 260px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    border: 1px solid #dcdcde;
+    border-radius: 6px;
+    background-color: #ffffff;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-calendar-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-calendar-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 10px 14px;
+    border-bottom: 1px solid #f0f0f1;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-calendar-item:last-child {
+    border-bottom: none;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-calendar-item-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 200px;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-calendar-name {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #1d2327;
+    overflow-wrap: anywhere;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-calendar-meta {
+    font-size: 12px;
+    color: #646970;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-calendar-footnote {
+    margin: 8px 0 0 0;
+    font-size: 12.5px;
+    color: #646970;
+}
+
+/* Step 2: AI Tool Tabs & Copy Rows */
+#booking_package_general_settings #aiAgentPanel .bp-ai-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 14px 0;
+    border-bottom: 1px solid #dcdcde;
+    padding-bottom: 10px;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-tab-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 14px;
+    border: 1px solid #c3c4c7;
+    border-radius: 6px;
+    background-color: #f6f7f7;
+    color: #2c3338;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.3;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    max-width: 100%;
+    text-align: center;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-tab-btn:hover {
+    background-color: #f0f6fc;
+    border-color: #2271b1;
+    color: #135e96;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-tab-btn.is-active {
+    background-color: #2271b1;
+    border-color: #2271b1;
+    color: #ffffff;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-tab-panel {
+    padding: 16px;
+    background-color: #f9fafb;
+    border: 1px solid #e2e4e7;
+    border-radius: 6px;
+    max-width: 100%;
+    min-width: 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-tab-panel[hidden] {
+    display: none;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-panel-top {
+    margin-bottom: 14px;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-panel-lead {
+    margin: 8px 0 0 0;
+    font-size: 13.5px;
+    color: #2c3338;
+    line-height: 1.5;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-subcard {
+    padding: 14px 16px;
+    margin: 0 0 12px 0;
+    background-color: #ffffff;
+    border: 1px solid #dcdcde;
+    border-radius: 6px;
+    max-width: 100%;
+    min-width: 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-subcard-highlight {
+    border-color: #2271b1;
+    border-left-width: 4px;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-subcard-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+    margin-bottom: 6px;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-subcard-header .bp-ai-mini-title {
+    margin: 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-subcard-desc {
+    margin: 0 0 12px 0;
+    font-size: 13px;
+    color: #50575e;
+    line-height: 1.5;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-subcard .bp-ai-field-group:last-child {
+    margin-bottom: 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-field-group {
+    margin: 0 0 14px 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-field-label {
+    display: block;
+    margin: 0 0 6px 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: #1d2327;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-copy-row {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 8px;
+    max-width: 100%;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-copy-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid #c3c4c7;
+    border-radius: 4px;
+    background-color: #ffffff;
+    color: #1d2327;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.4;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-copy-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 36px;
+    padding: 0 14px;
+    white-space: nowrap;
+    flex-shrink: 0;
+    font-weight: 600;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-copy-btn.is-copied {
+    background-color: #007017 !important;
+    border-color: #007017 !important;
+    color: #ffffff !important;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-copy-feedback {
+    display: inline-block;
+    margin-top: 4px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #007017;
+    min-height: 1em;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-copy-feedback.is-error {
+    color: #b32d2e;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-checklist,
+#booking_package_general_settings #aiAgentPanel .bp-ai-ordered-list {
+    margin: 8px 0 0 18px;
+    padding: 0;
+    font-size: 13px;
+    color: #2c3338;
+    line-height: 1.55;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-checklist li,
+#booking_package_general_settings #aiAgentPanel .bp-ai-ordered-list li {
+    margin-bottom: 6px;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-mini-title {
+    margin: 14px 0 6px 0;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #1d2327;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-code-wrap {
+    margin: 10px 0;
+    max-width: 100%;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-code-block {
+    margin: 0 0 8px 0;
+    padding: 12px 14px;
+    background-color: #1d2327;
+    color: #f0f0f1;
+    border-radius: 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    max-width: 100%;
+}
+
+/* Step 3: Prompt Template Cards */
+#booking_package_general_settings #aiAgentPanel .bp-ai-prompt-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    margin: 10px 0 18px 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-prompt-card {
+    display: flex;
+    flex-direction: column;
+    padding: 14px;
+    background-color: #f9fafb;
+    border: 1px solid #dcdcde;
+    border-radius: 6px;
+    min-width: 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-prompt-card-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+    margin-bottom: 6px;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-prompt-card-header .bp-ai-subsection-title {
+    margin: 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-prompt-card-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #1d2327;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-prompt-card-desc {
+    margin: 0 0 10px 0;
+    font-size: 12.5px;
+    color: #50575e;
+    line-height: 1.45;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-prompt-box {
+    width: 100%;
+    max-width: 100%;
+    min-height: 108px;
+    padding: 9px 10px;
+    margin: 0 0 10px 0;
+    border: 1px solid #c3c4c7;
+    border-radius: 4px;
+    background-color: #ffffff;
+    color: #1d2327;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    resize: vertical;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-prompt-box-lg {
+    min-height: 136px;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-prompt-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    margin-top: auto;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-prompt-actions .bp-ai-copy-feedback {
+    margin-top: 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-enduser-card {
+    padding: 16px;
+    background-color: #f0f6fc;
+    border: 1px solid #c5d9ed;
+    border-radius: 6px;
+}
+
+/* Step 4: Developer & Environment Health Table */
+#booking_package_general_settings #aiAgentPanel .bp-ai-agent-health-table code {
+    display: inline-block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    white-space: normal;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-agent-hosting-note {
+    margin: 12px 0 0 0;
+    padding: 10px 12px;
+    background-color: #f6f7f7;
+    border-left: 3px solid #72aee6;
+    color: #3c434a;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+@media screen and (max-width: 1120px) {
+    #booking_package_general_settings #aiAgentPanel .bp-ai-prompt-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media screen and (max-width: 782px) {
+    #booking_package_general_settings #aiAgentPanel .bp-ai-step {
+        padding: 14px;
+    }
+
+    #booking_package_general_settings #aiAgentPanel .bp-ai-prompt-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    #booking_package_general_settings #aiAgentPanel .bp-ai-tabs {
+        flex-direction: column;
+    }
+
+    #booking_package_general_settings #aiAgentPanel .bp-ai-tab-btn {
+        width: 100%;
+        justify-content: flex-start;
+        text-align: left;
+    }
+
+    #booking_package_general_settings #aiAgentPanel .bp-ai-copy-row {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    #booking_package_general_settings #aiAgentPanel .bp-ai-copy-btn {
+        width: 100%;
+    }
+
+    #booking_package_general_settings #aiAgentPanel .bp-ai-calendar-header,
+    #booking_package_general_settings #aiAgentPanel .bp-ai-alert {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    #booking_package_general_settings #aiAgentPanel .bp-ai-manage-cal-link,
+    #booking_package_general_settings #aiAgentPanel .bp-ai-alert-btn {
+        width: 100%;
+        text-align: center;
+    }
+
+    #booking_package_general_settings #aiAgentPanel .bp-ai-details-body {
+        padding: 12px;
+    }
+
+    #booking_package_general_settings #aiAgentPanel .bp-ai-tab-panel {
+        padding: 12px;
+    }
+}
+
+/* Basic Authorization header generator (MCP tab) */
+#booking_package_general_settings #aiAgentPanel .bp-ai-basic-tool .bp-ai-field-group > .bp-ai-copy-input {
+    display: block;
+    box-sizing: border-box;
+    max-width: 100%;
+    margin: 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-basic-row .bp-ai-copy-input {
+    box-sizing: border-box;
+    margin: 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-clear-btn {
+    margin: 0;
+    min-height: 36px;
+    padding: 0 14px;
+    flex-shrink: 0;
+    font-weight: 600;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-basic-note {
+    margin: 8px 0 0 0;
+    overflow-wrap: anywhere;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-claude-guide code,
+#booking_package_general_settings #aiAgentPanel .bp-ai-ordered-list code {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    white-space: normal;
+}
+
+@media screen and (max-width: 782px) {
+    #booking_package_general_settings #aiAgentPanel .bp-ai-basic-row {
+        flex-wrap: wrap;
+    }
+
+    #booking_package_general_settings #aiAgentPanel .bp-ai-basic-row .bp-ai-copy-input {
+        flex: 1 1 100%;
+    }
+}
+
+/* ==========================================================================
+   Dashboard Admin AI Assistant & Bulk Schedule Modal (Phase 1)
+   ========================================================================== */
+#booking_package_general_settings #aiAgentPanel .bp-ai-admin-step .bottomButtonPanel {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+#booking_package_calendar_accounts .top_bar,
+#booking_pacage_users .top_bar {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+#booking_package_calendar_accounts button.bp-ai-admin-launch-btn,
+#booking_package_calendar_accounts #schedulePage #actionButtonsPanelForSchedules button.bp-ai-admin-launch-btn,
+#booking_pacage_users button.bp-ai-admin-launch-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 14px;
+    margin: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    border-radius: 4px;
+    border: 1px solid #4f46e5;
+    background: linear-gradient(135deg, #4f46e5 0%, #2563eb 100%);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    box-shadow: 0 1px 2px rgba(37, 99, 235, 0.18);
+    transition: filter 0.15s ease, transform 0.1s ease, background-color 0.15s ease;
+}
+
+#booking_package_calendar_accounts button.bp-ai-admin-launch-btn:hover,
+#booking_package_calendar_accounts #schedulePage #actionButtonsPanelForSchedules button.bp-ai-admin-launch-btn:hover,
+#booking_pacage_users button.bp-ai-admin-launch-btn:hover {
+    filter: brightness(0.94);
+    color: #ffffff;
+}
+
+#booking_package_calendar_accounts button.bp-ai-admin-launch-btn.is-disabled,
+#booking_package_calendar_accounts #schedulePage #actionButtonsPanelForSchedules button.bp-ai-admin-launch-btn.is-disabled,
+#booking_pacage_users button.bp-ai-admin-launch-btn.is-disabled {
+    background: #f0f0f1;
+    border-color: #c3c4c7;
+    color: #646970;
+    box-shadow: none;
+    opacity: 0.88;
+}
+
+#booking_package_calendar_accounts button.bp-ai-admin-launch-btn.is-disabled:hover,
+#booking_package_calendar_accounts #schedulePage #actionButtonsPanelForSchedules button.bp-ai-admin-launch-btn.is-disabled:hover,
+#booking_pacage_users button.bp-ai-admin-launch-btn.is-disabled:hover {
+    filter: none;
+    background: #e9eaec;
+    color: #50575e;
+}
+
+#booking_package_calendar_accounts .bp-ai-admin-btn-icon,
+#booking_pacage_users .bp-ai-admin-btn-icon {
+    font-size: 17px;
+    line-height: 1;
+}
+
+#booking_package_calendar_accounts .bp-ai-admin-off-badge,
+#booking_pacage_users .bp-ai-admin-off-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background-color: #dcdcde;
+    color: #3c434a;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    line-height: 1.2;
+}
+
+.bp-ai-admin-help-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid #c3c4c7;
+    background-color: #ffffff;
+    color: #50575e;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.bp-ai-admin-help-btn:hover,
+.bp-ai-admin-help-btn:focus {
+    background-color: #f0f6fc;
+    border-color: #2271b1;
+    color: #2271b1;
+    outline: none;
+}
+
+.bp-ai-admin-tooltip.hidden_panel,
+.bp-ai-admin-disabled-popover.hidden_panel,
+.bp-ai-admin-modal-backdrop.hidden_panel,
+.bp-ai-admin-modal.hidden_panel,
+.bp-ai-admin-modal .hidden_panel {
+    display: none !important;
+}
+
+.bp-ai-admin-tooltip,
+.bp-ai-admin-disabled-popover {
+    position: absolute;
+    z-index: 160100;
+    width: 340px;
+    max-width: calc(100vw - 24px);
+    padding: 14px 16px;
+    background-color: #ffffff;
+    border: 1px solid #c3c4c7;
+    border-top: 3px solid #4f46e5;
+    border-radius: 8px;
+    box-shadow: 0 10px 28px rgba(29, 35, 39, 0.18);
+    box-sizing: border-box;
+    color: #1d2327;
+}
+
+.bp-ai-admin-disabled-popover {
+    border-top-color: #d63638;
+}
+
+.bp-ai-admin-tooltip.is-mobile-centered,
+.bp-ai-admin-disabled-popover.is-mobile-centered {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    right: auto;
+    transform: translate(-50%, -50%);
+}
+
+.bp-ai-admin-tooltip-arrow {
+    position: absolute;
+    top: -7px;
+    right: 26px;
+    width: 12px;
+    height: 12px;
+    background-color: #4f46e5;
+    transform: rotate(45deg);
+}
+
+.bp-ai-admin-tooltip.is-mobile-centered .bp-ai-admin-tooltip-arrow {
+    display: none;
+}
+
+.bp-ai-admin-tooltip-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: #1d2327;
+    margin: 0 0 6px 0;
+}
+
+.bp-ai-admin-tooltip-body {
+    font-size: 13px;
+    line-height: 1.5;
+    color: #50575e;
+    margin: 0 0 12px 0;
+}
+
+.bp-ai-admin-tooltip-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+.bp-ai-admin-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 160000;
+    background-color: rgba(0, 0, 0, 0.55);
+}
+
+.bp-ai-admin-modal {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 160050;
+    width: min(860px, calc(100vw - 24px));
+    max-height: 90vh;
+    display: flex;
+    flex-direction: column;
+    background-color: #ffffff;
+    border-radius: 8px;
+    border: 1px solid #dcdcde;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+    box-sizing: border-box;
+    overflow: hidden;
+}
+
+.bp-ai-admin-modal *,
+.bp-ai-admin-modal *::before,
+.bp-ai-admin-modal *::after {
+    box-sizing: border-box;
+}
+
+.bp-ai-admin-modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 14px 18px;
+    background-color: #f6f7f7;
+    border-bottom: 1px solid #dcdcde;
+    flex-shrink: 0;
+}
+
+.bp-ai-admin-modal-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.bp-ai-admin-modal-icon {
+    color: #4f46e5;
+    font-size: 20px;
+}
+
+.bp-ai-admin-modal-title {
+    margin: 0;
+    padding: 0;
+    font-size: 16px;
+    font-weight: 700;
+    color: #1d2327;
+    line-height: 1.3;
+    word-break: break-word;
+}
+
+.bp-ai-admin-modal-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.bp-ai-admin-modal-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: #50575e;
+    cursor: pointer;
+}
+
+.bp-ai-admin-modal-close:hover {
+    background-color: #e9eaec;
+    color: #1d2327;
+}
+
+.bp-ai-admin-modal-help-popover {
+    padding: 12px 18px;
+    background-color: #f0f6fc;
+    border-bottom: 1px solid #c5d9ed;
+    font-size: 13px;
+    line-height: 1.5;
+    color: #1d2327;
+}
+
+.bp-ai-admin-modal-help-popover p {
+    margin: 6px 0 10px 0;
+}
+
+.bp-ai-admin-modal-body {
+    padding: 16px 18px 20px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    flex: 1 1 auto;
+}
+
+.bp-ai-admin-env-banner {
+    padding: 12px 14px;
+    margin-bottom: 14px;
+    border-radius: 6px;
+    border: 1px solid #c5d9ed;
+    background-color: #f0f6fc;
+}
+
+.bp-ai-admin-env-badge {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+    margin-bottom: 6px;
+}
+
+.bp-ai-admin-env-badge.is-webmcp {
+    background-color: #d1fae5;
+    color: #065f46;
+}
+
+.bp-ai-admin-env-badge.is-builtin {
+    background-color: #e0e7ff;
+    color: #3730a3;
+}
+
+.bp-ai-admin-env-badge.is-standard {
+    background-color: #dbeafe;
+    color: #1e40af;
+}
+
+.bp-ai-admin-env-desc {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.45;
+    color: #1d2327;
+}
+
+.bp-ai-admin-field-group {
+    margin-bottom: 16px;
+}
+
+.bp-ai-admin-label {
+    display: block;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #1d2327;
+    margin-bottom: 6px;
+}
+
+.bp-ai-admin-section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.bp-ai-admin-section-head .bp-ai-admin-label {
+    margin-bottom: 0;
+}
+
+.bp-ai-admin-copy-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.bp-ai-admin-copy-feedback {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #007017;
+}
+
+.bp-ai-admin-textarea {
+    width: 100%;
+    max-width: 100%;
+    border: 1px solid #8c8f94;
+    border-radius: 4px;
+    padding: 8px 10px;
+    font-size: 13px;
+    background-color: #ffffff;
+    color: #1d2327;
+}
+
+.bp-ai-admin-textarea {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    line-height: 1.45;
+    resize: vertical;
+}
+
+.bp-ai-admin-prompt-textarea {
+    background-color: #f6f7f7;
+}
+
+.bp-ai-admin-cal-meta {
+    margin-top: 2px;
+    font-size: 12.5px;
+    color: #50575e;
+    word-break: break-word;
+}
+.bp-ai-admin-cal-meta-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+.bp-ai-admin-meta-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background-color: #f0f0f1;
+    border: 1px solid #dcdcde;
+    color: #1d2327;
+    font-size: 12px;
+    font-weight: 600;
+}
+.bp-ai-admin-meta-pill.is-tab {
+    background-color: #e0e7ff;
+    border-color: #c7d2fe;
+    color: #3730a3;
+}
+
+.bp-ai-admin-inline-warn {
+    margin-top: 6px;
+    padding: 8px 10px;
+    border-radius: 4px;
+    border-left: 3px solid #dba617;
+    background-color: #fcf9e8;
+    color: #5c4400;
+    font-size: 12.5px;
+}
+
+.bp-ai-admin-checkbox-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 8px;
+    font-size: 13px;
+    color: #1d2327;
+    cursor: pointer;
+}
+
+.bp-ai-admin-checkbox-row input[type="checkbox"] {
+    margin-top: 2px;
+    flex-shrink: 0;
+}
+
+.bp-ai-admin-actions-row {
+    margin-top: 10px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.bp-ai-admin-error-box {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 4px;
+    border-left: 4px solid #d63638;
+    background-color: #fcf0f1;
+    color: #8a2424;
+    font-size: 13px;
+}
+
+.bp-ai-admin-preview-section {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid #dcdcde;
+}
+
+.bp-ai-admin-preview-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+
+.bp-ai-admin-summary-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background-color: #f0f0f1;
+    color: #1d2327;
+}
+
+.bp-ai-admin-summary-pill.is-create {
+    background-color: #e6f4ea;
+    color: #137333;
+}
+
+.bp-ai-admin-summary-pill.is-update {
+    background-color: #e8f0fe;
+    color: #1967d2;
+}
+
+.bp-ai-admin-summary-pill.is-protected {
+    background-color: #fef7e0;
+    color: #b06000;
+}
+
+.bp-ai-admin-table-wrap {
+    width: 100%;
+    max-height: 260px;
+    overflow: auto;
+    border: 1px solid #dcdcde;
+    border-radius: 4px;
+}
+
+.bp-ai-admin-preview-table {
+    min-width: 560px;
+    border: none !important;
+}
+
+.bp-ai-admin-preview-table th,
+.bp-ai-admin-preview-table td {
+    padding: 7px 9px !important;
+    font-size: 12.5px !important;
+    vertical-align: middle !important;
+}
+
+.bp-ai-admin-status-badge {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.bp-ai-admin-status-badge.is-create {
+    background-color: #e6f4ea;
+    color: #137333;
+}
+
+.bp-ai-admin-status-badge.is-update {
+    background-color: #e8f0fe;
+    color: #1967d2;
+}
+
+.bp-ai-admin-status-badge.is-protected {
+    background-color: #fef7e0;
+    color: #b06000;
+}
+
+.bp-ai-admin-status-badge.is-skip {
+    background-color: #f0f0f1;
+    color: #50575e;
+}
+
+.bp-ai-admin-confirm-row {
+    margin-top: 12px;
+    padding: 10px 12px;
+    background-color: #f6f7f7;
+    border: 1px solid #dcdcde;
+    border-radius: 4px;
+}
+
+.bp-ai-admin-result-box {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: 4px;
+    border-left: 4px solid #00a32a;
+    background-color: #edfaef;
+    color: #1d2327;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.bp-ai-admin-result-box.is-error {
+    border-left-color: #d63638;
+    background-color: #fcf0f1;
+    color: #8a2424;
+}
+
+@media screen and (max-width: 782px) {
+    #booking_package_calendar_accounts .top_bar:not(.bp-ai-email-toolbar),
+    #booking_pacage_users .top_bar:not(.bp-ai-email-toolbar) {
+        justify-content: flex-start;
+    }
+
+    #booking_package_calendar_accounts #schedulePage #actionButtonsPanelForSchedules button.bp-ai-admin-launch-btn,
+    #booking_package_calendar_accounts .bp-ai-email-toolbar button.bp-ai-admin-launch-btn,
+    #booking_pacage_users .bp-ai-email-toolbar button.bp-ai-admin-launch-btn {
+        margin-left: 0 !important;
+        width: 100%;
+    }
+
+    .bp-ai-admin-modal {
+        width: calc(100vw - 16px);
+        max-height: 92vh;
+    }
+
+    .bp-ai-admin-modal-header,
+    .bp-ai-admin-modal-body {
+        padding: 12px;
+    }
+
+    .bp-ai-admin-actions-row .button {
+        width: 100%;
+        text-align: center;
+    }
+}
+
+.bp-ai-admin-modal .bp-ai-admin-checkbox-row.hidden_panel {
+    display: none;
+}
+.bp-ai-admin-preview-table td,
+.bp-ai-admin-disabled-popover p {
+    overflow-wrap: anywhere;
+}
+.bp-ai-holiday-toolbar:not(:empty),
+.bp-ai-email-toolbar:not(:empty) {
+    padding-bottom: 10px;
+}
+#booking_package_calendar_accounts .bp-ai-email-toolbar:not(:empty),
+#booking_pacage_users .bp-ai-email-toolbar:not(:empty) {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+#booking_package_calendar_accounts :is(#formPanel, #coursePanel, #guestsPanel, #staffPanel, #optionsForHotelPanel, #couponsPanel, #extraChargesPanel, #taxesPanel, #taxPanel) > div:has(> button.button-primary) button.bp-ai-admin-launch-btn,
+#booking_pacage_users #formFieldsPanel > div:first-child button.bp-ai-admin-launch-btn {
+    margin-left: auto;
+}
+
+#booking_package_calendar_accounts #schedulePage #actionButtonsPanelForSchedules button.bp-ai-admin-launch-btn {
+    margin-left: auto !important;
+}
+
+#booking_package_calendar_accounts button.bp-ai-admin-launch-btn:hover,
+#booking_package_calendar_accounts #schedulePage #actionButtonsPanelForSchedules button.bp-ai-admin-launch-btn:hover,
+#booking_pacage_users button.bp-ai-admin-launch-btn:hover {
+    border-color: #4f46e5;
+}
+
+@media screen and (max-width: 767px) {
+    /* DND List Toolbars Mobile Grid (< 768px so Tablet 768px keeps single-row flex toolbar) */
+    #booking_package_calendar_accounts #formPanel > div:has(> button.button-primary),
+    #booking_package_calendar_accounts #coursePanel > div:has(> button.button-primary),
+    #booking_package_calendar_accounts #guestsPanel > div:has(> button.button-primary),
+    #booking_package_calendar_accounts #staffPanel > div:has(> button.button-primary),
+    #booking_package_calendar_accounts #optionsForHotelPanel > div:has(> button.button-primary),
+    #booking_package_calendar_accounts #couponsPanel > div:has(> button.button-primary),
+    #booking_package_calendar_accounts #extraChargesPanel > div:has(> button.button-primary),
+    #booking_package_calendar_accounts #taxesPanel > div:has(> button.button-primary),
+    #booking_package_calendar_accounts #taxPanel > div:has(> button.button-primary) {
+        display: grid !important;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        padding: 10px !important;
+    }
+
+    #booking_package_calendar_accounts #couponsPanel > div:has(> button.button-primary) {
+        grid-template-columns: 1fr;
+    }
+
+    #booking_package_calendar_accounts #formPanel > div:has(> button.button-primary) button,
+    #booking_package_calendar_accounts #coursePanel > div:has(> button.button-primary) button,
+    #booking_package_calendar_accounts #guestsPanel > div:has(> button.button-primary) button,
+    #booking_package_calendar_accounts #staffPanel > div:has(> button.button-primary) button,
+    #booking_package_calendar_accounts #optionsForHotelPanel > div:has(> button.button-primary) button,
+    #booking_package_calendar_accounts #couponsPanel > div:has(> button.button-primary) button,
+    #booking_package_calendar_accounts #extraChargesPanel > div:has(> button.button-primary) button,
+    #booking_package_calendar_accounts #taxesPanel > div:has(> button.button-primary) button,
+    #booking_package_calendar_accounts #taxPanel > div:has(> button.button-primary) button {
+        width: 100%;
+        min-width: 0;
+        padding: 0 10px;
+    }
+
+    #booking_package_calendar_accounts :is(#formPanel, #coursePanel, #guestsPanel, #staffPanel, #optionsForHotelPanel, #couponsPanel, #extraChargesPanel, #taxesPanel, #taxPanel) > div:has(> button.button-primary) button.bp-ai-admin-launch-btn {
+        margin-left: 0;
+        width: 100%;
+        grid-column: 1 / -1;
+    }
+}
+
+.bp-ai-admin-modal .bp-ai-direct,
+.bp-ai-admin-modal .bp-ai-manual {
+    min-width: 0;
+    max-width: 100%;
+    margin: 0 0 16px;
+    padding: 14px;
+    border: 1px solid #c3c4c7;
+    border-radius: 6px;
+    overflow-wrap: anywhere;
+}
+.bp-ai-admin-modal .bp-ai-direct {
+    border-color: #c7d2fe;
+    background: #f5f7ff;
+}
+.bp-ai-direct .bp-ai-admin-textarea {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    margin: 8px 0 12px;
+    resize: vertical;
+}
+.bp-ai-admin-modal :is(.bp-ai-direct, .bp-ai-manual) .button {
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.bp-ai-generation-status:not(:empty) {
+    margin-top: 10px;
+}
+.bp-ai-generation-status.is-error {
+    color: #b32d2e;
+}
+.bp-ai-manual summary {
+    color: #1d4e89;
+    font-weight: 600;
+    cursor: pointer;
+}
+.bp-ai-manual[open] summary {
+    margin-bottom: 14px;
+}
+@media (max-width: 782px) {
+    .bp-ai-manual .bp-ai-admin-section-head {
+        flex-wrap: wrap;
+    }
+    .bp-ai-direct .button {
+        width: 100%;
+    }
+}
+
+.bp-ai-history:not(:empty) {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: min(28vh, 260px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    margin-bottom: 16px;
+    padding: 2px 6px 4px 0;
+}
+.bp-ai-message {
+    flex: none;
+    align-self: flex-start;
+    max-width: 88%;
+    padding: 9px 13px;
+    border-radius: 14px 14px 14px 3px;
+    color: #1e293b;
+    background: #fff;
+    box-shadow: inset 0 0 0 1px #dbe2f0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.55;
+}
+.bp-ai-bubble-meta {
+    margin-top: 6px;
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: #64748b;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.bp-ai-message.is-user {
+    align-self: flex-end;
+    background: #4338ca;
+    color: #fff;
+    border-radius: 14px 14px 3px 14px;
+    box-shadow: none;
+}
+.bp-ai-message:empty,
+.bp-ai-history:empty {
+    display: none;
+}
+.bp-ai-composer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(80px, max-content);
+    gap: 10px;
+    align-items: end;
+    margin: 8px 0 12px;
+}
+.bp-ai-admin-instructions-hint {
+    margin: 2px 0 6px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: #50575e;
+}
+.bp-ai-admin-summary-pill.is-delete {
+    background-color: #fce8e6;
+    color: #c5221f;
+}
+.bp-ai-admin-status-badge.is-delete {
+    background-color: #fce8e6;
+    color: #c5221f;
+}
+.bp-ai-composer .bp-ai-admin-textarea {
+    margin: 0;
+}
+.bp-ai-direct .bp-ai-composer .button {
+    min-height: 38px;
+    max-width: 150px;
+}
+.bp-ai-composer .button.is-stopping {
+    background: #9f2434;
+    border-color: #9f2434;
+}
+.bp-ai-generation-status.is-busy {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.bp-ai-generation-status.is-busy::before {
+    content: "";
+    flex: 0 0 16px;
+    height: 16px;
+    border: 2px solid #c7d2fe;
+    border-top-color: #4338ca;
+    border-radius: 50%;
+    animation: bp-ai-spin .8s linear infinite;
+}
+@keyframes bp-ai-spin {
+    to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .bp-ai-generation-status.is-busy::before { animation: none; }
+}
+@media (max-width: 480px) {
+    .bp-ai-composer { grid-template-columns: minmax(0, 1fr); }
+    .bp-ai-direct .bp-ai-composer .button { max-width: none; }
+}
+
+/* Dashboard AI Cloud Provider Settings & Dynamic Engine Switcher */
+#booking_package_general_settings #aiAgentPanel .bp-ai-cloud-engine-select,
+#booking_package_general_settings #aiAgentPanel .bp-ai-cloud-key-input,
+#booking_package_general_settings #aiAgentPanel .bp-ai-cloud-model-input {
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-cloud-provider-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-cloud-field-line {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-cloud-sublabel {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #3c434a;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-cloud-key-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-cloud-key-input {
+    flex: 1 1 260px;
+    min-width: 0;
+}
+
+#booking_package_general_settings #aiAgentPanel .bp-ai-cloud-clear-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+.bp-ai-admin-engine-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin-bottom: 12px;
+    padding: 10px 12px;
+    border: 1px solid #dcdcde;
+    border-radius: 6px;
+    background-color: #f6f7f7;
+    box-sizing: border-box;
+    max-width: 100%;
+}
+
+.bp-ai-admin-engine-bar[hidden] {
+    display: none;
+}
+
+.bp-ai-admin-engine-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: #1d2327;
+    margin: 0;
+}
+
+.bp-ai-admin-engine-select {
+    flex: 1 1 220px;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+.bp-ai-admin-env-badge.is-cloud {
+    background-color: #e0f2fe;
+    color: #075985;
+}
+
+.bp-ai-admin-webmcp-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid #d7e3f0;
+}
+
+.bp-ai-admin-webmcp-note .bp-ai-admin-env-badge.is-webmcp {
+    margin-bottom: 0;
+}
+
+.bp-ai-admin-webmcp-desc {
+    font-size: 12px;
+    line-height: 1.45;
+    color: #3c434a;
+    overflow-wrap: anywhere;
+}
+
+@media screen and (max-width: 782px) {
+    #booking_package_general_settings #aiAgentPanel .bp-ai-cloud-key-input,
+    #booking_package_general_settings #aiAgentPanel .bp-ai-cloud-model-input,
+    #booking_package_general_settings #aiAgentPanel .bp-ai-cloud-engine-select {
+        width: 100%;
+        flex-basis: 100%;
+    }
+
+    .bp-ai-admin-engine-bar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+    }
+
+    .bp-ai-admin-engine-select {
+        width: 100%;
+        flex: none;
+    }
 }

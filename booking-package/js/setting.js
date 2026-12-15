@@ -151,6 +151,11 @@ window.addEventListener('load', function(){
 		
 		
 		var menuList = {settingLink: 'settingPanel', holidayLink: 'holidayPanel', nationalHolidayLink: 'nationalHolidayPanel', blockEmailListsLink: 'blockEmailListsPanel', memberLink: "memberPanel", /**formLink: 'formPanel', courseLink: 'coursePanel', emailLink: 'emailPanel',**/ syncLink: "syncPanel", cssLink: "cssPanel", javascriptLink: "javascriptPanel", subscriptionLink: 'subscriptionPanel'};
+		if (document.getElementById('aiAgentLink') != null && document.getElementById('aiAgentPanel') != null) {
+			
+			menuList.aiAgentLink = 'aiAgentPanel';
+			
+		}
 		
 		if (object._is_owner_site == 0) {
 			
@@ -171,7 +176,16 @@ window.addEventListener('load', function(){
 			document.getElementById('subscriptionLink').setAttribute('class', 'menuItem active');
 			document.getElementById('subscriptionPanel').classList.remove('hidden_panel');
 			
+		} else if (object._tab == 'aiAgentLink' && menuList.aiAgentLink != null) {
+			
+			document.getElementById('settingLink').setAttribute('class', 'menuItem');
+			document.getElementById('settingPanel').setAttribute('class', 'hidden_panel');
+			document.getElementById('aiAgentLink').setAttribute('class', 'menuItem active');
+			document.getElementById('aiAgentPanel').classList.remove('hidden_panel');
+			
 		}
+		
+		object.initAiAgentPanel();
 		
 		for (var key in menuList) {
 			
@@ -2516,6 +2530,326 @@ window.addEventListener('load', function(){
         
         var input = this._element.createInputElement(tagName, type, name, value, text, disabled, id, style, className, data_x);
         return input;
+        
+    };
+    
+    Booking_Package_Settings.prototype.initAiAgentPanel = function() {
+        
+        var object = this;
+        var panel = document.getElementById('aiAgentPanel');
+        var saveButton = document.getElementById('save_ai_agent_setting');
+        if (panel == null || saveButton == null) {
+            
+            return;
+            
+        }
+        
+        var statusEl = document.getElementById('ai_agent_save_status');
+        saveButton.onclick = function() {
+            
+            var postData = {
+                mode: 'updateAiAgentSetting',
+                nonce: object._nonce,
+                action: object._action
+            };
+            var assignBoolIfPresent = function(optKey) {
+                var el = document.getElementById(object._prefix + optKey);
+                if (el != null) {
+                    postData[optKey] = (el.checked === true) ? 1 : 0;
+                }
+            };
+            assignBoolIfPresent('ai_agent_admin_assistant_enabled');
+            var defaultEngineEl = document.getElementById(object._prefix + 'ai_agent_admin_default_engine');
+            if (defaultEngineEl != null) {
+                postData.ai_agent_admin_default_engine = String(defaultEngineEl.value || 'auto');
+            }
+            var cloudProviders = ['gemini', 'openai', 'claude'];
+            for (var pIdx = 0; pIdx < cloudProviders.length; pIdx++) {
+                var pName = cloudProviders[pIdx];
+                var keyEl = document.getElementById(object._prefix + 'ai_agent_admin_' + pName + '_api_key');
+                var clearEl = document.getElementById(object._prefix + 'ai_agent_admin_' + pName + '_api_key_clear');
+                var modelEl = document.getElementById(object._prefix + 'ai_agent_admin_' + pName + '_model');
+                if (keyEl != null) {
+                    postData['ai_agent_admin_' + pName + '_api_key'] = String(keyEl.value || '').trim();
+                }
+                if (clearEl != null) {
+                    postData['ai_agent_admin_' + pName + '_api_key_clear'] = (clearEl.checked === true) ? 1 : 0;
+                }
+                if (modelEl != null) {
+                    postData['ai_agent_admin_' + pName + '_model'] = String(modelEl.value || '').trim();
+                }
+            }
+            assignBoolIfPresent('ai_agent_enabled');
+            assignBoolIfPresent('ai_agent_public_read');
+            assignBoolIfPresent('ai_agent_admin_read');
+            assignBoolIfPresent('ai_agent_admin_include_pii');
+            assignBoolIfPresent('ai_agent_public_booking');
+            assignBoolIfPresent('ai_agent_member_self_service');
+            assignBoolIfPresent('ai_agent_admin_booking_write');
+            assignBoolIfPresent('ai_agent_admin_schedule_write');
+            assignBoolIfPresent('ai_agent_webmcp_enabled');
+            assignBoolIfPresent('ai_agent_anonymize_ip');
+            assignBoolIfPresent('ai_agent_log_readonly');
+            assignBoolIfPresent('ai_agent_accept_agent_payment_tokens');
+            var retentionEl = document.getElementById(object._prefix + 'ai_agent_log_retention_days');
+            if (retentionEl != null) {
+                var parsedRetention = parseInt(retentionEl.value, 10);
+                postData.ai_agent_log_retention_days = isNaN(parsedRetention) ? 90 : parsedRetention;
+            }
+            
+            if (statusEl != null) {
+                statusEl.textContent = '';
+            }
+            object._loadingPanel.setAttribute('class', 'loading_modal_backdrop');
+            new Booking_App_XMLHttp(object._url, postData, object._webApp, function(json) {
+                
+                object._loadingPanel.setAttribute('class', 'hidden_panel');
+                if (json != null && json.status === 'success') {
+                    if (statusEl != null) {
+                        statusEl.textContent = object._i18n.get('Saved');
+                    }
+                    if (json.cloudStatus != null && typeof json.cloudStatus === 'object') {
+                        for (var cIdx = 0; cIdx < cloudProviders.length; cIdx++) {
+                            var cp = cloudProviders[cIdx];
+                            var cpStatus = json.cloudStatus[cp];
+                            if (cpStatus == null) {
+                                continue;
+                            }
+                            var cpKeyEl = document.getElementById(object._prefix + 'ai_agent_admin_' + cp + '_api_key');
+                            var cpClearEl = document.getElementById(object._prefix + 'ai_agent_admin_' + cp + '_api_key_clear');
+                            var cpModelEl = document.getElementById(object._prefix + 'ai_agent_admin_' + cp + '_model');
+                            var cpBadgeEl = document.getElementById(object._prefix + 'ai_agent_admin_' + cp + '_api_key_status');
+                            if (cpKeyEl != null) {
+                                cpKeyEl.value = '';
+                                if (typeof cpStatus.placeholder === 'string') {
+                                    cpKeyEl.placeholder = cpStatus.placeholder;
+                                }
+                            }
+                            if (cpClearEl != null) {
+                                cpClearEl.checked = false;
+                            }
+                            if (cpModelEl != null && typeof cpStatus.model === 'string' && cpStatus.model !== '') {
+                                cpModelEl.value = cpStatus.model;
+                            }
+                            if (cpBadgeEl != null) {
+                                if (typeof cpStatus.statusLabel === 'string' && cpStatus.statusLabel !== '') {
+                                    cpBadgeEl.textContent = cpStatus.statusLabel;
+                                }
+                                cpBadgeEl.classList.toggle('bp-ai-badge-success', cpStatus.configured === true);
+                                cpBadgeEl.classList.toggle('bp-ai-badge-muted', cpStatus.configured !== true);
+                            }
+                        }
+                    }
+                }
+                
+            });
+            
+        };
+        
+        // Step 2: AI tool connection tabs
+        var tabButtons = panel.querySelectorAll('.bp-ai-tab-btn');
+        var tabPanels = panel.querySelectorAll('.bp-ai-tab-panel');
+        var activateTab = function(targetBtn) {
+            if (targetBtn == null) {
+                return;
+            }
+            var targetPanelId = targetBtn.getAttribute('aria-controls');
+            for (var i = 0; i < tabButtons.length; i++) {
+                var btn = tabButtons[i];
+                var isSelected = (btn === targetBtn);
+                btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+                if (isSelected) {
+                    btn.classList.add('is-active');
+                } else {
+                    btn.classList.remove('is-active');
+                }
+            }
+            for (var j = 0; j < tabPanels.length; j++) {
+                var tabPanel = tabPanels[j];
+                var isMatch = (tabPanel.id === targetPanelId);
+                if (isMatch) {
+                    tabPanel.classList.add('is-active');
+                    tabPanel.removeAttribute('hidden');
+                } else {
+                    tabPanel.classList.remove('is-active');
+                    tabPanel.setAttribute('hidden', 'hidden');
+                }
+            }
+        };
+        
+        for (var t = 0; t < tabButtons.length; t++) {
+            (function(btn, idx) {
+                btn.onclick = function() {
+                    activateTab(btn);
+                };
+                btn.onkeydown = function(e) {
+                    var key = e ? e.key : '';
+                    if (key === 'ArrowRight' || key === 'ArrowLeft') {
+                        if (e && e.preventDefault) {
+                            e.preventDefault();
+                        }
+                        var nextIdx = (key === 'ArrowRight')
+                            ? (idx + 1) % tabButtons.length
+                            : (idx - 1 + tabButtons.length) % tabButtons.length;
+                        activateTab(tabButtons[nextIdx]);
+                        tabButtons[nextIdx].focus();
+                    }
+                };
+            })(tabButtons[t], t);
+        }
+        
+        // Step 2 & Step 3: One-click copy buttons with clipboard + execCommand fallback
+        var copyTextFallback = function(text) {
+            var temp = document.createElement('textarea');
+            temp.value = text;
+            temp.setAttribute('readonly', 'readonly');
+            temp.style.position = 'fixed';
+            temp.style.top = '-9999px';
+            temp.style.left = '-9999px';
+            document.body.appendChild(temp);
+            temp.select();
+            var ok = false;
+            try {
+                ok = document.execCommand('copy');
+            } catch (err) {
+                ok = false;
+            }
+            document.body.removeChild(temp);
+            return ok;
+        };
+        
+        var findFeedbackElement = function(btn) {
+            var parent = btn.parentElement;
+            if (parent != null) {
+                var direct = parent.querySelector('.bp-ai-copy-feedback');
+                if (direct != null) {
+                    return direct;
+                }
+                if (parent.parentElement != null) {
+                    return parent.parentElement.querySelector('.bp-ai-copy-feedback');
+                }
+            }
+            return null;
+        };
+        
+        var showCopyFeedback = function(btn, succeeded) {
+            var feedbackEl = findFeedbackElement(btn);
+            var copiedLabel = object._i18n.get('Copied!');
+            var failedLabel = object._i18n.get('Copy failed');
+            if (!btn.getAttribute('data-original-label')) {
+                btn.setAttribute('data-original-label', btn.textContent);
+            }
+            if (btn._bpCopyTimer) {
+                clearTimeout(btn._bpCopyTimer);
+            }
+            if (succeeded) {
+                btn.classList.add('is-copied');
+                btn.textContent = copiedLabel;
+                if (feedbackEl != null) {
+                    feedbackEl.textContent = copiedLabel;
+                    feedbackEl.classList.remove('is-error');
+                }
+            } else {
+                btn.classList.remove('is-copied');
+                if (feedbackEl != null) {
+                    feedbackEl.textContent = failedLabel;
+                    feedbackEl.classList.add('is-error');
+                }
+            }
+            btn._bpCopyTimer = setTimeout(function() {
+                var orig = btn.getAttribute('data-original-label');
+                if (orig) {
+                    btn.textContent = orig;
+                }
+                btn.classList.remove('is-copied');
+                if (feedbackEl != null) {
+                    feedbackEl.textContent = '';
+                    feedbackEl.classList.remove('is-error');
+                }
+            }, 2000);
+        };
+        
+        var copyButtons = panel.querySelectorAll('.bp-ai-copy-btn');
+        for (var c = 0; c < copyButtons.length; c++) {
+            (function(btn) {
+                btn.onclick = function() {
+                    var targetId = btn.getAttribute('data-copy-target');
+                    var textToCopy = '';
+                    if (targetId) {
+                        var targetEl = document.getElementById(targetId);
+                        if (targetEl != null) {
+                            var tag = targetEl.tagName ? targetEl.tagName.toUpperCase() : '';
+                            textToCopy = (tag === 'INPUT' || tag === 'TEXTAREA') ? targetEl.value : targetEl.textContent;
+                        }
+                    } else if (btn.getAttribute('data-copy-text')) {
+                        textToCopy = btn.getAttribute('data-copy-text');
+                    }
+                    if (!textToCopy) {
+                        showCopyFeedback(btn, false);
+                        return;
+                    }
+                    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                        navigator.clipboard.writeText(textToCopy).then(function() {
+                            showCopyFeedback(btn, true);
+                        }, function() {
+                            showCopyFeedback(btn, copyTextFallback(textToCopy));
+                        });
+                    } else {
+                        showCopyFeedback(btn, copyTextFallback(textToCopy));
+                    }
+                };
+            })(copyButtons[c]);
+        }
+        
+        // Basic Authorization header generator (runs entirely in browser memory; nothing is sent or stored).
+        var basicUser = document.getElementById('bp_ai_basic_username');
+        var basicPass = document.getElementById('bp_ai_basic_password');
+        var basicOut = document.getElementById('bp_ai_basic_output');
+        var basicToggle = document.getElementById('bp_ai_basic_toggle');
+        var basicClear = document.getElementById('bp_ai_basic_clear');
+        if (basicUser != null && basicPass != null && basicOut != null) {
+            var utf8Base64 = function(text) {
+                var binary = '';
+                if (typeof TextEncoder === 'function') {
+                    var bytes = new TextEncoder().encode(text);
+                    for (var i = 0; i < bytes.length; i++) {
+                        binary += String.fromCharCode(bytes[i]);
+                    }
+                } else {
+                    binary = unescape(encodeURIComponent(text));
+                }
+                return window.btoa(binary);
+            };
+            var generateBasicHeader = function() {
+                if (basicUser.value === '' || basicPass.value === '') {
+                    basicOut.value = '';
+                    return;
+                }
+                basicOut.value = 'Basic ' + utf8Base64(basicUser.value + ':' + basicPass.value);
+            };
+            basicUser.addEventListener('input', generateBasicHeader);
+            basicPass.addEventListener('input', generateBasicHeader);
+            if (basicToggle != null) {
+                basicToggle.onclick = function() {
+                    var showing = basicPass.type === 'text';
+                    basicPass.type = showing ? 'password' : 'text';
+                    basicToggle.textContent = basicToggle.getAttribute(showing ? 'data-show-label' : 'data-hide-label') || basicToggle.textContent;
+                };
+            }
+            if (basicClear != null) {
+                basicClear.onclick = function() {
+                    basicUser.value = '';
+                    basicPass.value = '';
+                    basicOut.value = '';
+                    basicPass.type = 'password';
+                    if (basicToggle != null) {
+                        basicToggle.textContent = basicToggle.getAttribute('data-show-label') || basicToggle.textContent;
+                    }
+                    basicUser.focus();
+                };
+            }
+            generateBasicHeader();
+        }
         
     };
 	

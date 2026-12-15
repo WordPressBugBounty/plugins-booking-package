@@ -64,6 +64,7 @@ document.addEventListener('DOMContentLoaded', function() {
         this._defaultEmail = schedule_data.defaultEmail;
         this._responseText = "";
         this._accountList = null;
+        this._currentAccount = null;
         this._siteToken = schedule_data.siteToken;
         this._servicesExcludedGuestsInEmail = 0;
         this._newTaxesAndExtraCharges = 0;
@@ -249,6 +250,27 @@ document.addEventListener('DOMContentLoaded', function() {
         return this._accountList;
         
     };
+
+    SCHEDULE.prototype.getCurrentAccount = function() {
+        
+        return this._currentAccount;
+        
+    };
+
+    SCHEDULE.prototype.refreshAiTab = function(linkId) {
+        var link = document.getElementById(linkId);
+        if (link && !link.classList.contains('hidden_panel')) {
+            link.click();
+        }
+    };
+
+    SCHEDULE.prototype.refreshCurrentSchedule = function() {
+        
+        if (this._currentAccount != null && this.date != null && this.date.month != null && this.date.year != null) {
+            this.getAccountScheduleData(parseInt(this.date.month, 10), parseInt(this.date.day || 1, 10), parseInt(this.date.year, 10), this._currentAccount, 1);
+        }
+        
+    };
     
     SCHEDULE.prototype.setTargetCalendar = function(calendarType, accountKey) {
         
@@ -337,6 +359,9 @@ document.addEventListener('DOMContentLoaded', function() {
         
         document.getElementById('booking_package_calendar_accounts').setAttribute('style', '');
         document.getElementById('copyAndPasteOnCalendarSetting').classList.remove('hidden_panel');
+        if (typeof window.CustomEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('bp_admin_calendar_list_rendered', { detail: { accountList: accountList } }));
+        }
         
         var table = document.getElementById("calendar_list_table");
         table.textContent = null;
@@ -573,6 +598,10 @@ document.addEventListener('DOMContentLoaded', function() {
         
         var object = this;
         object._console.log(account);
+        object._currentAccount = account;
+        if (typeof window.CustomEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('bp_admin_calendar_changed', { detail: { account: account } }));
+        }
         var tabFrame = document.getElementById("tabFrame");
         tabFrame.classList.remove("hidden_panel");
         var menuList = {
@@ -1026,6 +1055,10 @@ document.addEventListener('DOMContentLoaded', function() {
                 
 	        }
 	        tabFrame.classList.add("hidden_panel");
+	        object._currentAccount = null;
+	        if (typeof window.CustomEvent === 'function') {
+	            window.dispatchEvent(new CustomEvent('bp_admin_calendar_changed', { detail: { account: null } }));
+	        }
 	        object.createCalendarAccountList(accountList, month, day, year);
 	        
 	    }
@@ -1826,6 +1859,10 @@ document.addEventListener('DOMContentLoaded', function() {
             
         }
         
+        if (typeof window.CustomEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('bp_admin_schedule_rendered', { detail: { account: account, month: month, day: day, year: year } }));
+        }
+        
         var dayHeight = parseInt(calendarPanel.clientWidth / 7);
         
         var returnLabel = document.createElement("label");
@@ -1851,6 +1888,7 @@ document.addEventListener('DOMContentLoaded', function() {
         var dayPanelList = {};
         object._console.log(calendarData);
         var deletedCalendar = calendarData.deletedCalendar;
+        var autoScheduleRange = calendarData.autoScheduleRange || null;
         calendar.create(calendarPanel, calendarData, month, day, year, '', function(callback){
             
             object._console.log(callback);
@@ -1870,7 +1908,26 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             
             dayPanel.setAttribute('data-hasIncompletelySchedules', '0');
-            if (callback.status == 0 && parseInt(deletedCalendar[callback.key].status) == 1) {
+            var isDeletedBlocked = (
+                callback.status == 0
+                && deletedCalendar != null
+                && deletedCalendar[callback.key] != null
+                && parseInt(deletedCalendar[callback.key].status) == 1
+            );
+            if (isDeletedBlocked && autoScheduleRange != null) {
+                
+                var dayYmd = parseInt(callback.key, 10);
+                var rangeStart = parseInt(autoScheduleRange.startYmd, 10);
+                var rangeEnd = parseInt(autoScheduleRange.endYmd, 10);
+                var maxDays = parseInt(autoScheduleRange.maxDays, 10);
+                if (!(maxDays > 0 && dayYmd >= rangeStart && dayYmd <= rangeEnd)) {
+                    
+                    isDeletedBlocked = false;
+                    
+                }
+                
+            }
+            if (isDeletedBlocked) {
                 
                 object._console.log(deletedCalendar[callback.key]);
                 
@@ -4511,6 +4568,7 @@ document.addEventListener('DOMContentLoaded', function() {
         mainPanel.classList.remove("bp-item-editing");
         mainPanel.appendChild(directlySwitchPanel);
         mainPanel.appendChild(buttonPanel);
+        window.dispatchEvent(new CustomEvent('bp_admin_toolbar', {detail: {panel: buttonPanel, feature: 'coupons'}}));
         var panel = object.create('div', null, null, 'guestsSort', null, 'dnd', null);
         var buttons = {};
         var columns = {};
@@ -4989,6 +5047,7 @@ document.addEventListener('DOMContentLoaded', function() {
         mainPanel.classList.remove("bp-item-editing");
         mainPanel.appendChild(directlySwitchPanel);
         mainPanel.appendChild(buttonPanel);
+        window.dispatchEvent(new CustomEvent('bp_admin_toolbar', {detail: {panel: buttonPanel, feature: 'guests'}}));
         var panel = object.create('div', null, null, 'guestsSort', null, 'dnd', null);
         var buttons = {};
         var columns = {};
@@ -5234,6 +5293,7 @@ document.addEventListener('DOMContentLoaded', function() {
         mainPanel.textContent = null;
         mainPanel.classList.remove("bp-item-editing");
         mainPanel.appendChild(buttonPanel);
+        window.dispatchEvent(new CustomEvent('bp_admin_toolbar', {detail: {panel: buttonPanel, feature: 'formFields'}}));
         var panel = object.create('div', null, null, 'formSort', null, 'dnd', null);
         var buttons = {};
         var columns = {};
@@ -5575,6 +5635,7 @@ document.addEventListener('DOMContentLoaded', function() {
         mainPanel.classList.remove("bp-item-editing");
         mainPanel.appendChild(directlySwitchPanel);
         mainPanel.appendChild(buttonPanel);
+        window.dispatchEvent(new CustomEvent('bp_admin_toolbar', {detail: {panel: buttonPanel, feature: 'services'}}));
         var panel = object.create('div', null, null, 'courseSort', null, 'dnd', null);
         var buttons = {};
         var columns = {};
@@ -5914,6 +5975,7 @@ document.addEventListener('DOMContentLoaded', function() {
         mainPanel.textContent = null;
         mainPanel.classList.remove("bp-item-editing");
         mainPanel.appendChild(buttonPanel);
+        window.dispatchEvent(new CustomEvent('bp_admin_toolbar', {detail: {panel: buttonPanel, feature: 'taxes'}}));
         
         var panel = object.create('div', null, null, 'taxesSort', null, 'dnd', null);
         var buttons = {};
@@ -6161,6 +6223,7 @@ document.addEventListener('DOMContentLoaded', function() {
         mainPanel.textContent = null;
         mainPanel.classList.remove("bp-item-editing");
         mainPanel.appendChild(buttonPanel);
+        window.dispatchEvent(new CustomEvent('bp_admin_toolbar', {detail: {panel: buttonPanel, feature: 'taxes'}}));
         
         var panel = object.create('div', null, null, 'extraChargesSort', null, 'dnd', null);
         var buttons = {};
@@ -6407,6 +6470,7 @@ document.addEventListener('DOMContentLoaded', function() {
         mainPanel.textContent = null;
         mainPanel.classList.remove("bp-item-editing");
         mainPanel.appendChild(buttonPanel);
+        window.dispatchEvent(new CustomEvent('bp_admin_toolbar', {detail: {panel: buttonPanel, feature: 'taxes'}}));
         
         var panel = object.create('div', null, null, 'taxSort', null, 'dnd', null);
         var buttons = {};
@@ -6657,6 +6721,7 @@ document.addEventListener('DOMContentLoaded', function() {
         mainPanel.textContent = null;
         mainPanel.classList.remove("bp-item-editing");
         mainPanel.appendChild(buttonPanel);
+        window.dispatchEvent(new CustomEvent('bp_admin_toolbar', {detail: {panel: buttonPanel, feature: 'hotelOptions'}}));
         
         var panel = object.create('div', null, null, 'optionsForHotelSort', null, 'dnd', null);
         var buttons = {};
@@ -7019,8 +7084,16 @@ document.addEventListener('DOMContentLoaded', function() {
 		object._console.log(regularHolidays);
 		var weekName = [object._i18n.get('Sun'), object._i18n.get('Mon'), object._i18n.get('Tue'), object._i18n.get('Wed'), object._i18n.get('Thu'), object._i18n.get('Fri'), object._i18n.get('Sat')];
         var calendar = new Booking_App_Calendar(weekName, object.dateFormat, object.positionOfWeek, object.positionTimeDate, object._startOfWeek, object._i18n, object._debug);
-		
-		var calendarPanel = document.getElementById("holidaysCalendarPanel");
+        /** 
+        var toolbar = holidayPanel.querySelector('.bp-ai-holiday-toolbar');
+        if (!toolbar) {
+            toolbar = document.createElement('div');
+            toolbar.className = 'bp-ai-holiday-toolbar';
+            holidayPanel.prepend(toolbar);
+        }
+        window.dispatchEvent(new CustomEvent('bp_admin_toolbar', {detail: {panel: toolbar, feature: 'holidays'}}));
+        */
+        var calendarPanel = document.getElementById("holidaysCalendarPanel");
 		calendarPanel.classList.add("hidden_panel");
 		calendarPanel.textContent = null;
 		calendar.holidayPanel(accountKey, holidayPanel, calendarPanel, month, year, regularHolidays, function(postData, callback) {
@@ -10423,6 +10496,12 @@ document.addEventListener('DOMContentLoaded', function() {
         object._console.log(account);
         object._console.log(emailMessageList);
         var mailSettingPanel = document.getElementById("mailSettingPanel");
+        var mailSettingButtonPanel = document.getElementById("mailSettingButtonPanel");
+        if (mailSettingButtonPanel != null) {
+            mailSettingButtonPanel.textContent = null;
+            mailSettingButtonPanel.classList.add("bp-ai-email-toolbar");
+            window.dispatchEvent(new CustomEvent('bp_admin_toolbar', {detail: {panel: mailSettingButtonPanel, feature: 'notifications'}}));
+        }
         var content_area = document.getElementById("content_area");
         content_area.textContent = null;
         
