@@ -4,6 +4,8 @@ if (!defined('ABSPATH')) {
 	exit;
 }
 
+require_once __DIR__ . '/AiAgentSchemas.php';
+
 /**
  * AI Agent integration layer (Phase 1 & Phase 2A).
  *
@@ -42,6 +44,12 @@ class booking_package_AiAgent {
 
 	/** @var booking_package_AiAgentAdmin|null */
 	private $adminAssistant = null;
+
+	/** @var array<int, int> */
+	private $enqueuedFrontendCalendarKeys = array();
+
+	/** @var bool */
+	private $enqueuedFrontendGuestCancellation = false;
 
 	/** @var array<int, string> */
 	private static $allowedAiAgentModes = array('disabled', 'read_only', 'booking_enabled');
@@ -140,15 +148,24 @@ class booking_package_AiAgent {
 	}
 
 	/**
+	 * Ensure booking_package_AiAgentAdmin is loaded before static calls or instantiation.
+	 *
+	 * @return void
+	 */
+	private function ensureAdminAssistantClassLoaded() {
+		if (!class_exists('booking_package_AiAgentAdmin')) {
+			require_once(plugin_dir_path(__FILE__) . 'AiAgentAdmin.php');
+		}
+	}
+
+	/**
 	 * Lazy-load the Dashboard Admin AI handler.
 	 *
 	 * @return booking_package_AiAgentAdmin
 	 */
 	public function getAdminAssistant() {
 		if (!($this->adminAssistant instanceof booking_package_AiAgentAdmin)) {
-			if (!class_exists('booking_package_AiAgentAdmin')) {
-				require_once(plugin_dir_path(__FILE__) . 'AiAgentAdmin.php');
-			}
+			$this->ensureAdminAssistantClassLoaded();
 			$this->adminAssistant = new booking_package_AiAgentAdmin(
 				$this->prefix,
 				$this->pluginName,
@@ -176,9 +193,15 @@ class booking_package_AiAgent {
 		if ($publicEnabled) {
 			add_action('wp_abilities_api_categories_init', array($this, 'registerAbilityCategories'));
 			add_action('wp_abilities_api_init', array($this, 'registerAbilities'));
+			add_filter('wp_ability_normalize_input', array($this, 'normalizeBookingGuests'), 10, 2);
 			add_action('init', array($this, 'ensureAuditLogCleanupCron'));
 			add_action('booking_package_ai_logs_cleanup', array($this, 'runAuditLogCleanupCron'));
 			add_action('wp_head', array($this, 'outputDiscoveryLinkTag'));
+			add_action('wp_head', array($this, 'outputWebMcpOriginTrialMetaTag'), 1);
+		}
+
+		if ($adminEnabled) {
+			add_action('admin_head', array($this, 'outputWebMcpOriginTrialMetaTag'), 1);
 		}
 
 		add_action('rest_api_init', array($this, 'registerRestRoutes'));
@@ -212,23 +235,74 @@ class booking_package_AiAgent {
 			}
 		}
 
+		$guestCancellationEnabled = $this->hasGuestCancellation($normalizedKeys);
+
+		$mergedKeys = $this->enqueuedFrontendCalendarKeys;
+		$mergedGuestCancellation = ($this->enqueuedFrontendGuestCancellation || $guestCancellationEnabled);
+		$handle = 'booking-package-ai-agent-webmcp';
+		$wpScripts = function_exists('wp_scripts') ? wp_scripts() : null;
+		$hasExistingBefore = false;
+		if ($wpScripts instanceof WP_Scripts) {
+			$existingBefore = $wpScripts->get_data($handle, 'before');
+			if (is_array($existingBefore) && !empty($existingBefore)) {
+				$hasExistingBefore = true;
+				foreach ($existingBefore as $inlineEntry) {
+					if (!is_string($inlineEntry)) {
+						continue;
+					}
+					if (preg_match('/window\.bookingPackageAiWebMcpConfig\s*=\s*(\{.*\})\s*;?\s*$/s', trim($inlineEntry), $matches) === 1) {
+						$decodedPrev = json_decode($matches[1], true);
+						if (is_array($decodedPrev)) {
+							if (!empty($decodedPrev['guestCancellationEnabled'])) {
+								$mergedGuestCancellation = true;
+							}
+							if (isset($decodedPrev['calendarKeys']) && is_array($decodedPrev['calendarKeys'])) {
+								foreach ($decodedPrev['calendarKeys'] as $prevCk) {
+									$prevCkInt = intval($prevCk);
+									if ($prevCkInt > 0 && !in_array($prevCkInt, $mergedKeys, true)) {
+										$mergedKeys[] = $prevCkInt;
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		foreach ($normalizedKeys as $ckInt) {
+			if (!in_array($ckInt, $mergedKeys, true)) {
+				$mergedKeys[] = $ckInt;
+			}
+		}
+		$this->enqueuedFrontendCalendarKeys = $mergedKeys;
+		$this->enqueuedFrontendGuestCancellation = $mergedGuestCancellation;
+
 		$scriptRelPath = 'js/AiAgentWebMcp.js';
 		$scriptAbsPath = dirname(__DIR__) . '/' . $scriptRelPath;
 		$scriptUrl = plugin_dir_url(dirname(__FILE__)) . $scriptRelPath;
-		$version = file_exists($scriptAbsPath) ? (string) filemtime($scriptAbsPath) : '1.0.0';
+		$headers = get_file_data(dirname(__DIR__) . '/index.php', array('version' => 'Version'));
+		$version = $headers['version'] . '-' . (file_exists($scriptAbsPath) ? filemtime($scriptAbsPath) : 0);
+		$schemaVersion = $headers['version'] . '-' . booking_package_AiAgentSchemas::getVersionHash();
 
 		$webMcpConfig = array(
-			'restBaseUrl'          => untrailingslashit(rest_url('booking-package/v1/agent')),
-			'publicBookingEnabled' => ($settings['ai_agent_public_booking'] === 1),
-			'calendarKeys'         => $normalizedKeys,
+			'schemaUrl'                => add_query_arg('ver', $schemaVersion, rest_url('booking-package/v1/agent/webmcp-schemas')),
+			'tools'                    => booking_package_AiAgentSchemas::getWebMcpSchemas(
+				$settings['ai_agent_public_booking'] === 1,
+				$mergedGuestCancellation
+			),
+			'restBaseUrl'              => untrailingslashit(rest_url('booking-package/v1/agent')),
+			'publicBookingEnabled'     => ($settings['ai_agent_public_booking'] === 1),
+			'guestCancellationEnabled' => $mergedGuestCancellation,
+			'calendarKeys'             => $mergedKeys,
 		);
 
-		wp_enqueue_script('booking-package-ai-agent-webmcp', $scriptUrl, array(), $version, true);
-		wp_add_inline_script(
-			'booking-package-ai-agent-webmcp',
-			'window.bookingPackageAiWebMcpConfig = ' . wp_json_encode($webMcpConfig, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';',
-			'before'
-		);
+		$inlineScript = 'window.bookingPackageAiWebMcpConfig = ' . wp_json_encode($webMcpConfig, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';';
+		wp_enqueue_script($handle, $scriptUrl, array(), $version, true);
+		if ($hasExistingBefore && $wpScripts instanceof WP_Scripts) {
+			$wpScripts->add_data($handle, 'before', array($inlineScript));
+		} else {
+			wp_add_inline_script($handle, $inlineScript, 'before');
+		}
 
 		return true;
 	}
@@ -244,7 +318,7 @@ class booking_package_AiAgent {
 		if (!self::isAdminKillSwitchEnabled() || !is_admin() || !is_user_logged_in()) {
 			return false;
 		}
-		if (!current_user_can('manage_options') && !current_user_can($this->prefix . 'manager')) {
+		if ($this->setting->verifyPermissionRules('calendarSettings') !== true) {
 			return false;
 		}
 
@@ -256,7 +330,9 @@ class booking_package_AiAgent {
 		$scriptRelPath = 'js/AiAgentAdminWebMcp.js';
 		$scriptAbsPath = dirname(__DIR__) . '/' . $scriptRelPath;
 		$scriptUrl = plugin_dir_url(dirname(__FILE__)) . $scriptRelPath;
-		$version = file_exists($scriptAbsPath) ? (string) filemtime($scriptAbsPath) : '1.0.0';
+		$headers = get_file_data(dirname(__DIR__) . '/index.php', array('version' => 'Version'));
+		$version = $headers['version'] . '-' . (file_exists($scriptAbsPath) ? filemtime($scriptAbsPath) : 0);
+		$schemaVersion = $headers['version'] . '-' . booking_package_AiAgentSchemas::versionHash();
 
 		$currency = $this->getSiteCurrencyUpper();
 		$cloudJsConfig = $this->getAdminCloudJsConfig();
@@ -264,6 +340,8 @@ class booking_package_AiAgent {
 		$messagingAppEnabled = $adminAssistant->isMessagingAppEnabled();
 		$resolvedContext = ($pageContext === 'users') ? 'users' : 'calendars';
 		$adminConfig = array(
+			'schemaUrl'                 => add_query_arg('ver', $schemaVersion, rest_url('booking-package/v1/admin-ai/schemas')),
+			'schemas'                   => booking_package_AiAgentSchemas::getSchemas(),
 			'enabled'                   => $isEnabled,
 			'pageContext'               => $resolvedContext,
 			'restBaseUrl'               => untrailingslashit(rest_url('booking-package/v1/admin-ai')),
@@ -335,7 +413,7 @@ class booking_package_AiAgent {
 				'taxesExample' => __('Add a 10% exclusive consumption tax applied per booking.', 'booking-package'),
 				'taxesDayExample' => __('Add a 10% exclusive consumption tax.', 'booking-package'),
 				'notificationsExample' => __('Enable booking approved email with a confirmation subject and body.', 'booking-package'),
-				'schedulesHintDay' => __('Supports: creating/updating time slots, pausing/resuming (paused), setting capacity to 0, deleting unbooked slots, and scheduling publish dates (publishAt). nightlyRate is not used on Day calendars.', 'booking-package'),
+				'schedulesHintDay' => __('Supports: creating/updating time slots, weekly schedule templates (weekdays 0-6, times/startTime, title, capacity, deadlineTime, paused), pausing/resuming (paused), setting capacity to 0, deleting unbooked slots, and scheduling publish dates (publishAt). nightlyRate is not used on Day calendars.', 'booking-package'),
 				'schedulesHintHotel' => __('Supports: creating/updating daily rooms and nightlyRate, pausing/resuming (paused), setting rooms to 0, deleting unbooked dates, and scheduling publish dates (publishAt).', 'booking-package'),
 				'holidaysHint' => __('Supports: adding or removing regular holidays by specific dates or date range and weekdays.', 'booking-package'),
 				'formFieldsHint' => __('Supports: appending new custom fields (mode: append) or replacing all custom fields while keeping system fields (mode: replace_custom).', 'booking-package'),
@@ -351,7 +429,6 @@ class booking_package_AiAgent {
 				'notificationsHint' => $messagingAppEnabled
 					? __('Supports: enabling, disabling, or editing email and SMS notification templates by mailId.', 'booking-package')
 					: __('Supports: enabling, disabling, or editing email notification templates by mailId.', 'booking-package'),
-				'draftOnly' => __('Return ONLY valid JSON matching the Output JSON schema example (or an array of schedule rule objects when multiple dates/windows are needed). Never return the current state context JSON. No prose, Markdown or humanConfirmed.', 'booking-package'),
 				'slotDraftOne' => __('The draft includes one slot on {dates} with capacity {capacity}.', 'booking-package'),
 				'slotDraftMany' => __('The draft includes {count} slots ({dates}) with capacity {capacity}.', 'booking-package'),
 				'slotStart' => __('The start time is {times}.', 'booking-package'),
@@ -382,18 +459,6 @@ class booking_package_AiAgent {
 				'summaryMore' => __('{items} and {count} more', 'booking-package'),
 				'unsupportedTitle' => __('AI Assistant unavailable', 'booking-package'),
 				'unsupportedMessage' => __('Configure a Cloud AI API key (Gemini, OpenAI, or Claude) in General Settings > AI Agent, or use a browser that supports built-in AI or WebMCP.', 'booking-package'),
-				'confirmFirst' => __('Ask a person to review and confirm before saving.', 'booking-package'),
-				'holidaysPrompt' => __('Add or remove holidays. Set action to add or remove. Use dates or startDate and endDate with weekdays (0 Sunday through 6 Saturday).', 'booking-package'),
-				'formFieldsPrompt' => __('Use append or replace_custom. Give each field a unique ID. Use TEXT, SELECT, CHECK, RADIO or TEXTAREA. Include choices for selection fields.', 'booking-package'),
-				'servicesPrompt' => __('Create services or supply serviceKey and overwriteExisting=true for updates. Use durationMinutes and integer basePrice.', 'booking-package'),
-				'servicesPromptPaid' => __('Create services or supply serviceKey and overwriteExisting=true for updates. Use durationMinutes and integer prices (basePrice, and optional price2-price6). Service options accept name, additionalMinutes, and basePrice (plus optional price2-price6).', 'booking-package'),
-				'guestsPrompt' => __('Create guests or supply guestKey and overwriteExisting=true for updates. Each guest requires options with unique integer count and label.', 'booking-package'),
-				'couponsPrompt' => __('Create coupons or supply couponKey and overwriteExisting=true for updates. Use discountType fixed or percentage, target customers or users, and usageLimit unlimited or once_per_user.', 'booking-package'),
-				'hotelOptionsPrompt' => __('Create hotel options or supply optionKey and overwriteExisting=true for updates. Set calculationBasis (per_guest or per_room), pricingBasis (per_day or per_booking) and options with label, adultPrice, childPrice and roomPrice.', 'booking-package'),
-				'taxesPrompt' => __('Create extra charges or taxes, or supply taxKey and overwriteExisting=true for updates. Set type (tax or surcharge), taxMode (exclusive or inclusive), calculationMethod (fixed or percentage), calculationBasis (per_room or per_guest) and pricingBasis (per_day, per_booking or per_booking_per_guest).', 'booking-package'),
-				'taxesPromptDay' => __('Create extra charges or taxes, or supply taxKey and overwriteExisting=true for updates. Set type (tax or surcharge), taxMode (exclusive or inclusive), calculationMethod (fixed or percentage), and value.', 'booking-package'),
-				'notificationsPrompt' => __('Update notification templates by mailId (new_booking_notification, booking_approved_notification, booking_pending_notification, booking_updated_notification, booking_reminder_notification, booking_cancellation_notification or booking_deleted_notification).', 'booking-package'),
-				'notificationsPromptFree' => __('Update notification templates by mailId (new_booking_notification, booking_approved_notification, booking_pending_notification, booking_updated_notification, booking_cancellation_notification or booking_deleted_notification).', 'booking-package'),
 				'serviceWarning' => __('Service options, expiration dates, and multiple service selection require a paid plan.', 'booking-package'),
 				'serviceExpirationPaidError' => __('Service expiration date settings require a paid plan subscription.', 'booking-package'),
 				'servicesDayOnlyError' => __('Services are only supported on Day calendars.', 'booking-package'),
@@ -408,7 +473,6 @@ class booking_package_AiAgent {
 				'couponsPaidError' => __('Coupon expiration date settings require a paid plan subscription.', 'booking-package'),
 				'hotelOptionsPaidWarn' => __('Paid Plan Required: Adding or updating Hotel options requires a paid plan subscription.', 'booking-package'),
 				'taxesPaidWarn' => __('Paid Plan Required: Adding or updating Extra Charges and Taxes requires a paid plan subscription.', 'booking-package'),
-				'paidPlanRequiredError' => __('A paid plan subscription is required for this tab.', 'booking-package'),
 				'notificationsFreeWarn' => $messagingAppEnabled
 					? __('Free Plan Notice: Booking reminder (booking_reminder_notification) and SMS notifications require a paid plan subscription.', 'booking-package')
 					: __('Free Plan Notice: Booking reminder (booking_reminder_notification) requires a paid plan subscription.', 'booking-package'),
@@ -445,8 +509,6 @@ class booking_package_AiAgent {
 				'metaPlanLabel' => __('Plan', 'booking-package'),
 				'metaPlanPaid' => __('Paid', 'booking-package'),
 				'metaPlanFree' => __('Free', 'booking-package'),
-				'returnJson' => __('Return only JSON in this format. Leave confirmation to the user.', 'booking-package'),
-				'existingItems' => __('Existing items', 'booking-package'),
 				'invalidPreview' => __('Check the JSON for the selected tab.', 'booking-package'),
 				'invalidFormMode' => __('Invalid mode: must be "append" or "replace_custom".', 'booking-package'),
 				'fieldId' => __('ID', 'booking-package'),
@@ -464,7 +526,7 @@ class booking_package_AiAgent {
 				'offBadge'              => __('OFF', 'booking-package'),
 				'helpButtonTitle'       => __('Show AI Assistant guide', 'booking-package'),
 				'disabledTitle'         => __('Dashboard AI Assistant is Disabled', 'booking-package'),
-				'disabledMessage'       => __('Enable Dashboard AI Assistant in General Settings > AI Agent to use AI-assisted bulk schedule creation.', 'booking-package'),
+				'disabledMessage'       => __('Enable Dashboard AI Assistant in General Settings > AI Agent to use AI-assisted configuration.', 'booking-package'),
 				'openSettingsLink'      => __('Open General Settings > AI Agent', 'booking-package'),
 				'close'                 => __('Close', 'booking-package'),
 				'onboardingTitle'       => __('AI Calendar Assistant', 'booking-package'),
@@ -478,7 +540,7 @@ class booking_package_AiAgent {
 				'userSettings'          => __('Settings', 'booking-package'),
 				'userTargetLabel'       => __('Users Management', 'booking-package'),
 				'usersOnboardingTitle'  => __('AI Users Assistant', 'booking-package'),
-				'usersOnboardingBody'   => __('Set up user registration form fields, user notification emails, and user account settings using Cloud AI (Gemini, OpenAI, Claude) or browser AI.', 'booking-package'),
+				'usersOnboardingBody'   => __('Set up user registration form fields and user notification emails using Cloud AI (Gemini, OpenAI, Claude) or browser AI.', 'booking-package'),
 				'userModalHelpBody'     => __('Review the active Users tab shown above. Use Cloud AI or browser AI when available, or copy the prompt and paste the JSON response. Review the preview, check the confirmation box and select Confirm & Apply to save.', 'booking-package'),
 				'userFormFieldsExample' => __('Add an optional company text field or update placeholder text for existing user fields.', 'booking-package'),
 				'userNotificationsExample' => __('Enable the user registration notification email and customize its subject and body.', 'booking-package'),
@@ -486,9 +548,6 @@ class booking_package_AiAgent {
 				'userFormFieldsHint'    => __('Supports: appending custom fields (mode: append), updating existing fields (mode: update), or replacing custom fields while keeping user_login/user_email/user_pass (mode: replace_custom).', 'booking-package'),
 				'userNotificationsHint' => __('Supports: enabling, disabling, or editing user registration, update, and deletion email templates by mailId.', 'booking-package'),
 				'userSettingsHint'      => __('Supports: enabling or disabling user account management flags (paid plan required). Omit unchanged settings to preserve current values.', 'booking-package'),
-				'userFormFieldsPrompt'  => __('Use mode "append" (add new custom fields), "update" (update existing fields by id; omit unchanged properties to preserve existing values), or "replace_custom" (replace custom fields while keeping system fields). Protected fields user_login, user_email, and user_pass cannot be deleted, disabled, made optional, renamed, or retyped. PASSWORD type is reserved for user_pass.', 'booking-package'),
-				'userNotificationsPrompt' => __('Update user notification templates by mailId ("user_email_registered", "user_email_updated", or "user_email_deleted"). Omit unchanged fields to preserve existing values.', 'booking-package'),
-				'userSettingsPrompt'    => __('Update user account settings using boolean flags (Paid plan only). Omit unchanged settings to preserve current values.', 'booking-package'),
 				'userSettingsPaidWarn'  => __('Paid Plan Required: Updating Users > Settings requires a paid plan subscription.', 'booking-package'),
 				'userFormFieldsDisabledWarn' => __('Custom user form fields are disabled in this configuration (only system fields user_login, user_email, and user_pass are permitted).', 'booking-package'),
 				'userFormFieldsUpdate'  => __('Update fields', 'booking-package'),
@@ -496,7 +555,6 @@ class booking_package_AiAgent {
 				'colNewValue'           => __('New Value', 'booking-package'),
 				'colCurrentValue'       => __('Current Value', 'booking-package'),
 				'loadingUsersState'     => __('Loading user settings...', 'booking-package'),
-				'calendarLabel'         => __('Target Calendar', 'booking-package'),
 				'loadingState'          => __('Loading calendar state...', 'booking-package'),
 				'sharedCalendarWarn'    => __('This calendar shares schedules from another calendar and cannot be edited directly.', 'booking-package'),
 				'freePlanWarn'          => __('Free Plan Notice: Multi-day bulk schedule generation requires a paid plan subscription. Single-day updates remain available.', 'booking-package'),
@@ -510,8 +568,6 @@ class booking_package_AiAgent {
 				'envStandardDesc'       => __('Step 1: Copy the prompt -> Step 2: Send it to your external AI -> Step 3: Paste the returned JSON below.', 'booking-package'),
 				'promptSectionTitle'    => __('1. Copy Prompt for AI Assistant', 'booking-package'),
 				'copyPrompt'            => __('Copy Prompt', 'booking-package'),
-				'copied'                => __('Copied!', 'booking-package'),
-				'copyFailed'            => __('Copy failed. Please select and copy manually.', 'booking-package'),
 				'jsonSectionTitle'      => __('2. Paste AI JSON Response', 'booking-package'),
 				'jsonPlaceholder'       => __('Paste the JSON response (Markdown code blocks such as ```json ... ``` and surrounding text are automatically cleaned)...', 'booking-package'),
 				'overwriteLabel'        => __('Overwrite existing unbooked slots at matching dates/times', 'booking-package'),
@@ -531,9 +587,7 @@ class booking_package_AiAgent {
 				'colCost'               => __('Cost', 'booking-package'),
 				'colNightlyRate'        => __('Nightly Rate', 'booking-package'),
 				'colDeadline'           => __('Deadline (min)', 'booking-package'),
-				'colStop'               => __('Stopped', 'booking-package'),
 				'colPaused'             => __('Paused', 'booking-package'),
-				'colPublishingDate'     => __('Publish At', 'booking-package'),
 				'colPublishAt'          => __('Publish At', 'booking-package'),
 				'colStatus'             => __('Action', 'booking-package'),
 				'statusNew'             => __('Create', 'booking-package'),
@@ -547,12 +601,119 @@ class booking_package_AiAgent {
 				'confirmCheckboxLabel'  => __('I have reviewed the preview above and confirm applying these changes.', 'booking-package'),
 				'applyButton'           => __('Confirm & Apply', 'booking-package'),
 				'applyingButton'        => __('Applying...', 'booking-package'),
-				'applySuccess'          => __('Bulk schedule update completed.', 'booking-package'),
+				'applySuccess'          => __('Bulk update completed.', 'booking-package'),
 				'parseErrorPrefix'      => __('Could not parse JSON:', 'booking-package'),
 				'noCalendarSelected'    => __('Please select a calendar first.', 'booking-package'),
 				'confirmRequired'       => __('Please check the confirmation box before applying.', 'booking-package'),
-				'noHolidays'            => __('None in next 30 days', 'booking-package'),
-				'noServices'            => __('None', 'booking-package'),
+				'fieldRefToggle'        => __('Show configurable fields & values', 'booking-package'),
+				'fieldRefCurrentLabel'  => __('Current settings', 'booking-package'),
+				'fieldRefMore'          => __('+{count} more', 'booking-package'),
+				'fieldRefEmpty'         => __('None configured yet', 'booking-package'),
+				'fieldRefOn'            => __('ON', 'booking-package'),
+				'fieldRefOff'           => __('OFF', 'booking-package'),
+				'fieldRefNoteLabel'     => __('Note', 'booking-package'),
+				'fieldRefDatesLabel'    => __('Target Dates', 'booking-package'),
+				'fieldRefSchedulesDatesPaid' => __('Date range (YYYY-MM-DD), weekdays (Sun-Sat), skip regular holidays', 'booking-package'),
+				'fieldRefSchedulesDatesFree' => __('Single date only (Free plan), skip regular holidays', 'booking-package'),
+				'fieldRefTimeIntervalLabel' => __('Time & Interval', 'booking-package'),
+				'fieldRefTimeIntervalVal' => __('Start time, end time, interval (min), break times', 'booking-package'),
+				'fieldRefSlotSettingsLabel' => __('Slot Settings', 'booking-package'),
+				'fieldRefSlotSettingsVal' => __('Title, capacity (0 = closed), booking deadline (min)', 'booking-package'),
+				'fieldRefRoomsRateLabel' => __('Rooms & Rate', 'booking-package'),
+				'fieldRefRoomsRateVal'  => __('Available rooms (0 = closed), nightly rate', 'booking-package'),
+				'fieldRefActionsPublishLabel' => __('Actions & Publish', 'booking-package'),
+				'fieldRefActionsPublishVal' => __('Create / update / pause / resume / delete unbooked slots, scheduled publish date & time', 'booking-package'),
+				'fieldRefSchedulesSummary' => __('Existing slots (30d): {slots} / Regular holidays: {holidays}', 'booking-package'),
+				'fieldRefSchedulesDaySummary' => __('Existing slots (30d): {slots} / Weekly templates: {templates} / Regular holidays: {holidays}', 'booking-package'),
+				'fieldRefSchedulesNote' => __('Booked slots cannot be deleted.', 'booking-package'),
+				'fieldRefWeeklyTemplatesLabel' => __('Weekly Templates', 'booking-package'),
+				'fieldRefWeeklyTemplatesVal' => __('Weekdays (Sun-Sat), times or time window with break times, title, capacity, booking deadline (min), pause, delete', 'booking-package'),
+				'fieldRefWeeklyTemplatesNote' => __('Updating weekly schedule templates does not automatically modify existing date-specific schedules.', 'booking-package'),
+				'colWeekday'            => __('Weekday', 'booking-package'),
+				'colDateWeekday'        => __('Date / Weekday', 'booking-package'),
+				'weekdaySun'            => __('Sun', 'booking-package'),
+				'weekdayMon'            => __('Mon', 'booking-package'),
+				'weekdayTue'            => __('Tue', 'booking-package'),
+				'weekdayWed'            => __('Wed', 'booking-package'),
+				'weekdayThu'            => __('Thu', 'booking-package'),
+				'weekdayFri'            => __('Fri', 'booking-package'),
+				'weekdaySat'            => __('Sat', 'booking-package'),
+				'weeklyTemplateDraftOne' => __('The draft includes one weekly template slot ({weekdays} {times}).', 'booking-package'),
+				'weeklyTemplateDraftMany' => __('The draft includes {count} weekly template slots ({weekdays}, {times}).', 'booking-package'),
+				'fieldRefHolidayActionLabel' => __('Action', 'booking-package'),
+				'fieldRefHolidayActionVal' => __('Add or remove regular holidays', 'booking-package'),
+				'fieldRefHolidayDatesVal' => __('Specific dates or date range (up to 366 days) with weekdays (Sun-Sat)', 'booking-package'),
+				'fieldRefModeLabel'     => __('Update Mode', 'booking-package'),
+				'fieldRefFormModeVal'   => __('Add new custom fields / Replace all custom fields', 'booking-package'),
+				'fieldRefUserFormModeVal' => __('Add new custom fields / Update existing fields / Replace all custom fields', 'booking-package'),
+				'fieldRefFieldSettingsLabel' => __('Field Settings', 'booking-package'),
+				'fieldRefFieldSettingsVal' => __('Label, field type (Text / Select / Checkbox / Radio / Textarea), options list', 'booking-package'),
+				'fieldRefVisibilityLabel' => __('Visibility & Rules', 'booking-package'),
+				'fieldRefFormVisibilityVal' => __('Active (On / Off), required (Yes / No / Front-end only), display target (All / Customers / Users), save user input', 'booking-package'),
+				'fieldRefUserFormVisibilityVal' => __('Active (On / Off), required (Yes / No), placeholder, description, link URL', 'booking-package'),
+				'fieldRefExtraAttrLabel' => __('Extra Attributes', 'booking-package'),
+				'fieldRefExtraAttrVal'  => __('Placeholder, description, link URL, special roles (Name / Email / SMS / Location / Terms)', 'booking-package'),
+				'fieldRefFieldGroupLabel' => __('Field Group', 'booking-package'),
+				'fieldRefFieldGroupVal' => __('Optional group assignment', 'booking-package'),
+				'fieldRefFormNote'      => __('System fields are preserved and cannot be deleted.', 'booking-package'),
+				'fieldRefUserFormNote'  => __('System fields (username, email, password) cannot be deleted or disabled.', 'booking-package'),
+				'fieldRefBasicLabel'    => __('Basic Settings', 'booking-package'),
+				'fieldRefServicesBasicVal' => __('Name, description, active (On / Off), display target (All / Customers / Users), base price, duration (min)', 'booking-package'),
+				'fieldRefPaidOptionsLabel' => __('Paid Plan Options', 'booking-package'),
+				'fieldRefServicesPaidVal' => __('Expiration period, price tiers (Price 2-6), available hours by weekday, allow multiple options, nested service options (name, extra minutes, price)', 'booking-package'),
+				'fieldRefAvailabilityRuleLabel' => __('Availability Rules', 'booking-package'),
+				'fieldRefAvailabilityRuleVal' => __('Always available / Stop when booked / Stop when unbooked / Booking limit (per day, time slot, or start time)', 'booking-package'),
+				'fieldRefGuestsBasicVal' => __('Name, description, active (On / Off), required (Yes / No)', 'booking-package'),
+				'fieldRefGuestTypeLabel' => __('Guest Type', 'booking-package'),
+				'fieldRefGuestTypeVal'  => __('Adult / Child', 'booking-package'),
+				'fieldRefOptionPricingLabel' => __('Choices & Pricing', 'booking-package'),
+				'fieldRefGuestsHotelDowPaidVal' => __('Count, label, daily rates (Mon-Sun, day before holiday, holiday)', 'booking-package'),
+				'fieldRefGuestsHotelDowFreeVal' => __('Count, label, daily rates (Mon-Sun)', 'booking-package'),
+				'fieldRefGuestsHotelFlatVal' => __('Count, label, extra charge', 'booking-package'),
+				'fieldRefGuestsDayCapPaidVal' => __('Count toward capacity (Yes / No), choices (count, label, extra charge)', 'booking-package'),
+				'fieldRefGuestsDayCapFreeVal' => __('Count toward capacity (Yes / No), choices (count, label; extra charge is 0 on Free plan)', 'booking-package'),
+				'fieldRefPriceAdjustLabel' => __('Price Adjustments', 'booking-package'),
+				'fieldRefPriceAdjustVal' => __('Price tier (Base / Price 2-6), multiply service price, multiply extra charge', 'booking-package'),
+				'fieldRefCouponsBasicVal' => __('Coupon code, name, description, active (On / Off)', 'booking-package'),
+				'fieldRefTargetLimitLabel' => __('Target & Limit', 'booking-package'),
+				'fieldRefTargetLimitVal' => __('Target (Customers / Users), usage limit (Unlimited / Once per user)', 'booking-package'),
+				'fieldRefDiscountLabel' => __('Discount', 'booking-package'),
+				'fieldRefDiscountVal'   => __('Discount type (Fixed amount / Percentage), discount value (0-100% for percentage)', 'booking-package'),
+				'fieldRefExpirationLabel' => __('Expiration Period', 'booking-package'),
+				'fieldRefExpirationVal' => __('Enable expiration (On / Off), start date, end date', 'booking-package'),
+				'fieldRefHotelOptPricingLabel' => __('Pricing Rules', 'booking-package'),
+				'fieldRefHotelOptPricingVal' => __('Pricing basis (Per day / Per booking), calculation basis (Per guest / Per room)', 'booking-package'),
+				'fieldRefHotelOptChoicesLabel' => __('Option Choices', 'booking-package'),
+				'fieldRefHotelOptChoicesVal' => __('Label, adult price, child price, room price', 'booking-package'),
+				'fieldRefTaxesBasicVal' => __('Name, active (On / Off), category (Tax / Surcharge)', 'booking-package'),
+				'fieldRefCalculationLabel' => __('Calculation', 'booking-package'),
+				'fieldRefTaxesCalcVal'  => __('Tax mode (Exclusive / Inclusive; Surcharge is always Inclusive), calculation method (Fixed amount / Percentage), value', 'booking-package'),
+				'fieldRefHotelScopeLabel' => __('Hotel Scope', 'booking-package'),
+				'fieldRefHotelScopeVal' => __('Calculation basis (Per room / Per guest), pricing basis (Per day / Per booking / Per booking per guest)', 'booking-package'),
+				'fieldRefTargetEmailsLabel' => __('Target Emails', 'booking-package'),
+				'fieldRefNotifEmailsPaidVal' => __('New booking, approved, pending, updated, reminder, cancellation, deleted', 'booking-package'),
+				'fieldRefNotifEmailsFreeVal' => __('New booking, approved, pending, updated, cancellation, deleted', 'booking-package'),
+				'fieldRefUserNotifEmailsVal' => __('User registration, profile updated, account deleted', 'booking-package'),
+				'fieldRefDeliveryLabel' => __('Delivery Settings', 'booking-package'),
+				'fieldRefNotifDeliveryVal' => __('Enable email (On / Off), format (HTML / Plain text), notify administrator, attach iCalendar (not available for cancellation/deleted)', 'booking-package'),
+				'fieldRefUserNotifDeliveryVal' => __('Enable email (On / Off), notify administrator, format (HTML / Plain text)', 'booking-package'),
+				'fieldRefSmsLabel'      => __('SMS Notification', 'booking-package'),
+				'fieldRefSmsVal'        => __('Enable SMS (On / Off)', 'booking-package'),
+				'fieldRefMessageContentLabel' => __('Message Content', 'booking-package'),
+				'fieldRefNotifContentVal' => __('User subject & body, admin subject & body, iCalendar subject, location & body', 'booking-package'),
+				'fieldRefUserNotifContentVal' => __('User subject & body, admin subject & body', 'booking-package'),
+				'fieldRefNotifNote'     => __('Updating an email body replaces the entire existing message. Omit body to keep current text.', 'booking-package'),
+				'fieldRefUserNotifDisabledNote' => __('User notifications are disabled in this configuration.', 'booking-package'),
+				'fieldRefMailNew'       => __('New Booking', 'booking-package'),
+				'fieldRefMailApproved'  => __('Approved', 'booking-package'),
+				'fieldRefMailPending'   => __('Pending', 'booking-package'),
+				'fieldRefMailUpdated'   => __('Updated', 'booking-package'),
+				'fieldRefMailReminder'  => __('Reminder', 'booking-package'),
+				'fieldRefMailCancelled' => __('Cancellation', 'booking-package'),
+				'fieldRefMailDeleted'   => __('Deleted', 'booking-package'),
+				'fieldRefMailUserRegistered' => __('Registration', 'booking-package'),
+				'fieldRefMailUserUpdated' => __('Profile Updated', 'booking-package'),
+				'fieldRefMailUserDeleted' => __('Account Deleted', 'booking-package'),
 			),
 		);
 
@@ -584,6 +745,80 @@ class booking_package_AiAgent {
 			'<link rel="alternate" type="application/json" title="%s" href="%s" />' . "\n",
 			esc_attr('Booking Package AI Agent API'),
 			esc_url(rest_url('booking-package/v1/agent/openapi.json'))
+		);
+	}
+
+	/**
+	 * Sanitize a Chrome Origin Trial token (supports pasting either a raw Base64 token or a full <meta> tag).
+	 *
+	 * @param mixed $rawValue Raw user input.
+	 * @return string Sanitized Origin Trial token, or empty string if invalid.
+	 */
+	public static function sanitizeOriginTrialToken($rawValue) {
+		if (!is_string($rawValue)) {
+			return '';
+		}
+		$value = trim($rawValue);
+		if ($value === '') {
+			return '';
+		}
+		if (stripos($value, '<meta') !== false) {
+			if (preg_match('/\bcontent\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $value, $matches) === 1) {
+				$value = (isset($matches[1]) && $matches[1] !== '') ? $matches[1] : (isset($matches[2]) ? $matches[2] : '');
+			} else {
+				return '';
+			}
+		}
+		$value = preg_replace('/[\r\n\t\s]+/', '', $value);
+		if (!is_string($value) || $value === '') {
+			return '';
+		}
+		if (preg_match('/^[A-Za-z0-9+\/=_-]+$/', $value) !== 1) {
+			return '';
+		}
+		if (strlen($value) > 2048) {
+			$value = substr($value, 0, 2048);
+		}
+		return $value;
+	}
+
+	/**
+	 * Output the Chrome Origin Trial <meta http-equiv="origin-trial"> tag for WebMCP
+	 * on enabled front-end pages and Booking Package admin screens.
+	 *
+	 * @return void
+	 */
+	public function outputWebMcpOriginTrialMetaTag() {
+		$settings = $this->getSettings();
+		$token = isset($settings['ai_agent_webmcp_origin_trial_token'])
+			? self::sanitizeOriginTrialToken($settings['ai_agent_webmcp_origin_trial_token'])
+			: '';
+		if ($token === '') {
+			return;
+		}
+
+		if (is_admin()) {
+			if (!self::isAdminKillSwitchEnabled() || $settings['ai_agent_admin_assistant_enabled'] !== 1) {
+				return;
+			}
+			$page = isset($_GET['page']) && is_string($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : '';
+			if ($page === '' || (strpos($page, 'booking-package') !== 0 && strpos($page, $this->pluginName) !== 0)) {
+				return;
+			}
+		} else {
+			if (
+				!self::isKillSwitchEnabled()
+				|| $settings['ai_agent_enabled'] !== 1
+				|| $settings['ai_agent_webmcp_enabled'] !== 1
+				|| $settings['ai_agent_public_read'] !== 1
+			) {
+				return;
+			}
+		}
+
+		printf(
+			'<meta http-equiv="origin-trial" content="%s" />' . "\n",
+			esc_attr($token)
 		);
 	}
 
@@ -663,6 +898,10 @@ class booking_package_AiAgent {
 	 * @return array<string, int>
 	 */
 	public function getSettings() {
+		$settingsWrite = get_option($this->prefix . 'ai_agent_admin_settings_write', null);
+		if ($settingsWrite === null) {
+			$settingsWrite = get_option($this->prefix . 'ai_agent_admin_schedule_write', 0);
+		}
 		$retention = intval(get_option($this->prefix . 'ai_agent_log_retention_days', 90));
 		if (!in_array($retention, self::$allowedRetentionDays, true)) {
 			$retention = 90;
@@ -676,12 +915,13 @@ class booking_package_AiAgent {
 			'ai_agent_public_booking'              => intval(get_option($this->prefix . 'ai_agent_public_booking', 0)) === 1 ? 1 : 0,
 			'ai_agent_member_self_service'         => intval(get_option($this->prefix . 'ai_agent_member_self_service', 0)) === 1 ? 1 : 0,
 			'ai_agent_admin_booking_write'         => intval(get_option($this->prefix . 'ai_agent_admin_booking_write', 0)) === 1 ? 1 : 0,
-			'ai_agent_admin_schedule_write'        => intval(get_option($this->prefix . 'ai_agent_admin_schedule_write', 0)) === 1 ? 1 : 0,
+			'ai_agent_admin_settings_write'        => intval($settingsWrite) === 1 ? 1 : 0,
 			'ai_agent_log_retention_days'        => $retention,
 			'ai_agent_anonymize_ip'              => intval(get_option($this->prefix . 'ai_agent_anonymize_ip', 1)) === 1 ? 1 : 0,
 			'ai_agent_log_readonly'              => intval(get_option($this->prefix . 'ai_agent_log_readonly', 0)) === 1 ? 1 : 0,
 			'ai_agent_accept_agent_payment_tokens' => intval(get_option($this->prefix . 'ai_agent_accept_agent_payment_tokens', 0)) === 1 ? 1 : 0,
 			'ai_agent_webmcp_enabled'            => intval(get_option($this->prefix . 'ai_agent_webmcp_enabled', 0)) === 1 ? 1 : 0,
+			'ai_agent_webmcp_origin_trial_token' => self::sanitizeOriginTrialToken((string) get_option($this->prefix . 'ai_agent_webmcp_origin_trial_token', '')),
 			'ai_agent_admin_assistant_enabled'   => intval(get_option($this->prefix . 'ai_agent_admin_assistant_enabled', 1)) === 1 ? 1 : 0,
 		);
 	}
@@ -1139,8 +1379,8 @@ class booking_package_AiAgent {
 	/**
 	 * Record an AI Agent audit log entry respecting read-only logging rules and PII redaction.
 	 *
-	 * Write operations (finalize-booking) and error/rejection outcomes are always logged.
-	 * Read-only operations (list-calendars, get-calendar-context, get-availability, prepare-booking)
+	 * Write operations and error/rejection outcomes are always logged.
+	 * Read-only operations, including calendar and user state requests,
 	 * are logged on success only when ai_agent_log_readonly === 1.
 	 *
 	 * @param array<string, mixed> $entry Audit metadata.
@@ -1156,11 +1396,25 @@ class booking_package_AiAgent {
 		$resultStatus = isset($entry['result_status']) ? (string) $entry['result_status'] : 'success';
 		$writeAbilities = array(
 			'booking-package/finalize-booking',
+			'booking-package/guest-cancel-booking',
 			'booking-package/member-cancel-booking',
 			'booking-package/admin-update-booking-status',
 			'booking-package/admin-cancel-booking',
+			'booking-package/admin-reschedule-booking',
 			'booking-package/admin-upsert-schedule',
 			'booking-package/admin-delete-schedule',
+			'booking-package/admin-bulk-upsert-schedules',
+			'booking-package/admin-manage-regular-holidays',
+			'booking-package/admin-bulk-upsert-services',
+			'booking-package/admin-bulk-add-form-fields',
+			'booking-package/admin-bulk-upsert-guests',
+			'booking-package/admin-bulk-upsert-coupons',
+			'booking-package/admin-bulk-upsert-hotel-options',
+			'booking-package/admin-bulk-upsert-taxes',
+			'booking-package/admin-bulk-update-notifications',
+			'booking-package/admin-bulk-update-user-form-fields',
+			'booking-package/admin-bulk-update-user-notifications',
+			'booking-package/admin-update-user-settings',
 		);
 		$isWriteOperation = in_array($ability, $writeAbilities, true);
 		$isErrorOrRejection = ($resultStatus !== 'success' && $resultStatus !== 'replayed');
@@ -1562,6 +1816,7 @@ class booking_package_AiAgent {
 	 * @return array<string, mixed>|WP_Error
 	 */
 	public function getCalendarContext($calendarKey, $context = 'public') {
+		$this->ensureAdminAssistantClassLoaded();
 		$schedule = $this->createSchedule();
 		$resolved = $this->resolveAuthorizedCalendar($calendarKey, $context, $schedule);
 		if (is_wp_error($resolved)) {
@@ -1773,10 +2028,13 @@ class booking_package_AiAgent {
 		$groupFieldEnabled = booking_package_AiAgentAdmin::isPluginFeatureFlagEnabled('groupOfInputField');
 		$rawForm = $setting->getForm($keyInt);
 		$formFields = array();
-		foreach ((array) $rawForm as $field) {
+		foreach ((array) $rawForm as $idx => $field) {
 			if (!is_array($field) || !isset($field['active']) || $field['active'] !== 'true') {
 				continue;
 			}
+			$field = $setting->getTranslateFormField($field, $keyInt, get_locale(), 'form_field');
+			$fieldId = isset($field['id']) && $field['id'] !== '' ? (string) $field['id'] : ('form' . $idx);
+			$requiredFlag = isset($field['required']) ? (string) $field['required'] : 'false';
 			$optionsList = array();
 			if (isset($field['options']) && is_array($field['options'])) {
 				foreach ($field['options'] as $optVal) {
@@ -1787,21 +2045,22 @@ class booking_package_AiAgent {
 				}
 			}
 			$fieldOut = array(
-				'id'            => isset($field['id']) ? (string) $field['id'] : '',
-				'name'          => isset($field['name']) ? (string) $field['name'] : '',
-				'url'           => isset($field['uri']) ? (string) $field['uri'] : '',
-				'placeholder'   => isset($field['placeholder']) ? (string) $field['placeholder'] : '',
-				'description'   => isset($field['description']) ? (string) $field['description'] : '',
-				'required'      => booking_package_AiAgentAdmin::formatFormRequired($field['required'] ?? 'false'),
-				'isName'        => isset($field['isName']) && $field['isName'] === 'true',
-				'isEmail'       => isset($field['isEmail']) && $field['isEmail'] === 'true',
-				'isSms'         => isset($field['isSMS']) && $field['isSMS'] === 'true',
-				'isLocation'    => isset($field['isAddress']) && $field['isAddress'] === 'true',
-				'isTerms'       => isset($field['isTerms']) && $field['isTerms'] === 'true',
-				'saveUserInput' => isset($field['isAutocomplete']) ? ($field['isAutocomplete'] === 'true') : true,
-				'target'        => booking_package_AiAgentAdmin::formatFormTarget($field['targetCustomers'] ?? 'customersAndUsers'),
-				'type'          => isset($field['type']) ? (string) $field['type'] : 'TEXT',
-				'options'       => $optionsList,
+				'id'                => $fieldId,
+				'name'              => isset($field['name']) ? (string) $field['name'] : $fieldId,
+				'url'               => isset($field['uri']) ? (string) $field['uri'] : '',
+				'placeholder'       => isset($field['placeholder']) ? (string) $field['placeholder'] : '',
+				'description'       => isset($field['description']) ? (string) $field['description'] : '',
+				'required'          => booking_package_AiAgentAdmin::formatFormRequired($requiredFlag),
+				'requiredForPublic' => ($requiredFlag === 'true' || $requiredFlag === 'true_frontEnd'),
+				'isName'            => isset($field['isName']) && $field['isName'] === 'true',
+				'isEmail'           => isset($field['isEmail']) && $field['isEmail'] === 'true',
+				'isSms'             => isset($field['isSMS']) && $field['isSMS'] === 'true',
+				'isLocation'        => isset($field['isAddress']) && $field['isAddress'] === 'true',
+				'isTerms'           => isset($field['isTerms']) && $field['isTerms'] === 'true',
+				'saveUserInput'     => isset($field['isAutocomplete']) ? ($field['isAutocomplete'] === 'true') : true,
+				'target'            => booking_package_AiAgentAdmin::formatFormTarget($field['targetCustomers'] ?? 'customersAndUsers'),
+				'type'              => isset($field['type']) ? strtoupper((string) $field['type']) : 'TEXT',
+				'options'           => $optionsList,
 			);
 			if ($groupFieldEnabled) {
 				$fieldOut['groupId'] = isset($field['groupId']) ? (string) $field['groupId'] : '';
@@ -1851,6 +2110,7 @@ class booking_package_AiAgent {
 	 * @return array<string, mixed>|WP_Error
 	 */
 	public function getAvailability($calendarKey, $startDate, $endDate, $onlyAvailable = true, $context = 'public') {
+		$this->ensureAdminAssistantClassLoaded();
 		$context = $this->normalizeContext($context);
 		$onlyAvailable = (bool) $onlyAvailable;
 		$schedule = $this->createSchedule();
@@ -2050,6 +2310,416 @@ class booking_package_AiAgent {
 	}
 
 	/**
+	 * Parse strict 24-hour HH:MM time string into minutes from midnight.
+	 *
+	 * @param mixed $timeStr Raw time string.
+	 * @return int|false
+	 */
+	private function parseStrictTimeHm($timeStr) {
+		if (!is_string($timeStr) || preg_match('/^([01]\d|2[0-3]):([0-5]\d)$/', trim($timeStr), $m) !== 1) {
+			return false;
+		}
+		return (intval($m[1]) * 60) + intval($m[2]);
+	}
+
+	/**
+	 * Phase 4 Step 1: Smart availability search across Day time slots or Hotel consecutive-night windows.
+	 *
+	 * @param array<string, mixed> $input   Search filters and calendarKey.
+	 * @param string               $context 'public' or 'admin'.
+	 * @return array<string, mixed>|WP_Error
+	 */
+	public function findAvailableSlots($input, $context = 'public') {
+		$input = is_array($input) ? $input : array();
+		$context = $this->normalizeContext($context);
+		$calendarKey = isset($input['calendarKey']) ? $input['calendarKey'] : 0;
+
+		$schedule = $this->createSchedule();
+		$resolved = $this->resolveAuthorizedCalendar($calendarKey, $context, $schedule);
+		if (is_wp_error($resolved)) {
+			return $resolved;
+		}
+
+		$account = $resolved['account'];
+		$keyInt = intval($account['key']);
+		$type = (isset($account['type']) && is_string($account['type']) && $account['type'] !== '') ? $account['type'] : 'day';
+		$tzName = (isset($account['timezone']) && is_string($account['timezone']) && $account['timezone'] !== '' && $account['timezone'] !== 'none')
+			? $account['timezone']
+			: 'UTC';
+		$tz = $this->createDateTimeZone($tzName);
+
+		$applicantCount = 1;
+		if (array_key_exists('applicantCount', $input) && $input['applicantCount'] !== null && $input['applicantCount'] !== '') {
+			if (is_bool($input['applicantCount']) || filter_var($input['applicantCount'], FILTER_VALIDATE_INT) === false || intval($input['applicantCount']) < 1) {
+				return $this->makeError(
+					'INVALID_APPLICANT_COUNT',
+					'applicantCount must be a positive integer.',
+					400,
+					'applicantCount',
+					'Provide applicantCount as an integer >= 1.'
+				);
+			}
+			$applicantCount = intval($input['applicantCount']);
+		}
+
+		$nights = ($type === 'hotel') ? 1 : null;
+		if (array_key_exists('nights', $input) && $input['nights'] !== null && $input['nights'] !== '') {
+			if (is_bool($input['nights']) || filter_var($input['nights'], FILTER_VALIDATE_INT) === false || intval($input['nights']) < 1) {
+				return $this->makeError(
+					'INVALID_STAY_LENGTH',
+					'nights must be a positive integer.',
+					400,
+					'nights',
+					'Provide nights as an integer >= 1.'
+				);
+			}
+			$nights = intval($input['nights']);
+		}
+
+		$limit = 10;
+		if (array_key_exists('limit', $input) && $input['limit'] !== null && $input['limit'] !== '') {
+			if (is_bool($input['limit']) || filter_var($input['limit'], FILTER_VALIDATE_INT) === false) {
+				return $this->makeError(
+					'INVALID_LIMIT',
+					'limit must be an integer between 1 and 50.',
+					400,
+					'limit',
+					'Provide limit between 1 and 50.'
+				);
+			}
+			$limitVal = intval($input['limit']);
+			if ($limitVal < 1 || $limitVal > 50) {
+				return $this->makeError(
+					'INVALID_LIMIT',
+					'limit must be an integer between 1 and 50.',
+					400,
+					'limit',
+					'Provide limit between 1 and 50.'
+				);
+			}
+			$limit = $limitVal;
+		}
+
+		$weekdaysFilter = null;
+		if (array_key_exists('weekdays', $input) && $input['weekdays'] !== null && $input['weekdays'] !== '') {
+			$rawWeekdays = $input['weekdays'];
+			if (is_string($rawWeekdays)) {
+				$rawWeekdays = array_values(array_filter(array_map('trim', explode(',', $rawWeekdays)), static function ($v) {
+					return $v !== '';
+				}));
+			}
+			if (!is_array($rawWeekdays)) {
+				return $this->makeError(
+					'INVALID_WEEKDAYS',
+					'weekdays must be an array of integers from 0 (Sunday) to 6 (Saturday).',
+					400,
+					'weekdays',
+					'Provide weekdays such as [1, 3, 5].'
+				);
+			}
+			$weekdaysFilter = array();
+			foreach ($rawWeekdays as $wd) {
+				if (is_bool($wd) || filter_var($wd, FILTER_VALIDATE_INT) === false) {
+					return $this->makeError(
+						'INVALID_WEEKDAYS',
+						'Each weekday must be an integer from 0 (Sunday) to 6 (Saturday).',
+						400,
+						'weekdays',
+						'Provide weekdays as integers 0..6.'
+					);
+				}
+				$wdInt = intval($wd);
+				if ($wdInt < 0 || $wdInt > 6) {
+					return $this->makeError(
+						'INVALID_WEEKDAYS',
+						'Each weekday must be an integer from 0 (Sunday) to 6 (Saturday).',
+						400,
+						'weekdays',
+						'Use 0=Sunday through 6=Saturday.'
+					);
+				}
+				$weekdaysFilter[$wdInt] = true;
+			}
+			if (empty($weekdaysFilter)) {
+				$weekdaysFilter = null;
+			}
+		}
+
+		$timeFromMins = null;
+		if (array_key_exists('timeFrom', $input) && $input['timeFrom'] !== null && $input['timeFrom'] !== '') {
+			$parsedFrom = $this->parseStrictTimeHm($input['timeFrom']);
+			if ($parsedFrom === false) {
+				return $this->makeError(
+					'INVALID_TIME_FORMAT',
+					'timeFrom must be in 24-hour HH:MM format.',
+					400,
+					'timeFrom',
+					'Provide timeFrom in 24-hour HH:MM format, e.g. 09:00.'
+				);
+			}
+			$timeFromMins = $parsedFrom;
+		}
+
+		$timeToMins = null;
+		if (array_key_exists('timeTo', $input) && $input['timeTo'] !== null && $input['timeTo'] !== '') {
+			$parsedTo = $this->parseStrictTimeHm($input['timeTo']);
+			if ($parsedTo === false) {
+				return $this->makeError(
+					'INVALID_TIME_FORMAT',
+					'timeTo must be in 24-hour HH:MM format.',
+					400,
+					'timeTo',
+					'Provide timeTo in 24-hour HH:MM format, e.g. 17:00.'
+				);
+			}
+			$timeToMins = $parsedTo;
+		}
+
+		if ($timeFromMins !== null && $timeToMins !== null && $timeFromMins > $timeToMins) {
+			return $this->makeError(
+				'INVALID_TIME_RANGE',
+				'timeTo must be on or after timeFrom.',
+				400,
+				'timeTo',
+				'Set timeTo greater than or equal to timeFrom.'
+			);
+		}
+
+		if (array_key_exists('serviceKeys', $input) && $input['serviceKeys'] !== null && $input['serviceKeys'] !== '') {
+			$rawServiceKeys = $input['serviceKeys'];
+			if (is_string($rawServiceKeys)) {
+				$rawServiceKeys = array_values(array_filter(array_map('trim', explode(',', $rawServiceKeys)), static function ($v) {
+					return $v !== '';
+				}));
+			}
+			if (!is_array($rawServiceKeys)) {
+				return $this->makeError(
+					'INVALID_SERVICE_SELECTION',
+					'serviceKeys must be an array of positive integer serviceKey values.',
+					400,
+					'serviceKeys',
+					'Call get-calendar-context to inspect active serviceKeys for this calendar.'
+				);
+			}
+			if (!empty($rawServiceKeys)) {
+				if ($type === 'hotel') {
+					return $this->makeError(
+						'INVALID_SERVICE_SELECTION',
+						'serviceKeys are only supported on Day calendars.',
+						400,
+						'serviceKeys',
+						'Omit serviceKeys when searching Hotel calendars.'
+					);
+				}
+				$activeCourses = $this->createSetting()->getCourseList($keyInt);
+				$activeServiceMap = array();
+				foreach ((array) $activeCourses as $course) {
+					if (is_array($course) && isset($course['active']) && $course['active'] === 'true' && isset($course['key'])) {
+						$activeServiceMap[intval($course['key'])] = true;
+					}
+				}
+				foreach ($rawServiceKeys as $sk) {
+					if (is_bool($sk) || filter_var($sk, FILTER_VALIDATE_INT) === false || intval($sk) <= 0) {
+						return $this->makeError(
+							'INVALID_SERVICE_SELECTION',
+							'Each entry in serviceKeys must be a positive integer.',
+							400,
+							'serviceKeys',
+							'Call get-calendar-context to obtain valid serviceKeys.'
+						);
+					}
+					$skInt = intval($sk);
+					if (!isset($activeServiceMap[$skInt])) {
+						return $this->makeError(
+							'INVALID_SERVICE_SELECTION',
+							sprintf('Service %d does not exist or is not active on this calendar.', $skInt),
+							400,
+							'serviceKeys',
+							'Call get-calendar-context to inspect active services for this calendar.'
+						);
+					}
+				}
+			}
+		}
+
+		$startDateStr = (isset($input['startDate']) && is_string($input['startDate']) && trim($input['startDate']) !== '')
+			? trim($input['startDate'])
+			: (new DateTimeImmutable('now', $tz))->format('Y-m-d');
+		$startDt = $this->parseStrictDate($startDateStr, $tz);
+		if ($startDt === false) {
+			return $this->makeError(
+				'INVALID_DATE_FORMAT',
+				'startDate must be a valid calendar date in YYYY-MM-DD format.',
+				400,
+				'startDate',
+				'Provide startDate in YYYY-MM-DD format, e.g. 2026-12-15.'
+			);
+		}
+
+		$endDateStr = (isset($input['endDate']) && is_string($input['endDate']) && trim($input['endDate']) !== '')
+			? trim($input['endDate'])
+			: '';
+		if ($endDateStr === '') {
+			$defaultSpan = ($type === 'hotel' && $nights !== null && $nights > 6) ? min(61, $nights) : 6;
+			$endDateStr = $startDt->modify('+' . $defaultSpan . ' days')->format('Y-m-d');
+		}
+
+		$availability = $this->getAvailability($keyInt, $startDateStr, $endDateStr, true, $context);
+		if (is_wp_error($availability)) {
+			return $availability;
+		}
+
+		$currencyUpper = isset($availability['currency']) ? (string) $availability['currency'] : $this->getSiteCurrencyUpper();
+		$currencyLower = strtolower($currencyUpper);
+		$daysList = isset($availability['days']) && is_array($availability['days']) ? $availability['days'] : array();
+		$matched = array();
+
+		if ($type === 'hotel') {
+			$stayNights = ($nights !== null && $nights > 0) ? $nights : 1;
+			$daysByDate = array();
+			foreach ($daysList as $dayItem) {
+				if (is_array($dayItem) && !empty($dayItem['date'])) {
+					$daysByDate[(string) $dayItem['date']] = $dayItem;
+				}
+			}
+
+			foreach ($daysList as $dayItem) {
+				if (!is_array($dayItem) || empty($dayItem['date']) || empty($dayItem['bookable'])) {
+					continue;
+				}
+				$checkInDate = (string) $dayItem['date'];
+				$checkInDt = $this->parseStrictDate($checkInDate, $tz);
+				if ($checkInDt === false) {
+					continue;
+				}
+				$checkInWeekday = intval($checkInDt->format('w'));
+				if ($weekdaysFilter !== null && !isset($weekdaysFilter[$checkInWeekday])) {
+					continue;
+				}
+
+				$allNightsAvailable = true;
+				$minRemaining = null;
+				$totalBaseCostMinor = 0;
+				$checkInScheduleKey = 0;
+
+				for ($n = 0; $n < $stayNights; $n++) {
+					$nightDate = $checkInDt->modify('+' . $n . ' days')->format('Y-m-d');
+					if (!isset($daysByDate[$nightDate]) || empty($daysByDate[$nightDate]['bookable']) || empty($daysByDate[$nightDate]['slots'][0])) {
+						$allNightsAvailable = false;
+						break;
+					}
+					$nightSlot = $daysByDate[$nightDate]['slots'][0];
+					$rem = isset($nightSlot['remainder']) ? intval($nightSlot['remainder']) : 0;
+					if ($rem < $applicantCount) {
+						$allNightsAvailable = false;
+						break;
+					}
+					if ($n === 0) {
+						$checkInScheduleKey = isset($nightSlot['scheduleKey']) ? intval($nightSlot['scheduleKey']) : 0;
+					}
+					if ($minRemaining === null || $rem < $minRemaining) {
+						$minRemaining = $rem;
+					}
+					$totalBaseCostMinor += isset($nightSlot['baseCostMinor']) ? intval($nightSlot['baseCostMinor']) : 0;
+				}
+
+				if (!$allNightsAvailable || $minRemaining === null) {
+					continue;
+				}
+
+				$checkOutDate = $checkInDt->modify('+' . $stayNights . ' days')->format('Y-m-d');
+				$matched[] = array(
+					'scheduleKey'            => $checkInScheduleKey,
+					'checkInDate'            => $checkInDate,
+					'checkOutDate'           => $checkOutDate,
+					'nights'                 => $stayNights,
+					'checkInWeekday'         => $checkInWeekday,
+					'minRemainingRooms'      => $minRemaining,
+					'remainingCapacity'      => $minRemaining,
+					'totalBaseCostMinor'     => $totalBaseCostMinor,
+					'totalBaseCostFormatted' => html_entity_decode(strip_tags((string) $schedule->formatCost($totalBaseCostMinor, $currencyLower)), ENT_QUOTES, 'UTF-8'),
+				);
+			}
+		} else {
+			foreach ($daysList as $dayItem) {
+				if (!is_array($dayItem) || empty($dayItem['date']) || empty($dayItem['bookable']) || empty($dayItem['slots'])) {
+					continue;
+				}
+				$dateIso = (string) $dayItem['date'];
+				$dayDt = $this->parseStrictDate($dateIso, $tz);
+				if ($dayDt === false) {
+					continue;
+				}
+				$weekdayInt = intval($dayDt->format('w'));
+				if ($weekdaysFilter !== null && !isset($weekdaysFilter[$weekdayInt])) {
+					continue;
+				}
+
+				foreach ($dayItem['slots'] as $slot) {
+					if (!is_array($slot) || empty($slot['bookable'])) {
+						continue;
+					}
+					$rem = isset($slot['remainder']) ? intval($slot['remainder']) : 0;
+					if ($rem < $applicantCount) {
+						continue;
+					}
+					$startUnix = isset($slot['startUnix']) ? intval($slot['startUnix']) : 0;
+					$slotTimeHm = (new DateTimeImmutable('@' . $startUnix))->setTimezone($tz)->format('H:i');
+					$slotMins = $this->parseStrictTimeHm($slotTimeHm);
+					if ($slotMins === false) {
+						continue;
+					}
+					if ($timeFromMins !== null && $slotMins < $timeFromMins) {
+						continue;
+					}
+					if ($timeToMins !== null && $slotMins > $timeToMins) {
+						continue;
+					}
+
+					$matched[] = array(
+						'scheduleKey'       => isset($slot['scheduleKey']) ? intval($slot['scheduleKey']) : 0,
+						'date'              => $dateIso,
+						'weekday'           => $weekdayInt,
+						'time'              => $slotTimeHm,
+						'startIso'          => isset($slot['startIso']) ? (string) $slot['startIso'] : '',
+						'startUnix'         => $startUnix,
+						'deadlineIso'       => isset($slot['deadlineIso']) ? (string) $slot['deadlineIso'] : '',
+						'title'             => isset($slot['title']) ? (string) $slot['title'] : '',
+						'capacity'          => isset($slot['capacity']) ? intval($slot['capacity']) : 0,
+						'remainder'         => $rem,
+						'remainingCapacity' => $rem,
+						'baseCostMinor'     => isset($slot['baseCostMinor']) ? intval($slot['baseCostMinor']) : 0,
+						'baseCostFormatted' => isset($slot['baseCostFormatted']) ? (string) $slot['baseCostFormatted'] : '',
+					);
+				}
+			}
+		}
+
+		$totalMatched = count($matched);
+		$candidates = array_slice($matched, 0, $limit);
+		$truncated = ($totalMatched > count($candidates));
+
+		$result = array(
+			'schemaVersion'  => '1.0',
+			'calendarKey'    => $keyInt,
+			'type'           => $type,
+			'timezone'       => $tzName,
+			'currency'       => $currencyUpper,
+			'startDate'      => $startDateStr,
+			'endDate'        => $endDateStr,
+			'applicantCount' => $applicantCount,
+			'limit'          => $limit,
+			'totalMatched'   => $totalMatched,
+			'truncated'      => $truncated,
+			'candidates'     => $candidates,
+		);
+		if ($type === 'hotel') {
+			$result['nights'] = ($nights !== null && $nights > 0) ? $nights : 1;
+		}
+		return $result;
+	}
+
+	/**
 	 * List booked reservations and customer details for a calendar across a date range (Admin only).
 	 *
 	 * @param int|string $calendarKey Calendar account key.
@@ -2112,6 +2782,7 @@ class booking_package_AiAgent {
 		if (!is_array($guests)) {
 			return null;
 		}
+		$this->ensureAdminAssistantClassLoaded();
 		$allowedScalarKeys = array(
 			'isGuests', 'applicantCount', 'requiredTotalNumberOfGuests',
 			'unrequiredTotalNumberOfGuests', 'reflectService', 'reflectAdditional',
@@ -2498,13 +3169,13 @@ class booking_package_AiAgent {
 		}
 
 		if ($bookingContext === 'admin') {
-			if (!is_user_logged_in() || (!current_user_can('manage_options') && !current_user_can($this->prefix . 'manager'))) {
+			if ($this->setting->verifyPermissionRules('sendBooking') !== true) {
 				return $this->makeError(
 					'UNAUTHORIZED',
-					'Administrator or Booking Package manager capability is required for admin bookingContext.',
+					'Booking creation permission is required for admin bookingContext.',
 					403,
 					'bookingContext',
-					'Authenticate as a WordPress administrator or booking_package_manager user.'
+					'Use an account with booking creation permission.'
 				);
 			}
 			if ($settings['ai_agent_admin_booking_write'] !== 1) {
@@ -5664,29 +6335,128 @@ class booking_package_AiAgent {
 	/**
 	 * Issue a short-lived single-use confirmationToken for a destructive Phase 3 operation.
 	 *
-	 * @param string $action      Operation identifier.
-	 * @param int    $calendarKey Calendar account key (0 when N/A).
-	 * @param string $targetHash  SHA-256 hash of canonical target parameters.
+	 * @param string               $action      Operation identifier.
+	 * @param int                  $calendarKey Calendar account key (0 when N/A).
+	 * @param string               $targetHash  SHA-256 hash of canonical target parameters.
+	 * @param array<string, mixed> $extraData   Optional extra metadata persisted with the token.
 	 * @return array<string, string>
 	 */
-	private function issueConfirmationToken($action, $calendarKey, $targetHash) {
+	private function issueConfirmationToken($action, $calendarKey, $targetHash, $extraData = array()) {
 		$token = bin2hex(random_bytes(24));
 		$expiresAt = time() + self::CONFIRMATION_TTL_SECONDS;
-		set_transient(
-			'bp_ai_confirm_' . sha1($token),
+		$record = array_merge(
+			is_array($extraData) ? $extraData : array(),
 			array(
 				'action'      => (string) $action,
 				'actorUserId' => get_current_user_id(),
 				'calendarKey' => intval($calendarKey),
 				'targetHash'  => (string) $targetHash,
 				'createdAt'   => time(),
-			),
+			)
+		);
+		set_transient(
+			'bp_ai_confirm_' . sha1($token),
+			$record,
 			self::CONFIRMATION_TTL_SECONDS
 		);
 		return array(
 			'token'        => $token,
 			'expiresAtIso' => gmdate('c', $expiresAt),
 		);
+	}
+
+	/**
+	 * Validate a confirmationToken against actor, action, calendarKey, and optional paramsHash without consuming it.
+	 *
+	 * @param string      $token               Raw confirmation token.
+	 * @param string      $expectedAction      Expected action identifier.
+	 * @param int         $expectedCalendarKey Expected calendar key.
+	 * @param string|null $expectedParamsHash  Optional SHA-256 hash of caller request parameters.
+	 * @return array<string, mixed>|WP_Error
+	 */
+	private function inspectConfirmationToken($token, $expectedAction, $expectedCalendarKey, $expectedParamsHash = null) {
+		if (!is_string($token) || preg_match('/^[a-f0-9]{48}$/', $token) !== 1) {
+			return new WP_Error(
+				'CONFIRMATION_TOKEN_INVALID',
+				'confirmationToken is missing or malformed.',
+				array(
+					'status'               => 400,
+					'field'                => 'confirmationToken',
+					'recoveryHint'         => 'Run with dryRun=true first to obtain a valid confirmationToken.',
+					'skipIdempotencyStore' => true,
+				)
+			);
+		}
+
+		$transientKey = 'bp_ai_confirm_' . sha1($token);
+		$record = get_transient($transientKey);
+		if (!is_array($record)) {
+			return new WP_Error(
+				'CONFIRMATION_TOKEN_INVALID',
+				'confirmationToken is expired, already used, or invalid.',
+				array(
+					'status'               => 400,
+					'field'                => 'confirmationToken',
+					'recoveryHint'         => 'Run with dryRun=true to generate a fresh confirmationToken.',
+					'skipIdempotencyStore' => true,
+				)
+			);
+		}
+
+		$actorMatch = (isset($record['actorUserId']) && intval($record['actorUserId']) === get_current_user_id());
+		$actionMatch = (isset($record['action']) && $record['action'] === $expectedAction);
+		$calendarMatch = (isset($record['calendarKey']) && intval($record['calendarKey']) === intval($expectedCalendarKey));
+		$paramsMatch = true;
+		if ($expectedParamsHash !== null) {
+			$paramsMatch = (isset($record['paramsHash']) && is_string($record['paramsHash']) && hash_equals($expectedParamsHash, $record['paramsHash']));
+		}
+
+		if (!$actorMatch || !$actionMatch || !$calendarMatch || !$paramsMatch) {
+			return new WP_Error(
+				'CONFIRMATION_TOKEN_MISMATCH',
+				'confirmationToken does not match the current user or target parameters.',
+				array(
+					'status'               => 403,
+					'field'                => 'confirmationToken',
+					'recoveryHint'         => 'Run with dryRun=true using the exact same parameters and user account.',
+					'skipIdempotencyStore' => true,
+				)
+			);
+		}
+
+		$record['transientKey'] = $transientKey;
+		return $record;
+	}
+
+	/**
+	 * Normalize localized or numeric Schedule error payloads into fixed English messages for AI callers.
+	 *
+	 * @param mixed  $result          Schedule method return value.
+	 * @param string $fallbackMessage Fixed English fallback message.
+	 * @return string
+	 */
+	private function normalizeScheduleErrorMessage($result, $fallbackMessage) {
+		if (!is_array($result)) {
+			return $fallbackMessage;
+		}
+		if (isset($result['error'])) {
+			$errCode = (string) $result['error'];
+			if ($errCode === '9503') {
+				return 'The remaining capacity in the target schedule slots is insufficient or out of range.';
+			}
+			if ($errCode === '9504') {
+				return 'Failed to update remaining schedule capacity.';
+			}
+		}
+		$locale = function_exists('get_locale') ? (string) get_locale() : 'en_US';
+		$isEnglishLocale = ($locale === '' || strpos($locale, 'en') === 0);
+		if ($isEnglishLocale && !empty($result['message'])) {
+			$clean = trim(html_entity_decode(strip_tags((string) $result['message']), ENT_QUOTES, 'UTF-8'));
+			if ($clean !== '' && preg_match('/^[\x20-\x7E]+$/', $clean) === 1) {
+				return $clean;
+			}
+		}
+		return $fallbackMessage;
 	}
 
 	/**
@@ -6100,10 +6870,10 @@ class booking_package_AiAgent {
 		if ($settings['ai_agent_enabled'] !== 1 || $settings['ai_agent_member_self_service'] !== 1) {
 			return $this->makeError(
 				'FEATURE_DISABLED',
-				'Member self-service via AI Agent is disabled in Booking Package General Settings.',
+				'User self-service via AI Agent is disabled in Booking Package General Settings.',
 				403,
 				null,
-				'Enable AI Agent integration and Member Self-Service in General Settings > AI Agent.'
+				'Enable AI Agent integration and User Self-Service in General Settings > AI Agent.'
 			);
 		}
 		$memberGate = $this->checkMemberFeatureAvailability();
@@ -6252,10 +7022,10 @@ class booking_package_AiAgent {
 		if ($settings['ai_agent_enabled'] !== 1 || $settings['ai_agent_member_self_service'] !== 1) {
 			$err = $this->makeError(
 				'FEATURE_DISABLED',
-				'Member self-service via AI Agent is disabled in Booking Package General Settings.',
+				'User self-service via AI Agent is disabled in Booking Package General Settings.',
 				403,
 				null,
-				'Enable AI Agent integration and Member Self-Service in General Settings > AI Agent.'
+				'Enable AI Agent integration and User Self-Service in General Settings > AI Agent.'
 			);
 			$this->logOutcome($channel, 'booking-package/member-cancel-booking', 'member', $startTime, $err, $auditMeta);
 			return $err;
@@ -6377,8 +7147,623 @@ class booking_package_AiAgent {
 				);
 
 				if (!is_array($updateRes) || (isset($updateRes['status']) && $updateRes['status'] === 'error')) {
-					$msg = (is_array($updateRes) && !empty($updateRes['message'])) ? (string) $updateRes['message'] : 'Failed to cancel booking.';
+					$msg = $this->normalizeScheduleErrorMessage($updateRes, 'Failed to cancel booking.');
 					return $this->makeError('CANCELLATION_FAILED', $msg, 400, 'bookingKey', 'Check cancellation rules and retry with a new idempotencyKey.');
+				}
+
+				return array(
+					'schemaVersion'  => '1.0',
+					'status'         => 'canceled',
+					'bookingKey'     => $bookingKey,
+					'calendarKey'    => $accountKey,
+					'previousStatus' => $previousStatus,
+					'bookingStatus'  => 'canceled',
+					'refundExecuted' => false,
+					'sendEmail'      => $sendEmail,
+					'auditSummary'   => array('previousStatus' => $previousStatus, 'newStatus' => 'canceled'),
+				);
+			}
+		);
+	}
+
+	/**
+	 * Extract normalized lowercase email addresses registered on a booking row.
+	 *
+	 * @param array<string, mixed> $customer Customer row from booking_package_booked_customers.
+	 * @return array<int, string>
+	 */
+	private function extractBookingRegisteredEmails($customer) {
+		$emails = array();
+		if (isset($customer['emails']) && is_string($customer['emails']) && $customer['emails'] !== '') {
+			$decodedEmails = json_decode($customer['emails'], true);
+			if (is_array($decodedEmails)) {
+				foreach ($decodedEmails as $em) {
+					if (is_string($em) && trim($em) !== '') {
+						$emails[] = strtolower(trim($em));
+					}
+				}
+			}
+		}
+		if (isset($customer['praivateData']) && is_string($customer['praivateData']) && $customer['praivateData'] !== '') {
+			$decodedForm = json_decode($customer['praivateData'], true);
+			if (is_array($decodedForm)) {
+				foreach ($decodedForm as $field) {
+					if (!is_array($field)) {
+						continue;
+					}
+					$isEmailField = (
+						(isset($field['isEmail']) && ($field['isEmail'] === true || $field['isEmail'] === 'true' || $field['isEmail'] === 1 || $field['isEmail'] === '1'))
+						|| (isset($field['id']) && strtolower((string) $field['id']) === 'email')
+						|| (isset($field['type']) && strtoupper((string) $field['type']) === 'EMAIL')
+					);
+					if ($isEmailField && isset($field['value']) && is_string($field['value']) && trim($field['value']) !== '') {
+						$emails[] = strtolower(trim($field['value']));
+					}
+				}
+			}
+		}
+		return array_values(array_unique($emails));
+	}
+
+	/**
+	 * Compute authoritative total minor amount and optionally recalculated taxes for a booking row.
+	 *
+	 * @param array<string, mixed>     $customer         Customer row.
+	 * @param array<string, mixed>     $account          Calendar account row.
+	 * @param booking_package_schedule $schedule         Schedule instance.
+	 * @param bool                     $recalculateTaxes Whether to recalculate stored taxes via Schedule::getValueForTaxex().
+	 * @return array{totalMinor: int, taxes: array<int, array<string, mixed>>}
+	 */
+	private function computeBookingPricingDetails($customer, $account, $schedule, $recalculateTaxes = false) {
+		$type = (isset($customer['type']) && is_string($customer['type']) && $customer['type'] !== '')
+			? $customer['type']
+			: ((isset($account['type']) && is_string($account['type']) && $account['type'] !== '') ? $account['type'] : 'day');
+
+		$taxes = isset($customer['taxes']) ? json_decode((string) $customer['taxes'], true) : array();
+		if (!is_array($taxes)) {
+			$taxes = array();
+		}
+
+		if ($type === 'hotel') {
+			$accommodation = isset($customer['accommodationDetails']) ? json_decode((string) $customer['accommodationDetails'], true) : null;
+			if (is_array($accommodation) && isset($accommodation['totalCost'])) {
+				return array(
+					'totalMinor' => max(0, intval($accommodation['totalCost'])),
+					'taxes'      => $taxes,
+				);
+			}
+			return array(
+				'totalMinor' => max(0, intval($customer['scheduleCost'] ?? 0)),
+				'taxes'      => $taxes,
+			);
+		}
+
+		$amount = intval($customer['scheduleCost'] ?? 0) + intval($customer['courseCost'] ?? 0);
+		$responseGuests = json_decode(isset($customer['guests']) ? (string) $customer['guests'] : '', true);
+		$guestsForService = (is_array($responseGuests) && isset($responseGuests['guests']) && is_array($responseGuests['guests']))
+			? $responseGuests['guests']
+			: array();
+		$reflectAdditional = (is_array($responseGuests) && isset($responseGuests['reflectAdditional']) && intval($responseGuests['reflectAdditional']) > 0)
+			? intval($responseGuests['reflectAdditional'])
+			: 1;
+		$decodedOptions = isset($customer['options']) ? json_decode((string) $customer['options'], true) : array();
+		if (!is_array($decodedOptions)) {
+			$decodedOptions = array();
+		}
+		if (!empty($guestsForService)) {
+			$amount += intval($schedule->getSelectedGuestTotalAmount($account, $guestsForService));
+		}
+		$applicantCount = max(1, intval($customer['applicantCount'] ?? 1));
+		$servicesDetails = $schedule->getSelectedServices($account, $decodedOptions, $guestsForService, 'options', array(), $applicantCount, false);
+		if (is_array($servicesDetails) && isset($servicesDetails['cost'])) {
+			$amount += intval($servicesDetails['cost']);
+		}
+
+		$coupon = null;
+		if (isset($customer['coupon']) && is_string($customer['coupon']) && $customer['coupon'] !== '') {
+			$decodedCoupon = json_decode($customer['coupon'], true);
+			if (is_array($decodedCoupon)) {
+				$coupon = $decodedCoupon;
+			}
+		}
+		$amount = intval($schedule->getDiscountCostByCoupon($coupon, $amount));
+
+		if ($recalculateTaxes && !empty($taxes)) {
+			$normalizedTaxes = array();
+			foreach ($taxes as $taxItem) {
+				if (!is_array($taxItem) || !isset($taxItem['type'])) {
+					continue;
+				}
+				if (!isset($taxItem['generation'])) {
+					$taxItem['generation'] = 1;
+				}
+				if (!isset($taxItem['expirationDateStatus'])) {
+					$taxItem['expirationDateStatus'] = 0;
+				}
+				$normalizedTaxes[] = $taxItem;
+			}
+			if (!empty($normalizedTaxes)) {
+				usort($normalizedTaxes, static function ($a, $b) {
+					$typeOrder = array('surcharge' => 0, 'tax' => 1);
+					$aOrd = isset($typeOrder[$a['type']]) ? $typeOrder[$a['type']] : 2;
+					$bOrd = isset($typeOrder[$b['type']]) ? $typeOrder[$b['type']] : 2;
+					return $aOrd - $bOrd;
+				});
+				$recalculated = $schedule->getValueForTaxex($normalizedTaxes, $amount, $reflectAdditional, 'day', 0);
+				if (is_array($recalculated)) {
+					$taxes = $recalculated;
+				}
+			}
+		}
+
+		foreach ($taxes as $tax) {
+			if (!is_array($tax) || !isset($tax['type'])) {
+				continue;
+			}
+			if ($tax['type'] === 'tax' && isset($tax['tax']) && $tax['tax'] === 'tax_exclusive') {
+				$amount += isset($tax['taxValue']) ? intval($tax['taxValue']) : 0;
+			} else if ($tax['type'] === 'surcharge') {
+				$amount += (isset($tax['taxValue']) ? intval($tax['taxValue']) : 0) * $reflectAdditional;
+			}
+		}
+
+		return array(
+			'totalMinor' => max(0, $amount),
+			'taxes'      => $taxes,
+		);
+	}
+
+	/**
+	 * Compute authoritative total minor amount for a stored booking row.
+	 *
+	 * @param array<string, mixed>     $customer Customer row.
+	 * @param array<string, mixed>     $account  Calendar account row.
+	 * @param booking_package_schedule $schedule Schedule instance.
+	 * @return int
+	 */
+	private function computeBookingTotalMinor($customer, $account, $schedule) {
+		$pricing = $this->computeBookingPricingDetails($customer, $account, $schedule, false);
+		return intval($pricing['totalMinor']);
+	}
+
+	/**
+	 * Determine human-readable English reason when Schedule::verifyCancellation() disallows cancellation.
+	 *
+	 * @param array<string, mixed> $customer Customer row.
+	 * @param array<string, mixed> $account  Calendar account row.
+	 * @return string
+	 */
+	private function resolveGuestCancellationReason($customer, $account) {
+		$status = strtolower((string) ($customer['status'] ?? 'pending'));
+		if ($status === 'canceled') {
+			return 'This booking has already been canceled.';
+		}
+		if (!isset($account['cancellationOfBooking']) || intval($account['cancellationOfBooking']) !== 1) {
+			return 'Guest booking cancellation is disabled for this calendar.';
+		}
+		$currentLimit = isset($account['allowCancellationVisitor']) ? intval($account['allowCancellationVisitor']) : 0;
+		$limitMinutes = apply_filters('booking_package_override_cancellation_limit_time', $currentLimit, intval($account['key'] ?? 0));
+		if (!is_numeric($limitMinutes) || intval($limitMinutes) <= 0) {
+			$limitMinutes = $currentLimit;
+		} else {
+			$limitMinutes = intval($limitMinutes);
+		}
+		$deadlineCutoff = time() + ($limitMinutes * 60);
+		if ($deadlineCutoff >= intval($customer['scheduleUnixTime'] ?? 0)) {
+			return 'The cancellation deadline for this booking has passed.';
+		}
+		$refuseRule = isset($account['refuseCancellationOfBooking']) ? (string) $account['refuseCancellationOfBooking'] : 'not_refuse';
+		if ($refuseRule !== 'not_refuse' && ((string) ($customer['status'] ?? '')) !== $refuseRule) {
+			return 'This booking status cannot be canceled under the calendar cancellation policy.';
+		}
+		return 'Cancellation is not allowed for this booking.';
+	}
+
+	/**
+	 * Verify guest booking access: enumeration-safe credential verification, calendar status/aiAgentMode gate,
+	 * and paid-plan + cancellationOfBooking dual check.
+	 *
+	 * @param array<string, mixed>     $input    Request input.
+	 * @param booking_package_schedule $schedule Schedule instance.
+	 * @param string                   $action   Guest action context ('read' or 'cancel').
+	 * @return array<string, mixed>|WP_Error
+	 */
+	private function verifyGuestBookingAccess($input, $schedule, $action = 'read') {
+		$bookingKey = isset($input['bookingKey']) ? intval($input['bookingKey']) : 0;
+		if ($bookingKey <= 0) {
+			return $this->makeError(
+				'INVALID_BOOKING_KEY',
+				'bookingKey must be a positive integer.',
+				400,
+				'bookingKey',
+				'Provide a valid numeric bookingKey.'
+			);
+		}
+
+		$cancellationToken = (isset($input['cancellationToken']) && is_string($input['cancellationToken'])) ? trim($input['cancellationToken']) : '';
+		$email = (isset($input['email']) && is_string($input['email'])) ? trim($input['email']) : '';
+		if ($cancellationToken === '' && $email === '') {
+			return $this->makeError(
+				'VERIFICATION_REQUIRED',
+				'bookingKey must be paired with either cancellationToken or email.',
+				400,
+				'cancellationToken',
+				'Provide cancellationToken or the guest email address used for this booking.'
+			);
+		}
+
+		// Use identical external error code, HTTP status, message, and hint for missing booking and credential mismatch to prevent bookingKey enumeration.
+		$verificationFailed = function () use ($cancellationToken) {
+			return $this->makeError(
+				'VERIFICATION_FAILED',
+				'Booking verification failed.',
+				403,
+				($cancellationToken !== '') ? 'cancellationToken' : 'email',
+				'Check your bookingKey and cancellationToken or email and retry.'
+			);
+		};
+
+		$customer = $schedule->getCustomer($bookingKey);
+		if (!is_array($customer) || empty($customer['key'])) {
+			return $verificationFailed();
+		}
+
+		if ($cancellationToken !== '') {
+			$storedToken = isset($customer['cancellationToken']) ? trim((string) $customer['cancellationToken']) : '';
+			if ($storedToken === '' || $storedToken === '0' || !hash_equals($storedToken, $cancellationToken)) {
+				return $verificationFailed();
+			}
+		} else {
+			$registeredEmails = $this->extractBookingRegisteredEmails($customer);
+			$normalizedEmail = strtolower($email);
+			if (empty($registeredEmails) || !in_array($normalizedEmail, $registeredEmails, true)) {
+				return $verificationFailed();
+			}
+		}
+
+		$accountKey = intval($customer['accountKey'] ?? 0);
+		$account = ($accountKey > 0) ? $schedule->getCalendarAccount($accountKey) : false;
+		$accountStatus = (is_array($account) && isset($account['status'])) ? (string) $account['status'] : 'closed';
+		$aiAgentMode = $this->normalizeAiAgentMode((is_array($account) && isset($account['aiAgentMode'])) ? $account['aiAgentMode'] : 'disabled');
+
+		if (!is_array($account) || $accountStatus !== 'open' || $aiAgentMode === 'disabled') {
+			return $this->makeError(
+				'CALENDAR_DISABLED',
+				'This calendar is closed or disabled for public AI agent access.',
+				403,
+				'calendarKey',
+				'Choose an open calendar whose aiAgentMode is enabled for public AI agent access.'
+			);
+		}
+
+		if ($action === 'cancel' && $aiAgentMode !== 'booking_enabled') {
+			return $this->makeError(
+				'FEATURE_DISABLED',
+				'This calendar is in read-only AI agent mode; guest booking cancellation is not allowed.',
+				403,
+				'calendarKey',
+				'Enable booking_enabled aiAgentMode on this calendar to allow guest self-service cancellation.'
+			);
+		}
+
+		if (!isset($account['isExtensionsValid']) || intval($account['isExtensionsValid']) !== 1) {
+			return $this->makeError(
+				'PAID_PLAN_REQUIRED',
+				'Guest booking lookup and cancellation require an active paid plan on this calendar.',
+				403,
+				'calendarKey',
+				'Upgrade the calendar to a paid plan or contact the site administrator.'
+			);
+		}
+
+		if (!isset($account['cancellationOfBooking']) || intval($account['cancellationOfBooking']) !== 1) {
+			return $this->makeError(
+				'CANCELLATION_DISABLED',
+				'Guest booking cancellation is disabled for this calendar.',
+				403,
+				'calendarKey',
+				'Enable visitor cancellation in the calendar settings or contact the site administrator.'
+			);
+		}
+
+		return array(
+			'bookingKey'        => $bookingKey,
+			'customer'          => $customer,
+			'account'           => $account,
+			'accountKey'        => $accountKey,
+			'cancellationToken' => $cancellationToken,
+			'email'             => $email,
+		);
+	}
+
+	/**
+	 * Phase 4 Step 1: Public guest booking lookup (Paid plan + cancellationOfBooking enabled only).
+	 *
+	 * @param array<string, mixed> $input   Request input.
+	 * @param string               $channel 'abilities' or 'rest'.
+	 * @return array<string, mixed>|WP_Error
+	 */
+	public function guestGetBooking($input, $channel = 'abilities') {
+		$startTime = microtime(true);
+		$input = is_array($input) ? $input : array();
+		$bookingKey = isset($input['bookingKey']) ? intval($input['bookingKey']) : 0;
+		$auditMeta = array('booking_key' => $bookingKey);
+
+		if (!self::isKillSwitchEnabled()) {
+			$err = $this->makeError('FEATURE_DISABLED', 'AI Agent integration is disabled by site configuration.', 403, null, 'Enable BOOKING_PACKAGE_ENABLE_AI_AGENT.');
+			$this->logOutcome($channel, 'booking-package/guest-get-booking', 'public', $startTime, $err, $auditMeta);
+			return $err;
+		}
+		$settings = $this->getSettings();
+		if ($settings['ai_agent_enabled'] !== 1 || $settings['ai_agent_public_read'] !== 1) {
+			$err = $this->makeError(
+				'FEATURE_DISABLED',
+				'Public AI Agent read access is disabled in Booking Package General Settings.',
+				403,
+				null,
+				'Enable AI Agent integration and Public Read Access in General Settings > AI Agent.'
+			);
+			$this->logOutcome($channel, 'booking-package/guest-get-booking', 'public', $startTime, $err, $auditMeta);
+			return $err;
+		}
+
+		$schedule = $this->createSchedule();
+		$verified = $this->verifyGuestBookingAccess($input, $schedule, 'read');
+		if (is_wp_error($verified)) {
+			$this->logOutcome($channel, 'booking-package/guest-get-booking', 'public', $startTime, $verified, $auditMeta);
+			return $verified;
+		}
+
+		$customer = $verified['customer'];
+		$account = $verified['account'];
+		$accountKey = intval($verified['accountKey']);
+		$auditMeta['calendar_key'] = $accountKey;
+
+		$tzName = (isset($account['timezone']) && is_string($account['timezone']) && $account['timezone'] !== '' && $account['timezone'] !== 'none')
+			? $account['timezone']
+			: 'UTC';
+		$tz = $this->createDateTimeZone($tzName);
+
+		$status = strtolower((string) ($customer['status'] ?? 'pending'));
+		$schedUnix = intval($customer['scheduleUnixTime'] ?? 0);
+		$checkInUnix = intval($customer['checkIn'] ?? 0);
+		$checkOutUnix = intval($customer['checkOut'] ?? 0);
+
+		$currencyUpper = isset($customer['currency']) && is_string($customer['currency']) && trim($customer['currency']) !== ''
+			? strtoupper(trim($customer['currency']))
+			: $this->getSiteCurrencyUpper();
+		$currencyLower = strtolower($currencyUpper);
+
+		$totalMinor = $this->computeBookingTotalMinor($customer, $account, $schedule);
+		$totalFormatted = html_entity_decode(strip_tags((string) $schedule->formatCost($totalMinor, $currencyLower)), ENT_QUOTES, 'UTF-8');
+
+		$payId = isset($customer['payId']) ? strtolower(trim((string) $customer['payId'])) : '';
+		$payMode = isset($customer['payMode']) ? trim((string) $customer['payMode']) : '';
+		$paymentMethod = ($payId !== '') ? $payId : (($payMode !== '' && strtolower($payMode) !== 'locally') ? strtolower($payMode) : 'locally');
+
+		if ($totalMinor === 0) {
+			$paymentStatus = 'not_required';
+		} else if ($paymentMethod === 'locally') {
+			$paymentStatus = 'pending_local';
+		} else if ($paymentMethod === 'stripe_konbini' && $status === 'pending') {
+			$paymentStatus = 'pending';
+		} else {
+			$paymentStatus = 'paid';
+		}
+
+		$canCancel = false;
+		$cancellationReason = null;
+		if ($status === 'canceled') {
+			$cancellationReason = 'This booking has already been canceled.';
+		} else {
+			$verifyCancel = $schedule->verifyCancellation($customer, 0);
+			$canCancel = (is_array($verifyCancel) && !empty($verifyCancel['cancel']));
+			if (!$canCancel) {
+				$cancellationReason = $this->resolveGuestCancellationReason($customer, $account);
+			}
+		}
+
+		$result = array(
+			'schemaVersion'  => '1.0',
+			'bookingKey'     => intval($customer['key']),
+			'calendarKey'    => $accountKey,
+			'type'           => isset($customer['type']) ? (string) $customer['type'] : 'day',
+			'status'         => $status,
+			'startIso'       => ($schedUnix > 0) ? (new DateTimeImmutable('@' . $schedUnix))->setTimezone($tz)->format(DateTimeInterface::ATOM) : null,
+			'checkInIso'     => ($checkInUnix > 0) ? (new DateTimeImmutable('@' . $checkInUnix))->setTimezone($tz)->format(DateTimeInterface::ATOM) : null,
+			'checkOutIso'    => ($checkOutUnix > 0) ? (new DateTimeImmutable('@' . $checkOutUnix))->setTimezone($tz)->format(DateTimeInterface::ATOM) : null,
+			'totalMinor'     => $totalMinor,
+			'currency'       => $currencyUpper,
+			'totalFormatted' => $totalFormatted,
+			'paymentMethod'  => $paymentMethod,
+			'paymentStatus'  => $paymentStatus,
+			'canCancel'      => $canCancel,
+		);
+		if (!$canCancel && $cancellationReason !== null) {
+			$result['cancellationReason'] = $cancellationReason;
+		}
+
+		$this->logOutcome($channel, 'booking-package/guest-get-booking', 'public', $startTime, $result, $auditMeta);
+		return $result;
+	}
+
+	/**
+	 * Phase 4 Step 1: Public guest booking cancellation (Paid plan + cancellationOfBooking enabled only, no online refund).
+	 *
+	 * @param array<string, mixed> $input   Request input.
+	 * @param string               $channel 'abilities' or 'rest'.
+	 * @return array<string, mixed>|WP_Error
+	 */
+	public function guestCancelBooking($input, $channel = 'abilities') {
+		$startTime = microtime(true);
+		$input = is_array($input) ? $input : array();
+		$bookingKey = isset($input['bookingKey']) ? intval($input['bookingKey']) : 0;
+		$idempotencyKey = (isset($input['idempotencyKey']) && is_string($input['idempotencyKey'])) ? trim($input['idempotencyKey']) : '';
+		$auditMeta = array('booking_key' => $bookingKey, 'idempotency_key' => $idempotencyKey);
+
+		$failAndLog = function ($err, $ctx = 'public') use ($channel, $startTime, $auditMeta) {
+			$this->logOutcome($channel, 'booking-package/guest-cancel-booking', $ctx, $startTime, $err, $auditMeta);
+			return $err;
+		};
+
+		if (!self::isKillSwitchEnabled()) {
+			return $failAndLog($this->makeError('FEATURE_DISABLED', 'AI Agent integration is disabled by site configuration.', 403, null, 'Enable BOOKING_PACKAGE_ENABLE_AI_AGENT.'));
+		}
+
+		$requestedContext = isset($input['bookingContext']) && is_string($input['bookingContext'])
+			? trim($input['bookingContext'])
+			: (isset($input['context']) && is_string($input['context']) ? trim($input['context']) : 'public');
+		if ($requestedContext === 'admin') {
+			return $failAndLog($this->makeError(
+				'UNAUTHORIZED',
+				'Admin booking context is not permitted on guest cancellation endpoints.',
+				403,
+				'bookingContext',
+				'Use admin-cancel-booking with authenticated admin credentials, or omit bookingContext.'
+			), 'admin');
+		}
+
+		$settings = $this->getSettings();
+		if ($settings['ai_agent_enabled'] !== 1 || $settings['ai_agent_public_booking'] !== 1) {
+			return $failAndLog($this->makeError(
+				'FEATURE_DISABLED',
+				'Public AI Agent booking actions are disabled in Booking Package General Settings.',
+				403,
+				null,
+				'Enable AI Agent integration and Public Booking Creation in General Settings > AI Agent.'
+			));
+		}
+
+		$allowRefundParam = $this->parseOptionalBooleanParam($input, 'allowRefund', false);
+		if (is_wp_error($allowRefundParam)) {
+			return $failAndLog($allowRefundParam);
+		}
+		$refundParam = $this->parseOptionalBooleanParam($input, 'refund', false);
+		if (is_wp_error($refundParam)) {
+			return $failAndLog($refundParam);
+		}
+		if ($allowRefundParam === true || $refundParam === true) {
+			return $failAndLog($this->makeError(
+				'REFUND_NOT_ALLOWED',
+				'Online payment refunds are not permitted via guest self-service.',
+				403,
+				'allowRefund',
+				'Guest self-service cancels reservations without issuing automatic refunds (allowRefund must be false).'
+			));
+		}
+
+		if (empty($input['humanConfirmed']) || $input['humanConfirmed'] !== true) {
+			return $failAndLog($this->makeError(
+				'CONFIRMATION_REQUIRED',
+				'Explicit human confirmation (humanConfirmed: true) is required to cancel this booking.',
+				400,
+				'humanConfirmed',
+				'Present the booking summary from guest-get-booking to the user, ask for confirmation, and retry with humanConfirmed=true.'
+			));
+		}
+
+		$sendEmail = $this->parseOptionalBooleanParam($input, 'sendEmail', true);
+		if (is_wp_error($sendEmail)) {
+			return $failAndLog($sendEmail);
+		}
+
+		$cancellationToken = (isset($input['cancellationToken']) && is_string($input['cancellationToken'])) ? trim($input['cancellationToken']) : '';
+		$email = (isset($input['email']) && is_string($input['email'])) ? trim($input['email']) : '';
+		$verifHash = ($cancellationToken !== '')
+			? hash('sha256', 'token:' . $cancellationToken)
+			: hash('sha256', 'email:' . strtolower($email));
+
+		$canonical = array(
+			'bookingKey'       => $bookingKey,
+			'verificationHash' => $verifHash,
+			'sendEmail'        => $sendEmail,
+		);
+
+		$replayFast = $this->checkPhase3IdempotentReplayFastPath(
+			'booking-package/guest-cancel-booking',
+			$channel,
+			'public',
+			$startTime,
+			$idempotencyKey,
+			$canonical,
+			$auditMeta
+		);
+		if ($replayFast !== null) {
+			return $replayFast;
+		}
+
+		$schedule = $this->createSchedule();
+		$verified = $this->verifyGuestBookingAccess($input, $schedule, 'cancel');
+		if (is_wp_error($verified)) {
+			return $failAndLog($verified);
+		}
+
+		$accountKey = intval($verified['accountKey']);
+		$auditMeta['calendar_key'] = $accountKey;
+
+		return $this->executePhase3IdempotentWrite(
+			'booking-package/guest-cancel-booking',
+			$channel,
+			'public',
+			$startTime,
+			$idempotencyKey,
+			$canonical,
+			$auditMeta,
+			function () use ($bookingKey, $accountKey, $sendEmail, $schedule, $verified) {
+				$customer = $verified['customer'];
+				$account = $verified['account'];
+
+				$previousStatus = strtolower((string) ($customer['status'] ?? 'pending'));
+				if ($previousStatus === 'canceled') {
+					return $this->makeError(
+						'ALREADY_CANCELED',
+						'This booking has already been canceled.',
+						409,
+						'bookingKey',
+						'No further action is needed.'
+					);
+				}
+
+				$verifyCancel = $schedule->verifyCancellation($customer, 0);
+				if (!is_array($verifyCancel) || empty($verifyCancel['cancel'])) {
+					$reason = $this->resolveGuestCancellationReason($customer, $account);
+					return $this->makeError(
+						'CANCELLATION_NOT_ALLOWED',
+						$reason,
+						409,
+						'bookingKey',
+						'Contact the site administrator if you need assistance canceling this booking.'
+					);
+				}
+
+				$tzName = (isset($account['timezone']) && is_string($account['timezone']) && $account['timezone'] !== '' && $account['timezone'] !== 'none')
+					? $account['timezone']
+					: 'UTC';
+				$token = $this->ensureBookingCancellationToken($bookingKey, $customer);
+
+				// Strictly force refound=0 so public guest path can never trigger online refunds.
+				$cancelRes = $this->withScheduleContext(
+					array(
+						'accountKey' => $accountKey,
+						'sendEmail'  => $sendEmail ? 1 : 0,
+						'refound'    => 0,
+						'reload'     => 0,
+					),
+					$tzName,
+					function () use ($schedule, $bookingKey, $token) {
+						return $schedule->cancelBookingData($bookingKey, $token, 'canceled');
+					}
+				);
+
+				if (!is_array($cancelRes) || (isset($cancelRes['status']) && $cancelRes['status'] === 'error')) {
+					$msg = $this->normalizeScheduleErrorMessage($cancelRes, 'Failed to cancel booking.');
+					return $this->makeError(
+						'CANCELLATION_FAILED',
+						$msg,
+						400,
+						'bookingKey',
+						'Check cancellation rules and retry with a new idempotencyKey.'
+					);
 				}
 
 				return array(
@@ -6531,7 +7916,7 @@ class booking_package_AiAgent {
 				);
 
 				if (!is_array($updateRes) || (isset($updateRes['status']) && $updateRes['status'] === 'error')) {
-					$msg = (is_array($updateRes) && !empty($updateRes['message'])) ? (string) $updateRes['message'] : 'Failed to update booking status.';
+					$msg = $this->normalizeScheduleErrorMessage($updateRes, 'Failed to update booking status.');
 					return $this->makeError('STATUS_UPDATE_FAILED', $msg, 400, 'status', 'Check booking state and retry.');
 				}
 
@@ -6794,14 +8179,7 @@ class booking_package_AiAgent {
 				);
 
 				if (!is_array($execResult) || (isset($execResult['status']) && $execResult['status'] === 'error')) {
-					$msg = 'Failed to cancel booking.';
-					if (is_array($execResult)) {
-						if (!empty($execResult['message'])) {
-							$msg = (string) $execResult['message'];
-						} else if (!empty($execResult['error'])) {
-							$msg = (string) $execResult['error'];
-						}
-					}
+					$msg = $this->normalizeScheduleErrorMessage($execResult, 'Failed to cancel booking.');
 					return $this->makeError('CANCEL_EXECUTION_FAILED', $msg, 400, 'bookingKey', 'Check payment gateway credentials or booking state and retry with a fresh dryRun.');
 				}
 
@@ -6836,7 +8214,741 @@ class booking_package_AiAgent {
 	}
 
 	/**
-	 * Phase 3 Admin/Manager: Create or update calendar schedule slots (capacity, remainder, stop, title, deadlineTime).
+	 * Fetch open schedule rows covering a booking time window (optionally locking them with FOR UPDATE).
+	 *
+	 * @param int  $sourceKey    Schedule source calendar key (target calendar when schedules are shared).
+	 * @param int  $startUnix    Window start unix time.
+	 * @param int  $endUnix      Window end unix time (equal to start for a single slot).
+	 * @param bool $forUpdate    Whether to append FOR UPDATE.
+	 * @param bool $inclusiveEnd Whether to use <= $endUnix instead of < $endUnix.
+	 * @return array<int, array<string, mixed>>|WP_Error
+	 */
+	private function fetchRescheduleSlotRows($sourceKey, $startUnix, $endUnix, $forUpdate, $inclusiveEnd = false) {
+		global $wpdb;
+		$schedulesTable = $wpdb->prefix . 'booking_package_schedules';
+		$lock = $forUpdate ? ' FOR UPDATE' : '';
+		if ($endUnix < $startUnix || ($endUnix === $startUnix && !$inclusiveEnd)) {
+			$sql = $wpdb->prepare(
+				"SELECT * FROM `{$schedulesTable}` WHERE `accountKey` = %d AND `unixTime` = %d AND `status` = 'open' ORDER BY `unixTime` ASC, `key` ASC{$lock};",
+				array(intval($sourceKey), intval($startUnix))
+			);
+		} else if ($inclusiveEnd) {
+			$sql = $wpdb->prepare(
+				"SELECT * FROM `{$schedulesTable}` WHERE `accountKey` = %d AND `unixTime` >= %d AND `unixTime` <= %d AND `status` = 'open' ORDER BY `unixTime` ASC, `key` ASC{$lock};",
+				array(intval($sourceKey), intval($startUnix), intval($endUnix))
+			);
+		} else {
+			$sql = $wpdb->prepare(
+				"SELECT * FROM `{$schedulesTable}` WHERE `accountKey` = %d AND `unixTime` >= %d AND `unixTime` < %d AND `status` = 'open' ORDER BY `unixTime` ASC, `key` ASC{$lock};",
+				array(intval($sourceKey), intval($startUnix), intval($endUnix))
+			);
+		}
+		if (!is_string($sql) || $sql === '') {
+			return $this->makeError(
+				'DB_QUERY_FAILED',
+				'Failed to prepare schedule slot query for rescheduling.',
+				500,
+				'newScheduleKey',
+				'Retry the operation; if the issue persists, check database health.'
+			);
+		}
+		$wpdb->last_error = '';
+		$rows = $wpdb->get_results($sql, ARRAY_A);
+		if ($rows === null || !is_array($rows) || $wpdb->last_error !== '') {
+			return $this->makeError(
+				'DB_QUERY_FAILED',
+				'Failed to query schedule slots for rescheduling.',
+				500,
+				'newScheduleKey',
+				'Retry the operation; if the issue persists, check database health.'
+			);
+		}
+		return $rows;
+	}
+
+	/**
+	 * Compute occupied slot time window matching Schedule::sendBooking(), deleteBookingData(), and updateBooking().
+	 *
+	 * @param int                      $slotUnix              Slot start unix timestamp.
+	 * @param array<string, mixed>     $customer              Booking customer row.
+	 * @param array<string, mixed>     $account               Calendar account row.
+	 * @param booking_package_schedule $schedule              Schedule instance.
+	 * @param bool                     $useAccountPreparation True to use live calendar preparationTime/position (target slot); false to use stored booking preparation (old slot).
+	 * @return array{windowStart: int, windowEnd: int, inclusiveEnd: bool, courseMinutes: int, preparation: array<string, mixed>}
+	 */
+	private function computeRescheduleSlotWindow($slotUnix, $customer, $account, $schedule, $useAccountPreparation = false) {
+		$applicantCount = max(1, intval($customer['applicantCount'] ?? 1));
+		$maintenanceMinutes = max(0, intval($customer['maintenanceTime'] ?? 0));
+
+		$responseGuests = json_decode(isset($customer['guests']) ? (string) $customer['guests'] : '', true);
+		$guestsForService = (is_array($responseGuests) && isset($responseGuests['guests']) && is_array($responseGuests['guests']))
+			? $responseGuests['guests']
+			: array();
+		$decodedOptions = isset($customer['options']) ? json_decode((string) $customer['options'], true) : array();
+		if (!is_array($decodedOptions)) {
+			$decodedOptions = array();
+		}
+		$coupon = null;
+		if (isset($customer['coupon']) && is_string($customer['coupon']) && $customer['coupon'] !== '') {
+			$decodedCoupon = json_decode($customer['coupon'], true);
+			if (is_array($decodedCoupon)) {
+				$coupon = $decodedCoupon;
+			}
+		}
+
+		$servicesDetails = $schedule->getSelectedServices($account, $decodedOptions, $guestsForService, 'options', $coupon, $applicantCount, false);
+		$services = (is_array($servicesDetails) && isset($servicesDetails['object']) && is_array($servicesDetails['object']))
+			? $servicesDetails['object']
+			: array();
+		$servicesTime = (is_array($servicesDetails) && isset($servicesDetails['time']))
+			? max(0, intval($servicesDetails['time']))
+			: 0;
+
+		$hasMultipleServices = false;
+		foreach ($services as $svc) {
+			if (is_array($svc) && isset($svc['service']) && intval($svc['service']) === 1) {
+				$hasMultipleServices = true;
+				break;
+			}
+		}
+
+		if ($hasMultipleServices || (!empty($services) && $servicesTime > 0)) {
+			$courseMinutes = $servicesTime;
+			$hasServices = true;
+		} else {
+			$selectedOptions = $schedule->getSelectedOptions($account, $decodedOptions, $guestsForService, $applicantCount);
+			$optionsTime = (is_array($selectedOptions) && isset($selectedOptions['time']))
+				? max(0, intval($selectedOptions['time']))
+				: 0;
+			$courseMinutes = max(0, intval($customer['courseTime'] ?? 0)) + $optionsTime;
+			$hasServices = ($courseMinutes > 0 || $maintenanceMinutes > 0);
+		}
+
+		if ($useAccountPreparation) {
+			$prepTime = max(0, intval($account['preparationTime'] ?? 0));
+			$prepPos = isset($account['positionPreparationTime']) ? (string) $account['positionPreparationTime'] : 'before_after';
+			$preparation = array('time' => $prepTime, 'position' => $prepPos, 'v' => 1);
+		} else {
+			$decodedPrep = isset($customer['preparation']) ? json_decode((string) $customer['preparation'], true) : null;
+			if (is_array($decodedPrep)) {
+				$prepTime = max(0, intval($decodedPrep['time'] ?? 0));
+				$prepPos = isset($decodedPrep['position']) ? (string) $decodedPrep['position'] : 'before_after';
+				$preparation = $decodedPrep;
+			} else {
+				$prepTime = 0;
+				$prepPos = 'before_after';
+				$preparation = array('time' => 0, 'position' => 'before_after', 'v' => 1);
+			}
+		}
+
+		$windowStart = intval($slotUnix);
+		$windowEnd = intval($slotUnix) + ($courseMinutes * 60) + ($maintenanceMinutes * 60);
+		if ($prepTime > 0) {
+			if ($prepPos === 'before_after' || $prepPos === 'before') {
+				$windowStart -= ($prepTime * 60);
+			}
+			if ($prepPos === 'before_after' || $prepPos === 'after') {
+				$windowEnd += ($prepTime * 60);
+			}
+		}
+
+		$inclusiveEnd = (!$hasServices && $prepTime > 0);
+		return array(
+			'windowStart'   => $windowStart,
+			'windowEnd'     => $windowEnd,
+			'inclusiveEnd'  => $inclusiveEnd,
+			'courseMinutes' => $courseMinutes,
+			'preparation'   => $preparation,
+		);
+	}
+
+	/**
+	 * Format a minor-unit amount using the schedule currency formatter (plain text, signed).
+	 *
+	 * @param int                      $minor         Amount in minor units (may be negative).
+	 * @param string                   $currencyLower Lowercase currency code.
+	 * @param booking_package_schedule $schedule      Schedule instance.
+	 * @return string
+	 */
+	private function formatSignedMinorAmount($minor, $currencyLower, $schedule) {
+		$abs = abs(intval($minor));
+		$text = html_entity_decode(strip_tags((string) $schedule->formatCost($abs, $currencyLower)), ENT_QUOTES, 'UTF-8');
+		return (intval($minor) < 0) ? ('-' . $text) : $text;
+	}
+
+	/**
+	 * Resolve and validate a Day booking reschedule (optionally locking booking and schedule rows).
+	 *
+	 * @param int                      $calendarKey    Calendar account key.
+	 * @param int                      $bookingKey     Booking key.
+	 * @param int                      $newScheduleKey Target schedule slot key.
+	 * @param array<string, mixed>     $account        Calendar account row.
+	 * @param booking_package_schedule $schedule       Schedule instance.
+	 * @param bool                     $forUpdate      Whether to lock rows with FOR UPDATE (call inside a transaction).
+	 * @return array<string, mixed>|WP_Error
+	 */
+	private function resolveRescheduleContext($calendarKey, $bookingKey, $newScheduleKey, $account, $schedule, $forUpdate) {
+		global $wpdb;
+		$lock = $forUpdate ? ' FOR UPDATE' : '';
+		$customersTable = $wpdb->prefix . 'booking_package_booked_customers';
+		$schedulesTable = $wpdb->prefix . 'booking_package_schedules';
+
+		$wpdb->last_error = '';
+		$customer = $wpdb->get_row(
+			$wpdb->prepare("SELECT * FROM `{$customersTable}` WHERE `key` = %d{$lock};", array(intval($bookingKey))),
+			ARRAY_A
+		);
+		if ($wpdb->last_error !== '') {
+			return $this->makeError('DB_QUERY_FAILED', 'Failed to load booking record for rescheduling.', 500, 'bookingKey', 'Retry the operation; if the issue persists, check database health.');
+		}
+		if (!is_array($customer) || empty($customer['key']) || intval($customer['accountKey'] ?? 0) !== intval($calendarKey)) {
+			return $this->makeError('BOOKING_NOT_FOUND', 'The requested booking was not found on this calendar.', 404, 'bookingKey', 'Verify calendarKey and bookingKey via list-bookings.');
+		}
+		if (isset($customer['type']) && (string) $customer['type'] === 'hotel') {
+			return $this->makeError('HOTEL_NOT_SUPPORTED', 'Rescheduling is only supported for Day calendar bookings.', 400, 'bookingKey', 'Hotel bookings must be changed from the Booking Package admin screen.');
+		}
+		$currentStatus = strtolower((string) ($customer['status'] ?? 'pending'));
+		if ($currentStatus === 'canceled') {
+			return $this->makeError('BOOKING_CANCELED', 'A canceled booking cannot be rescheduled.', 409, 'bookingKey', 'Choose an active (pending or approved) booking.');
+		}
+
+		$oldScheduleKey = intval($customer['scheduleKey'] ?? 0);
+		if ($oldScheduleKey === intval($newScheduleKey)) {
+			return $this->makeError('SAME_SCHEDULE_SLOT', 'The booking is already assigned to the requested schedule slot.', 400, 'newScheduleKey', 'Choose a different newScheduleKey from get-availability.');
+		}
+
+		$sourceKey = intval($calendarKey);
+		if (isset($account['schedulesSharing']) && intval($account['schedulesSharing']) === 1 && !empty($account['targetSchedules'])) {
+			$sourceKey = intval($account['targetSchedules']);
+		}
+
+		$wpdb->last_error = '';
+		$newRow = $wpdb->get_row(
+			$wpdb->prepare("SELECT * FROM `{$schedulesTable}` WHERE `key` = %d{$lock};", array(intval($newScheduleKey))),
+			ARRAY_A
+		);
+		if ($wpdb->last_error !== '') {
+			return $this->makeError('DB_QUERY_FAILED', 'Failed to load target schedule slot for rescheduling.', 500, 'newScheduleKey', 'Retry the operation; if the issue persists, check database health.');
+		}
+		if (!is_array($newRow) || intval($newRow['accountKey'] ?? 0) !== $sourceKey || (string) ($newRow['status'] ?? '') !== 'open') {
+			return $this->makeError('SCHEDULE_NOT_FOUND', 'The requested schedule slot was not found on this calendar.', 404, 'newScheduleKey', 'Call get-availability to obtain a valid open scheduleKey.');
+		}
+		if ((string) ($newRow['stop'] ?? 'false') === 'true') {
+			return $this->makeError('SCHEDULE_STOPPED', 'The requested schedule slot is paused and cannot accept bookings.', 409, 'newScheduleKey', 'Choose an open, non-paused slot from get-availability.');
+		}
+
+		$applicantCount = max(1, intval($customer['applicantCount'] ?? 1));
+		$oldStart = intval($customer['scheduleUnixTime'] ?? 0);
+		$newStart = intval($newRow['unixTime']);
+
+		$oldWindow = $this->computeRescheduleSlotWindow($oldStart, $customer, $account, $schedule, false);
+		$newWindow = $this->computeRescheduleSlotWindow($newStart, $customer, $account, $schedule, true);
+		$courseTime = intval($newWindow['courseMinutes']);
+
+		$newRows = $this->fetchRescheduleSlotRows($sourceKey, $newWindow['windowStart'], $newWindow['windowEnd'], $forUpdate, $newWindow['inclusiveEnd']);
+		if (is_wp_error($newRows)) {
+			return $newRows;
+		}
+		$newHasStart = false;
+		foreach ($newRows as $nr) {
+			if (intval($nr['key']) === intval($newScheduleKey)) {
+				$newHasStart = true;
+			}
+			if ((string) ($nr['stop'] ?? 'false') === 'true') {
+				$isStartSlot = (intval($nr['key']) === intval($newScheduleKey));
+				return $this->makeError(
+					'SCHEDULE_STOPPED',
+					$isStartSlot
+						? 'The requested schedule slot is paused and cannot accept bookings.'
+						: 'A schedule slot within the requested time range is paused.',
+					409,
+					'newScheduleKey',
+					'Choose a slot whose entire service and preparation duration is open.'
+				);
+			}
+		}
+		if (!$newHasStart) {
+			return $this->makeError('SCHEDULE_NOT_FOUND', 'The requested schedule slot was not found on this calendar.', 404, 'newScheduleKey', 'Call get-availability to obtain a valid open scheduleKey.');
+		}
+		$oldRows = $this->fetchRescheduleSlotRows($sourceKey, $oldWindow['windowStart'], $oldWindow['windowEnd'], $forUpdate, $oldWindow['inclusiveEnd']);
+		if (is_wp_error($oldRows)) {
+			return $oldRows;
+		}
+
+		$rowsByKey = array();
+		$deltas = array();
+		foreach ($oldRows as $or) {
+			$k = intval($or['key']);
+			$rowsByKey[$k] = $or;
+			$deltas[$k] = (isset($deltas[$k]) ? $deltas[$k] : 0) + $applicantCount;
+		}
+		foreach ($newRows as $nr) {
+			$k = intval($nr['key']);
+			$rowsByKey[$k] = $nr;
+			$deltas[$k] = (isset($deltas[$k]) ? $deltas[$k] : 0) - $applicantCount;
+		}
+
+		$updates = array();
+		foreach ($deltas as $k => $delta) {
+			if ($delta === 0) {
+				continue;
+			}
+			$row = $rowsByKey[$k];
+			$prevRemainder = intval($row['remainder']);
+			$targetRemainder = $prevRemainder + $delta;
+			if ($delta < 0) {
+				if ((string) ($row['stop'] ?? 'false') === 'true') {
+					return $this->makeError('SCHEDULE_STOPPED', 'A schedule slot within the requested time range is paused.', 409, 'newScheduleKey', 'Choose a slot whose entire service duration is open.');
+				}
+				if ($targetRemainder < 0) {
+					return $this->makeError(
+						'INSUFFICIENT_CAPACITY',
+						sprintf('The requested time range lacks capacity for %d applicant(s).', $applicantCount),
+						409,
+						'newScheduleKey',
+						'Choose another slot with enough remaining capacity from get-availability.'
+					);
+				}
+			} else {
+				$targetRemainder = min(intval($row['capacity']), $targetRemainder);
+			}
+			$updates[$k] = array('prev' => $prevRemainder, 'next' => $targetRemainder, 'delta' => $delta);
+		}
+
+		$tzName = (isset($account['timezone']) && is_string($account['timezone']) && $account['timezone'] !== '' && $account['timezone'] !== 'none') ? $account['timezone'] : 'UTC';
+		$tz = $this->createDateTimeZone($tzName);
+		$currencyUpper = (isset($customer['currency']) && is_string($customer['currency']) && trim($customer['currency']) !== '') ? strtoupper(trim($customer['currency'])) : $this->getSiteCurrencyUpper();
+		$currencyLower = strtolower($currencyUpper);
+
+		$oldPricing = $this->computeBookingPricingDetails($customer, $account, $schedule, false);
+		$oldTotalMinor = intval($oldPricing['totalMinor']);
+		$newCustomerView = $customer;
+		$newCustomerView['scheduleCost'] = intval($newRow['cost'] ?? 0);
+		$newPricing = $this->computeBookingPricingDetails($newCustomerView, $account, $schedule, true);
+		$newTotalMinor = intval($newPricing['totalMinor']);
+		$diffMinor = $newTotalMinor - $oldTotalMinor;
+		$hasStoredTaxes = (isset($customer['taxes']) && is_string($customer['taxes']) && trim($customer['taxes']) !== '');
+
+		$oldSlotRow = null;
+		foreach ($oldRows as $or) {
+			if (intval($or['key']) === $oldScheduleKey) {
+				$oldSlotRow = $or;
+			}
+		}
+		$oldSlot = array(
+			'scheduleKey'      => $oldScheduleKey,
+			'startIso'         => ($oldStart > 0) ? (new DateTimeImmutable('@' . $oldStart))->setTimezone($tz)->format(DateTimeInterface::ATOM) : null,
+			'title'            => isset($customer['scheduleTitle']) ? (string) $customer['scheduleTitle'] : '',
+			'costMinor'        => intval($customer['scheduleCost'] ?? 0),
+			'costFormatted'    => $this->formatSignedMinorAmount(intval($customer['scheduleCost'] ?? 0), $currencyLower, $schedule),
+			'remainderBefore'  => is_array($oldSlotRow) ? intval($oldSlotRow['remainder']) : null,
+			'remainderAfter'   => (is_array($oldSlotRow) && isset($updates[$oldScheduleKey])) ? intval($updates[$oldScheduleKey]['next']) : (is_array($oldSlotRow) ? intval($oldSlotRow['remainder']) : null),
+		);
+		$newSlot = array(
+			'scheduleKey'      => intval($newScheduleKey),
+			'startIso'         => (new DateTimeImmutable('@' . $newStart))->setTimezone($tz)->format(DateTimeInterface::ATOM),
+			'title'            => isset($newRow['title']) ? (string) $newRow['title'] : '',
+			'costMinor'        => intval($newRow['cost'] ?? 0),
+			'costFormatted'    => $this->formatSignedMinorAmount(intval($newRow['cost'] ?? 0), $currencyLower, $schedule),
+			'remainderBefore'  => intval($newRow['remainder']),
+			'remainderAfter'   => isset($updates[intval($newScheduleKey)]) ? intval($updates[intval($newScheduleKey)]['next']) : intval($newRow['remainder']),
+		);
+
+		return array(
+			'customer'          => $customer,
+			'newRow'            => $newRow,
+			'oldScheduleKey'    => $oldScheduleKey,
+			'oldSlotUnixTime'   => $oldStart,
+			'newSlotUnixTime'   => $newStart,
+			'applicantCount'    => $applicantCount,
+			'courseTime'        => $courseTime,
+			'oldRows'           => $oldRows,
+			'newRows'           => $newRows,
+			'updates'           => $updates,
+			'oldSlot'           => $oldSlot,
+			'newSlot'           => $newSlot,
+			'currency'          => $currencyUpper,
+			'oldTotalMinor'     => $oldTotalMinor,
+			'newTotalMinor'     => $newTotalMinor,
+			'diffMinor'         => $diffMinor,
+			'newTaxes'          => $newPricing['taxes'],
+			'hasStoredTaxes'    => $hasStoredTaxes,
+			'newPreparation'    => $newWindow['preparation'],
+			'oldTotalFormatted' => $this->formatSignedMinorAmount($oldTotalMinor, $currencyLower, $schedule),
+			'newTotalFormatted' => $this->formatSignedMinorAmount($newTotalMinor, $currencyLower, $schedule),
+			'diffFormatted'     => $this->formatSignedMinorAmount($diffMinor, $currencyLower, $schedule),
+			'previousStatus'    => $currentStatus,
+		);
+	}
+
+	/**
+	 * Build deterministic state-snapshot hash for reschedule confirmationToken validation.
+	 *
+	 * @param array<string, mixed> $params Base request parameters.
+	 * @param array<string, mixed> $ctx    Resolved reschedule context.
+	 * @return string
+	 */
+	private function buildRescheduleSnapshotHash($params, $ctx) {
+		$normalizeSlots = static function ($rows) {
+			$out = array();
+			foreach ((array) $rows as $r) {
+				if (!is_array($r)) {
+					continue;
+				}
+				$out[] = array(
+					'key'       => intval($r['key'] ?? 0),
+					'unixTime'  => intval($r['unixTime'] ?? 0),
+					'cost'      => intval($r['cost'] ?? 0),
+					'remainder' => intval($r['remainder'] ?? 0),
+					'stop'      => (string) ($r['stop'] ?? 'false'),
+				);
+			}
+			return $out;
+		};
+
+		$snapshot = array(
+			'calendarKey'      => intval($params['calendarKey']),
+			'bookingKey'       => intval($params['bookingKey']),
+			'oldScheduleKey'   => intval($ctx['oldScheduleKey']),
+			'oldSlotUnixTime'  => intval($ctx['oldSlotUnixTime']),
+			'newScheduleKey'   => intval($params['newScheduleKey']),
+			'newSlotUnixTime'  => intval($ctx['newSlotUnixTime']),
+			'applicantCount'   => intval($ctx['applicantCount']),
+			'courseTime'       => intval($ctx['courseTime']),
+			'oldTotalMinor'    => intval($ctx['oldTotalMinor']),
+			'newTotalMinor'    => intval($ctx['newTotalMinor']),
+			'oldSlotCostMinor' => intval($ctx['oldSlot']['costMinor'] ?? 0),
+			'newSlotCostMinor' => intval($ctx['newSlot']['costMinor'] ?? 0),
+			'sendEmail'        => !empty($params['sendEmail']),
+			'oldSlots'         => $normalizeSlots($ctx['oldRows']),
+			'newSlots'         => $normalizeSlots($ctx['newRows']),
+		);
+		return hash('sha256', (string) wp_json_encode($snapshot));
+	}
+
+	/**
+	 * Phase 4 Admin: Reschedule a Day calendar booking to another open schedule slot (two-step confirmation, atomic).
+	 *
+	 * dryRun=true returns an impact preview and a short-lived confirmationToken without changing data.
+	 * dryRun=false requires confirmationToken and idempotencyKey and runs inside a DB transaction with row locks.
+	 *
+	 * @param array<string, mixed> $input   Request input.
+	 * @param string               $channel 'abilities' or 'rest'.
+	 * @return array<string, mixed>|WP_Error
+	 */
+	public function adminRescheduleBooking($input, $channel = 'abilities') {
+		$startTime = microtime(true);
+		$input = is_array($input) ? $input : array();
+		$calendarKey = isset($input['calendarKey']) ? intval($input['calendarKey']) : 0;
+		$bookingKey = isset($input['bookingKey']) ? intval($input['bookingKey']) : 0;
+		$newScheduleKey = isset($input['newScheduleKey']) ? intval($input['newScheduleKey']) : 0;
+		$idempotencyKey = isset($input['idempotencyKey']) && is_string($input['idempotencyKey']) ? trim($input['idempotencyKey']) : '';
+		$auditMeta = array(
+			'calendar_key'    => $calendarKey,
+			'booking_key'     => $bookingKey,
+			'schedule_key'    => $newScheduleKey,
+			'idempotency_key' => $idempotencyKey,
+		);
+
+		$failAndLog = function ($err) use ($channel, $startTime, $auditMeta) {
+			$this->logOutcome($channel, 'booking-package/admin-reschedule-booking', 'admin', $startTime, $err, $auditMeta);
+			return $err;
+		};
+
+		if (!self::isKillSwitchEnabled()) {
+			return $failAndLog($this->makeError('FEATURE_DISABLED', 'AI Agent integration is disabled by site configuration.', 403, null, 'Enable BOOKING_PACKAGE_ENABLE_AI_AGENT.'));
+		}
+		if (!is_user_logged_in()) {
+			return $failAndLog($this->makeError('AUTHENTICATION_REQUIRED', 'Authentication is required for admin booking rescheduling.', 401, null, 'Authenticate with WordPress Application Passwords.'));
+		}
+		if ($this->setting->verifyPermissionRules('updateBooking') !== true) {
+			return $failAndLog($this->makeError('INSUFFICIENT_PERMISSION', 'Your account lacks permission to reschedule bookings.', 403, null, 'Use an administrator, manager, or editor account.'));
+		}
+		$settings = $this->getSettings();
+		if ($settings['ai_agent_enabled'] !== 1 || $settings['ai_agent_admin_booking_write'] !== 1) {
+			return $failAndLog($this->makeError(
+				'FEATURE_DISABLED',
+				'Admin booking write access is disabled in Booking Package General Settings.',
+				403,
+				null,
+				'Enable AI Agent integration and Admin Booking Write in General Settings > AI Agent.'
+			));
+		}
+
+		$dryRun = $this->parseOptionalBooleanParam($input, 'dryRun', false);
+		if (is_wp_error($dryRun)) {
+			return $failAndLog($dryRun);
+		}
+		$sendEmail = $this->parseOptionalBooleanParam($input, 'sendEmail', false);
+		if (is_wp_error($sendEmail)) {
+			return $failAndLog($sendEmail);
+		}
+		if ($bookingKey <= 0) {
+			return $failAndLog($this->makeError('INVALID_BOOKING_KEY', 'bookingKey must be a positive integer.', 400, 'bookingKey', 'Provide a valid bookingKey from list-bookings.'));
+		}
+		if ($newScheduleKey <= 0) {
+			return $failAndLog($this->makeError('INVALID_SCHEDULE_KEY', 'newScheduleKey must be a positive integer.', 400, 'newScheduleKey', 'Provide a valid open scheduleKey from get-availability.'));
+		}
+
+		$schedule = $this->createSchedule();
+		$resolved = $this->resolveAuthorizedCalendar($calendarKey, 'admin', $schedule);
+		if (is_wp_error($resolved)) {
+			return $failAndLog($resolved);
+		}
+		$account = $resolved['account'];
+		$calType = (isset($account['type']) && is_string($account['type']) && $account['type'] !== '') ? $account['type'] : 'day';
+		if ($calType !== 'day') {
+			return $failAndLog($this->makeError('HOTEL_NOT_SUPPORTED', 'Rescheduling is only supported on Day calendars.', 400, 'calendarKey', 'Hotel bookings must be changed from the Booking Package admin screen.'));
+		}
+
+		$targetSpec = array(
+			'calendarKey'    => $calendarKey,
+			'bookingKey'     => $bookingKey,
+			'newScheduleKey' => $newScheduleKey,
+			'sendEmail'      => $sendEmail,
+		);
+		$paramsHash = hash('sha256', (string) wp_json_encode($targetSpec));
+
+		if ($dryRun === true) {
+			$ctx = $this->resolveRescheduleContext($calendarKey, $bookingKey, $newScheduleKey, $account, $schedule, false);
+			if (is_wp_error($ctx)) {
+				return $failAndLog($ctx);
+			}
+
+			$impact = array(
+				'oldSlot'                  => $ctx['oldSlot'],
+				'newSlot'                  => $ctx['newSlot'],
+				'applicantCount'           => $ctx['applicantCount'],
+				'courseTimeMinutes'        => $ctx['courseTime'],
+				'currency'                 => $ctx['currency'],
+				'oldTotalMinor'            => $ctx['oldTotalMinor'],
+				'oldTotalFormatted'        => $ctx['oldTotalFormatted'],
+				'newTotalMinor'            => $ctx['newTotalMinor'],
+				'newTotalFormatted'        => $ctx['newTotalFormatted'],
+				'priceDifferenceMinor'     => $ctx['diffMinor'],
+				'priceDifferenceFormatted' => $ctx['diffFormatted'],
+			);
+
+			$snapshotHash = $this->buildRescheduleSnapshotHash($targetSpec, $ctx);
+			$issued = $this->issueConfirmationToken('admin-reschedule-booking', $calendarKey, $snapshotHash, array('paramsHash' => $paramsHash));
+			$preview = array_merge(
+				array(
+					'schemaVersion'     => '1.0',
+					'status'            => 'dry_run',
+					'dryRun'            => true,
+					'confirmationToken' => $issued['token'],
+					'expiresAtIso'      => $issued['expiresAtIso'],
+					'calendarKey'       => $calendarKey,
+					'bookingKey'        => $bookingKey,
+					'previousStatus'    => $ctx['previousStatus'],
+					'sendEmail'         => $sendEmail,
+				),
+				$impact,
+				array(
+					'nextAction' => array(
+						'instruction' => 'Present oldSlot, newSlot, and priceDifferenceMinor to the human operator, obtain explicit confirmation, then call again with dryRun=false, confirmationToken, and a unique idempotencyKey. The price difference is informational; no payment or refund is processed.',
+					),
+				)
+			);
+			$this->logOutcome($channel, 'booking-package/admin-reschedule-booking', 'admin', $startTime, $preview, array_merge($auditMeta, array(
+				'summary' => array('dryRun' => true, 'oldScheduleKey' => $ctx['oldScheduleKey'], 'newScheduleKey' => $newScheduleKey, 'priceDifferenceMinor' => $ctx['diffMinor']),
+			)));
+			return $preview;
+		}
+
+		$replayFast = $this->checkPhase3IdempotentReplayFastPath(
+			'booking-package/admin-reschedule-booking',
+			$channel,
+			'admin',
+			$startTime,
+			$idempotencyKey,
+			array_merge($targetSpec, array('dryRun' => false)),
+			$auditMeta
+		);
+		if ($replayFast !== null) {
+			return $replayFast;
+		}
+
+		$confirmationToken = isset($input['confirmationToken']) && is_string($input['confirmationToken']) ? trim($input['confirmationToken']) : '';
+		if ($confirmationToken === '') {
+			return $failAndLog($this->makeError(
+				'CONFIRMATION_TOKEN_INVALID',
+				'confirmationToken is required when dryRun is false.',
+				400,
+				'confirmationToken',
+				'Run with dryRun=true first to obtain a confirmationToken, then retry with dryRun=false.'
+			));
+		}
+
+		$canonical = array_merge($targetSpec, array('dryRun' => false));
+
+		return $this->executePhase3IdempotentWrite(
+			'booking-package/admin-reschedule-booking',
+			$channel,
+			'admin',
+			$startTime,
+			$idempotencyKey,
+			$canonical,
+			$auditMeta,
+			function () use ($confirmationToken, $calendarKey, $bookingKey, $newScheduleKey, $targetSpec, $paramsHash, $sendEmail, $schedule, $account) {
+				global $wpdb;
+				$tokenRecord = $this->inspectConfirmationToken($confirmationToken, 'admin-reschedule-booking', $calendarKey, $paramsHash);
+				if (is_wp_error($tokenRecord)) {
+					return $tokenRecord;
+				}
+
+				$customersTable = $wpdb->prefix . 'booking_package_booked_customers';
+				$schedulesTable = $wpdb->prefix . 'booking_package_schedules';
+
+				$txStarted = $wpdb->query('START TRANSACTION');
+				if ($txStarted === false) {
+					return $this->makeError('RESCHEDULE_FAILED', 'Failed to start database transaction for rescheduling.', 500, 'bookingKey', 'Retry with a fresh dryRun=true to obtain a new confirmationToken.');
+				}
+
+				$txFinished = false;
+				try {
+					$ctx = $this->resolveRescheduleContext($calendarKey, $bookingKey, $newScheduleKey, $account, $schedule, true);
+					if (is_wp_error($ctx)) {
+						$wpdb->query('ROLLBACK');
+						$txFinished = true;
+						return $ctx;
+					}
+
+					$lockedSnapshotHash = $this->buildRescheduleSnapshotHash($targetSpec, $ctx);
+					if (!isset($tokenRecord['targetHash']) || !is_string($tokenRecord['targetHash']) || !hash_equals($tokenRecord['targetHash'], $lockedSnapshotHash)) {
+						$wpdb->query('ROLLBACK');
+						$txFinished = true;
+						delete_transient((string) $tokenRecord['transientKey']);
+						return new WP_Error(
+							'RESCHEDULE_STATE_CHANGED',
+							'Booking or schedule state has changed since the dry-run preview was generated.',
+							array(
+								'status'               => 409,
+								'field'                => 'confirmationToken',
+								'recoveryHint'         => 'Run with dryRun=true again to obtain an updated preview and a fresh confirmationToken.',
+								'skipIdempotencyStore' => true,
+							)
+						);
+					}
+
+					delete_transient((string) $tokenRecord['transientKey']);
+
+					$applicantCount = intval($ctx['applicantCount']);
+					foreach ($ctx['updates'] as $slotKey => $upd) {
+						$res = $wpdb->query($wpdb->prepare(
+							"UPDATE `{$schedulesTable}` SET `remainder` = %d WHERE `key` = %d AND `status` = 'open';",
+							array(intval($upd['next']), intval($slotKey))
+						));
+						if ($res === false) {
+							throw new RuntimeException('Failed to update remaining capacity.');
+						}
+					}
+
+					$oldScheduleKey = intval($ctx['oldScheduleKey']);
+					$oldBcRes = $wpdb->query($wpdb->prepare(
+						"UPDATE `{$schedulesTable}` SET `bookingCount` = GREATEST(0, COALESCE(`bookingCount`, 0) - %d) WHERE `key` = %d AND `status` = 'open';",
+						array($applicantCount, $oldScheduleKey)
+					));
+					if ($oldBcRes === false) {
+						throw new RuntimeException('Failed to decrement booking count on the previous slot.');
+					}
+					$bcRes = $wpdb->query($wpdb->prepare(
+						"UPDATE `{$schedulesTable}` SET `bookingCount` = COALESCE(`bookingCount`, 0) + %d WHERE `key` = %d AND `status` = 'open';",
+						array($applicantCount, intval($newScheduleKey))
+					));
+					if ($bcRes === false) {
+						throw new RuntimeException('Failed to increment booking count on the new slot.');
+					}
+
+					$newRow = $ctx['newRow'];
+					$updateData = array(
+						'scheduleUnixTime' => intval($newRow['unixTime']),
+						'scheduleWeek'     => intval($newRow['weekKey']),
+						'scheduleTitle'    => (string) $newRow['title'],
+						'scheduleCost'     => intval($newRow['cost']),
+						'scheduleKey'      => intval($newRow['key']),
+						'preparation'      => (string) wp_json_encode($ctx['newPreparation']),
+					);
+					$updateFormats = array('%d', '%d', '%s', '%d', '%d', '%s');
+					if (!empty($ctx['hasStoredTaxes'])) {
+						$updateData['taxes'] = (string) wp_json_encode($ctx['newTaxes']);
+						$updateFormats[] = '%s';
+					}
+
+					$bookingUpdate = $wpdb->update(
+						$customersTable,
+						$updateData,
+						array('key' => intval($bookingKey)),
+						$updateFormats,
+						array('%d')
+					);
+					if ($bookingUpdate === false || intval($bookingUpdate) < 1) {
+						throw new RuntimeException('Failed to update the booking record.');
+					}
+
+					$txCommitted = $wpdb->query('COMMIT');
+					if ($txCommitted === false) {
+						throw new RuntimeException('Failed to commit reschedule transaction.');
+					}
+					$txFinished = true;
+				} catch (Throwable $e) {
+					if (!$txFinished) {
+						$wpdb->query('ROLLBACK');
+					}
+					return $this->makeError('RESCHEDULE_FAILED', 'Failed to reschedule the booking; no changes were applied.', 500, 'bookingKey', 'Retry with a fresh dryRun=true to obtain a new confirmationToken.');
+				}
+
+				$emailSent = false;
+				if ($sendEmail) {
+					$tzName = (isset($account['timezone']) && is_string($account['timezone']) && $account['timezone'] !== '' && $account['timezone'] !== 'none') ? $account['timezone'] : 'UTC';
+					try {
+						$this->withScheduleContext(
+							array('accountKey' => $calendarKey, 'sendEmail' => 1, 'reload' => 0),
+							$tzName,
+							function () use ($schedule, $calendarKey, $bookingKey) {
+								$method = new ReflectionMethod($schedule, 'createEmailMessage');
+								return $method->invoke($schedule, $calendarKey, 'booking_updated_notification', $bookingKey);
+							}
+						);
+						$emailSent = true;
+					} catch (Throwable $e) {
+						$emailSent = false;
+					}
+				}
+
+				return array(
+					'schemaVersion'            => '1.0',
+					'status'                   => 'rescheduled',
+					'dryRun'                   => false,
+					'calendarKey'              => $calendarKey,
+					'bookingKey'               => $bookingKey,
+					'previousStatus'           => $ctx['previousStatus'],
+					'bookingStatus'            => $ctx['previousStatus'],
+					'oldSlot'                  => $ctx['oldSlot'],
+					'newSlot'                  => $ctx['newSlot'],
+					'applicantCount'           => $ctx['applicantCount'],
+					'currency'                 => $ctx['currency'],
+					'oldTotalMinor'            => $ctx['oldTotalMinor'],
+					'oldTotalFormatted'        => $ctx['oldTotalFormatted'],
+					'newTotalMinor'            => $ctx['newTotalMinor'],
+					'newTotalFormatted'        => $ctx['newTotalFormatted'],
+					'priceDifferenceMinor'     => $ctx['diffMinor'],
+					'priceDifferenceFormatted' => $ctx['diffFormatted'],
+					'sendEmail'                => $sendEmail,
+					'emailSent'                => $emailSent,
+					'auditSummary'             => array(
+						'oldScheduleKey'       => $ctx['oldScheduleKey'],
+						'newScheduleKey'       => intval($newScheduleKey),
+						'priceDifferenceMinor' => $ctx['diffMinor'],
+						'sendEmail'            => $sendEmail,
+					),
+				);
+			}
+		);
+	}
+
+	/**
+	 * Phase 3 Calendar Settings: Create or update calendar schedule slots (capacity, remainder, stop, title, deadlineTime).
 	 *
 	 * @param array<string, mixed> $input   Request input.
 	 * @param string               $channel 'abilities' or 'rest'.
@@ -6854,24 +8966,9 @@ class booking_package_AiAgent {
 			return $err;
 		};
 
-		if (!self::isKillSwitchEnabled()) {
-			return $failAndLog($this->makeError('FEATURE_DISABLED', 'AI Agent integration is disabled by site configuration.', 403, null, 'Enable BOOKING_PACKAGE_ENABLE_AI_AGENT.'));
-		}
-		if (!is_user_logged_in()) {
-			return $failAndLog($this->makeError('AUTHENTICATION_REQUIRED', 'Authentication is required for schedule management.', 401, null, 'Authenticate with WordPress Application Passwords.'));
-		}
-		if (!current_user_can('manage_options') && !current_user_can($this->prefix . 'manager')) {
-			return $failAndLog($this->makeError('INSUFFICIENT_PERMISSION', 'Administrator or Booking Package manager capability is required to modify schedules.', 403, null, 'Authenticate as an administrator or booking_package_manager user.'));
-		}
-		$settings = $this->getSettings();
-		if ($settings['ai_agent_enabled'] !== 1 || $settings['ai_agent_admin_schedule_write'] !== 1) {
-			return $failAndLog($this->makeError(
-				'FEATURE_DISABLED',
-				'Admin schedule write access is disabled in Booking Package General Settings.',
-				403,
-				null,
-				'Enable AI Agent integration and Admin Schedule Slot Write in General Settings > AI Agent.'
-			));
+		$access = $this->checkAdminScheduleWritePermission();
+		if (is_wp_error($access)) {
+			return $failAndLog($access);
 		}
 
 		$rawSlots = null;
@@ -7161,7 +9258,7 @@ class booking_package_AiAgent {
 	}
 
 	/**
-	 * Phase 3 Admin/Manager Destructive: Two-stage schedule slot deletion.
+	 * Phase 3 Calendar Settings: Two-stage schedule slot deletion.
 	 *
 	 * Stage 1 (dryRun=true, default): previews affected slots + active booking count and issues confirmationToken.
 	 * Stage 2 (dryRun=false): requires confirmationToken, humanConfirmed=true, and idempotencyKey.
@@ -7182,24 +9279,9 @@ class booking_package_AiAgent {
 			return $err;
 		};
 
-		if (!self::isKillSwitchEnabled()) {
-			return $failAndLog($this->makeError('FEATURE_DISABLED', 'AI Agent integration is disabled by site configuration.', 403, null, 'Enable BOOKING_PACKAGE_ENABLE_AI_AGENT.'));
-		}
-		if (!is_user_logged_in()) {
-			return $failAndLog($this->makeError('AUTHENTICATION_REQUIRED', 'Authentication is required for schedule deletion.', 401, null, 'Authenticate with WordPress Application Passwords.'));
-		}
-		if (!current_user_can('manage_options') && !current_user_can($this->prefix . 'manager')) {
-			return $failAndLog($this->makeError('INSUFFICIENT_PERMISSION', 'Administrator or Booking Package manager capability is required to delete schedules.', 403, null, 'Authenticate as an administrator or booking_package_manager user.'));
-		}
-		$settings = $this->getSettings();
-		if ($settings['ai_agent_enabled'] !== 1 || $settings['ai_agent_admin_schedule_write'] !== 1) {
-			return $failAndLog($this->makeError(
-				'FEATURE_DISABLED',
-				'Admin schedule write access is disabled in Booking Package General Settings.',
-				403,
-				null,
-				'Enable AI Agent integration and Admin Schedule Slot Write in General Settings > AI Agent.'
-			));
+		$access = $this->checkAdminScheduleWritePermission();
+		if (is_wp_error($access)) {
+			return $failAndLog($access);
 		}
 
 		$dryRun = $this->parseOptionalBooleanParam($input, 'dryRun', true);
@@ -7690,16 +9772,16 @@ class booking_package_AiAgent {
 		wp_register_ability_category(
 			'booking-package-booking',
 			array(
-				'label'       => __('Booking Package Booking', 'booking-package'),
-				'description' => __('Discovery, availability, and two-stage booking abilities for Booking Package calendars.', 'booking-package'),
+				'label'       => 'Booking Package Booking',
+				'description' => 'Discovery, availability, and two-stage booking abilities for Booking Package calendars.',
 			)
 		);
 
 		wp_register_ability_category(
 			'booking-package-admin',
 			array(
-				'label'       => __('Booking Package Admin', 'booking-package'),
-				'description' => __('Administrative abilities for Booking Package.', 'booking-package'),
+				'label'       => 'Booking Package Admin',
+				'description' => 'Administrative abilities for Booking Package.',
 			)
 		);
 	}
@@ -7732,11 +9814,7 @@ class booking_package_AiAgent {
 					'Authenticate with an administrator, manager, or editor account, or use context=public.'
 				);
 			}
-			if (
-				!current_user_can('manage_options')
-				&& !current_user_can($this->prefix . 'manager')
-				&& !current_user_can($this->prefix . 'editor')
-			) {
+			if ($this->setting->verifyPermissionRules($this->prefix . 'getReservationData') !== true) {
 				return $this->makeError(
 					'INSUFFICIENT_PERMISSION',
 					'Your account lacks permission for admin AI Agent read access.',
@@ -7744,6 +9822,11 @@ class booking_package_AiAgent {
 					'context',
 					'Use an account with administrator, manager, or editor permissions, or use context=public.'
 				);
+			}
+		} else if (!is_user_logged_in()) {
+			$rateError = $this->enforcePublicIpRateLimit();
+			if (is_wp_error($rateError)) {
+				return $rateError;
 			}
 		}
 
@@ -7783,23 +9866,87 @@ class booking_package_AiAgent {
 					'Authentication is required for admin booking creation.',
 					401,
 					'bookingContext',
-					'Authenticate with an administrator or manager account, or use bookingContext=public.'
+					'Authenticate with an account with booking creation permission, or use bookingContext=public.'
 				);
 			}
-			if (
-				!current_user_can('manage_options')
-				&& !current_user_can($this->prefix . 'manager')
-			) {
+			if ($this->setting->verifyPermissionRules('sendBooking') !== true) {
 				return $this->makeError(
 					'INSUFFICIENT_PERMISSION',
 					'Your account lacks permission for admin booking creation.',
 					403,
 					'bookingContext',
-					'Use an account with administrator or manager permissions, or use bookingContext=public.'
+					'Use an account with booking creation permission, or use bookingContext=public.'
 				);
 			}
 		}
 
+		return true;
+	}
+
+	/**
+	 * Permission callback for public guest lookup Abilities.
+	 *
+	 * @param mixed $input Validated ability input.
+	 * @return bool|WP_Error
+	 */
+	public function checkPublicGuestAbilityPermission($input = null) {
+		if (!self::isKillSwitchEnabled()) {
+			return $this->makeError(
+				'FEATURE_DISABLED',
+				'AI Agent integration is disabled by site configuration.',
+				403,
+				null,
+				'Enable BOOKING_PACKAGE_ENABLE_AI_AGENT to use this ability.'
+			);
+		}
+		if (!is_user_logged_in()) {
+			$rateError = $this->enforcePublicIpRateLimit();
+			if (is_wp_error($rateError)) {
+				return $rateError;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Permission callback for public guest cancellation Abilities (always rejects bookingContext=admin).
+	 *
+	 * @param mixed $input Validated ability input.
+	 * @return bool|WP_Error
+	 */
+	public function checkPublicGuestCancelAbilityPermission($input = null) {
+		if (!self::isKillSwitchEnabled()) {
+			return $this->makeError(
+				'FEATURE_DISABLED',
+				'AI Agent integration is disabled by site configuration.',
+				403,
+				null,
+				'Enable BOOKING_PACKAGE_ENABLE_AI_AGENT to use this ability.'
+			);
+		}
+		$bookingContext = 'public';
+		if (is_array($input)) {
+			if (isset($input['bookingContext']) && is_string($input['bookingContext'])) {
+				$bookingContext = trim($input['bookingContext']);
+			} else if (isset($input['context']) && is_string($input['context'])) {
+				$bookingContext = trim($input['context']);
+			}
+		}
+		if ($bookingContext === 'admin') {
+			return $this->makeError(
+				'UNAUTHORIZED',
+				'Admin booking context is not permitted on guest cancellation endpoints.',
+				403,
+				'bookingContext',
+				'Use admin-cancel-booking with authenticated admin credentials, or omit bookingContext.'
+			);
+		}
+		if (!is_user_logged_in()) {
+			$rateError = $this->enforcePublicIpRateLimit();
+			if (is_wp_error($rateError)) {
+				return $rateError;
+			}
+		}
 		return true;
 	}
 
@@ -7830,11 +9977,7 @@ class booking_package_AiAgent {
 			);
 		}
 
-		if (
-			!current_user_can('manage_options')
-			&& !current_user_can($this->prefix . 'manager')
-			&& !current_user_can($this->prefix . 'editor')
-		) {
+		if ($this->setting->verifyPermissionRules($this->prefix . 'getReservationData') !== true) {
 			return $this->makeError(
 				'INSUFFICIENT_PERMISSION',
 				'Your account lacks permission to view booked customer details.',
@@ -7927,20 +10070,57 @@ class booking_package_AiAgent {
 	}
 
 	/**
-	 * Permission callback for admin/manager schedule slot write Abilities & REST endpoints.
+	 * Permission callback for admin booking reschedule Abilities & REST endpoints (administrator/manager/editor only; members and guests rejected).
 	 *
 	 * @param mixed $input Ability input or WP_REST_Request.
 	 * @return bool|WP_Error
 	 */
-	public function checkAdminScheduleWritePermission($input = null) {
+	public function checkAdminRescheduleBookingPermission($input = null) {
 		if (!self::isKillSwitchEnabled()) {
 			return $this->makeError('FEATURE_DISABLED', 'AI Agent integration is disabled by site configuration.', 403, null, 'Enable BOOKING_PACKAGE_ENABLE_AI_AGENT.');
 		}
 		if (!is_user_logged_in()) {
-			return $this->makeError('AUTHENTICATION_REQUIRED', 'Authentication is required for schedule management.', 401, null, 'Authenticate with WordPress Application Passwords.');
+			return $this->makeError('AUTHENTICATION_REQUIRED', 'Authentication is required for admin booking rescheduling.', 401, null, 'Authenticate with WordPress Application Passwords.');
 		}
-		if (!current_user_can('manage_options') && !current_user_can($this->prefix . 'manager')) {
-			return $this->makeError('INSUFFICIENT_PERMISSION', 'Administrator or Booking Package manager capability is required to manage schedules.', 403, null, 'Use an administrator or booking_package_manager account.');
+		if ($this->setting->verifyPermissionRules('updateBooking') !== true) {
+			return $this->makeError('INSUFFICIENT_PERMISSION', 'Your account lacks permission to reschedule bookings.', 403, null, 'Use an administrator, manager, or editor account.');
+		}
+		return true;
+	}
+
+	/** External calendar tools never inherit the dashboard switch or session. */
+	private function checkCalendarPermission($feature) {
+		if (!self::isKillSwitchEnabled()) {
+			return $this->makeError('FEATURE_DISABLED', 'AI Agent integration is disabled by site configuration.', 403);
+		}
+		if (!is_user_logged_in()) {
+			return $this->makeError('AUTHENTICATION_REQUIRED', 'WordPress authentication is required for calendar settings.', 401);
+		}
+		if ($this->setting->verifyPermissionRules('calendarSettings') !== true) {
+			return $this->makeError('INSUFFICIENT_PERMISSION', 'Calendar settings permission is required.', 403);
+		}
+		$settings = $this->getSettings();
+		if ($settings['ai_agent_enabled'] !== 1 || $settings[$feature] !== 1) {
+			return $this->makeError('FEATURE_DISABLED', 'This calendar operation is disabled in General Settings > AI Agent.', 403);
+		}
+		return true;
+	}
+
+	public function checkCalendarReadPermission($input = null) {
+		return $this->checkCalendarPermission('ai_agent_admin_read');
+	}
+
+	public function checkAdminScheduleWritePermission($input = null) {
+		return $this->checkCalendarPermission('ai_agent_admin_settings_write');
+	}
+
+	public function checkMemberSettingsWritePermission($input = null) {
+		$access = $this->checkAdminScheduleWritePermission($input);
+		if (is_wp_error($access)) {
+			return $access;
+		}
+		if ($this->setting->verifyPermissionRules('updateMemberSetting') !== true) {
+			return $this->makeError('INSUFFICIENT_PERMISSION', 'User account settings permission is required.', 403);
 		}
 		return true;
 	}
@@ -7999,6 +10179,39 @@ class booking_package_AiAgent {
 		return true;
 	}
 
+	/** Convert legacy guest count rows before the Abilities API validates the map. */
+	public function normalizeBookingGuests($input, $abilityName) {
+		if ($abilityName !== 'booking-package/prepare-booking' || !is_array($input)) {
+			return $input;
+		}
+		if (isset($input['guests']) && is_array($input['guests'])) {
+			$input['guests'] = $this->guestCountMap($input['guests']);
+		}
+		if (isset($input['rooms']) && is_array($input['rooms'])) {
+			foreach ($input['rooms'] as $index => $room) {
+				if (is_array($room) && isset($room['guests']) && is_array($room['guests'])) {
+					$input['rooms'][$index]['guests'] = $this->guestCountMap($room['guests']);
+				}
+			}
+		}
+		return $input;
+	}
+
+	private function guestCountMap($guests) {
+		$counts = array();
+		foreach ($guests as $key => $value) {
+			if (is_array($value) && isset($value['number']) && !isset($value['index'])) {
+				$key = $value['guestKey'] ?? $value['key'] ?? $key;
+				if (!is_numeric($key)) {
+					return $guests;
+				}
+				$value = $value['number'];
+			}
+			$counts[$key] = $value;
+		}
+		return $counts;
+	}
+
 	/**
 	 * Register Phase 1 and Phase 2A WordPress Abilities (for Abilities API & MCP Adapter).
 	 *
@@ -8014,627 +10227,82 @@ class booking_package_AiAgent {
 			return;
 		}
 
-		$readOnlyMeta = array(
-			'public'       => true,
-			'show_in_rest' => true,
-			'mcp'          => array(
-				'public' => true,
-				'type'   => 'tool',
-			),
-			'annotations'  => array(
-				'readonly'    => true,
-				'destructive' => false,
-				'idempotent'  => true,
-			),
-		);
-
-		if ($settings['ai_agent_public_read'] === 1 || $settings['ai_agent_admin_read'] === 1) {
-			wp_register_ability(
-				'booking-package/list-calendars',
-				array(
-					'label'               => 'List Booking Calendars',
-					'description'         => 'Lists Booking Package calendars with safe metadata (calendarKey, name, type, timezone, currency, status, aiAgentMode, aiAgentNotes). Excludes secrets and tokens. If rejected or an error occurs, report the exact error reason and recoveryHint to the user instead of guessing calendar availability.',					
-					'category'            => 'booking-package-booking',
-					'input_schema'        => array(
-						'type'                 => 'object',
-						'default'              => array(),
-						'additionalProperties' => false,
-						'properties'           => array(
-							'context' => array(
-								'type'        => 'string',
-								'enum'        => array('public', 'admin'),
-								'default'     => 'public',
-								'description' => 'Access context: public returns only open AI-enabled calendars; admin requires authentication.',
-							),
-						),
-					),
-					'output_schema'       => array(
-						'type'       => 'object',
-						'properties' => array(
-							'schemaVersion' => array('type' => 'string'),
-							'calendars'     => array('type' => 'array'),
-						),
-					),
-					'permission_callback' => array($this, 'checkAbilityPermission'),
-					'execute_callback'    => array($this, 'executeListCalendarsAbility'),
-					'meta'                => $readOnlyMeta,
-				)
-			);
-
-			wp_register_ability(
-				'booking-package/get-calendar-context',
-				array(
-					'label'               => 'Get Calendar Context',
-					'description'         => 'Retrieves booking rules, allowed payment methods, services, guest types, hotel options, taxes, and active form fields for a specific calendar. If rejected or an error occurs, report the exact error reason and recoveryHint to the user.',
-					'category'            => 'booking-package-booking',
-					'input_schema'        => array(
-						'type'                 => 'object',
-						'additionalProperties' => false,
-						'required'             => array('calendarKey'),
-						'properties'           => array(
-							'calendarKey' => array(
-								'type'        => 'integer',
-								'minimum'     => 1,
-								'description' => 'Numeric calendar account key.',
-							),
-							'context'     => array(
-								'type'        => 'string',
-								'enum'        => array('public', 'admin'),
-								'default'     => 'public',
-								'description' => 'Access context (public or admin).',
-							),
-						),
-					),
-					'output_schema'       => array(
-						'type'       => 'object',
-						'properties' => array(
-							'schemaVersion' => array('type' => 'string'),
-							'calendar'      => array('type' => 'object'),
-							'bookingRules'  => array('type' => 'object'),
-							'payment'       => array('type' => 'object'),
-							'services'      => array('type' => 'array'),
-							'guests'        => array('type' => 'array'),
-							'hotelOptions'  => array('type' => 'array'),
-							'taxes'         => array('type' => 'array'),
-							'formFields'    => array('type' => 'array'),
-						),
-					),
-					'permission_callback' => array($this, 'checkAbilityPermission'),
-					'execute_callback'    => array($this, 'executeGetCalendarContextAbility'),
-					'meta'                => $readOnlyMeta,
-				)
-			);
-
-			wp_register_ability(
-				'booking-package/get-availability',
-				array(
-					'label'               => 'Get Calendar Availability',
-					'description'         => 'Retrieves bookable dates and time slots/nights for a calendar across a YYYY-MM-DD date range (maximum 62 days). If rejected or an error occurs, report the exact error reason and recoveryHint to the user.',
-					'category'            => 'booking-package-booking',
-					'input_schema'        => array(
-						'type'                 => 'object',
-						'additionalProperties' => false,
-						'required'             => array('calendarKey', 'startDate', 'endDate'),
-						'properties'           => array(
-							'calendarKey'   => array(
-								'type'        => 'integer',
-								'minimum'     => 1,
-								'description' => 'Numeric calendar account key.',
-							),
-							'startDate'     => array(
-								'type'        => 'string',
-								'description' => 'Range start date in YYYY-MM-DD format.',
-							),
-							'endDate'       => array(
-								'type'        => 'string',
-								'description' => 'Range end date in YYYY-MM-DD format (max 62 days from startDate).',
-							),
-							'onlyAvailable' => array(
-								'type'        => 'boolean',
-								'default'     => true,
-								'description' => 'When true, returns only bookable days and slots.',
-							),
-							'context'       => array(
-								'type'        => 'string',
-								'enum'        => array('public', 'admin'),
-								'default'     => 'public',
-								'description' => 'Access context (public or admin).',
-							),
-						),
-					),
-					'output_schema'       => array(
-						'type'       => 'object',
-						'properties' => array(
-							'schemaVersion' => array('type' => 'string'),
-							'calendarKey'   => array('type' => 'integer'),
-							'type'          => array('type' => 'string'),
-							'timezone'      => array('type' => 'string'),
-							'currency'      => array('type' => 'string'),
-							'days'          => array('type' => 'array'),
-						),
-					),
-					'permission_callback' => array($this, 'checkAbilityPermission'),
-					'execute_callback'    => array($this, 'executeGetAvailabilityAbility'),
-					'meta'                => $readOnlyMeta,
-				)
-			);
+		foreach (booking_package_AiAgentSchemas::getAbilitySchemas($settings) as $name => $args) {
+			$permission = array($this, $args['permission_callback']);
+			if ($args['execute_callback'] === 'executeAdminSettingsAbility') {
+				// Bind the registered name and channel here, never from a request parameter.
+				$args['permission_callback'] = function ($input = null) use ($name, $permission) {
+					$start = microtime(true);
+					$result = $permission($input);
+					if (is_wp_error($result)) {
+						$this->logOutcome('abilities', $name, 'admin', $start, $result);
+					}
+					return $result;
+				};
+				$args['execute_callback'] = function ($input = array()) use ($name) {
+					return $this->executeAdminSettingsAbility($name, $input);
+				};
+			} else {
+				$args['permission_callback'] = $permission;
+				$args['execute_callback'] = array($this, $args['execute_callback']);
+			}
+			wp_register_ability($name, $args);
 		}
+	}
 
-		if ($settings['ai_agent_admin_read'] === 1) {
-			wp_register_ability(
-				'booking-package/list-bookings',
-				array(
-					'label'               => 'List Booked Reservations (Admin)',
-					'description'         => 'Retrieves booked reservations, start times, services, and customer details for a calendar across a YYYY-MM-DD date range (maximum 62 days). Requires authenticated administrator, manager, or editor credentials and Admin Read Access enabled. If rejected or an error occurs, report the exact error reason and recoveryHint to the user.',
-					'category'            => 'booking-package-admin',
-					'input_schema'        => array(
-						'type'                 => 'object',
-						'additionalProperties' => false,
-						'required'             => array('calendarKey', 'startDate'),
-						'properties'           => array(
-							'calendarKey' => array(
-								'type'        => 'integer',
-								'minimum'     => 1,
-								'description' => 'Numeric calendar account key.',
-							),
-							'startDate'   => array(
-								'type'        => 'string',
-								'description' => 'Range start date in YYYY-MM-DD format.',
-							),
-							'endDate'     => array(
-								'type'        => 'string',
-								'description' => 'Optional range end date in YYYY-MM-DD format (defaults to startDate; max 62 days).',
-							),
-							'status'      => array(
-								'type'        => 'string',
-								'enum'        => array('all', 'pending', 'approved', 'canceled'),
-								'default'     => 'all',
-								'description' => 'Filter by booking status.',
-							),
-							'limit'       => array(
-								'type'        => 'integer',
-								'minimum'     => 1,
-								'maximum'     => 200,
-								'default'     => 100,
-								'description' => 'Maximum number of bookings to return (1-200).',
-							),
-						),
-					),
-					'output_schema'       => array(
-						'type'       => 'object',
-						'properties' => array(
-							'schemaVersion' => array('type' => 'string'),
-							'calendarKey'   => array('type' => 'integer'),
-							'type'          => array('type' => 'string'),
-							'timezone'      => array('type' => 'string'),
-							'startDate'     => array('type' => 'string'),
-							'endDate'       => array('type' => 'string'),
-							'count'         => array('type' => 'integer'),
-							'bookings'      => array('type' => 'array'),
-						),
-					),
-					'permission_callback' => array($this, 'checkAdminBookingsAbilityPermission'),
-					'execute_callback'    => array($this, 'executeListBookingsAbility'),
-					'meta'                => array(
-						'show_in_rest' => true,
-						'mcp'          => array('public' => true, 'type' => 'tool'),
-						'annotations'  => array(
-							'readonly'    => true,
-							'destructive' => false,
-							'idempotent'  => true,
-						),
-					),
-				)
-			);
+	/** The shared operations recheck the external feature and permission at execution. */
+	private function executeAdminSettingsAbility($name, $input) {
+		$start = microtime(true);
+		$admin = $this->getAdminAssistant();
+		$key = intval($input['calendarKey'] ?? 0);
+		switch ($name) {
+			case 'booking-package/admin-get-calendar-state':
+				$result = $admin->getCalendarState($key, $input['startDate'] ?? '', $input['endDate'] ?? '', 'abilities');
+				break;
+			case 'booking-package/admin-bulk-upsert-schedules':
+				$result = $admin->bulkUpsertSchedules($input, 'abilities');
+				break;
+			case 'booking-package/admin-manage-regular-holidays':
+				$result = $admin->manageRegularHolidays($input, 'abilities');
+				break;
+			case 'booking-package/admin-bulk-upsert-services':
+				$result = $admin->bulkUpsertServices($input, 'abilities');
+				break;
+			case 'booking-package/admin-bulk-add-form-fields':
+				$result = $admin->bulkAddFormFields($input, 'abilities');
+				break;
+			case 'booking-package/admin-bulk-upsert-guests':
+				$result = $admin->bulkUpsertGuests($input, 'abilities');
+				break;
+			case 'booking-package/admin-bulk-upsert-coupons':
+				$result = $admin->bulkUpsertCoupons($input, 'abilities');
+				break;
+			case 'booking-package/admin-bulk-upsert-hotel-options':
+				$result = $admin->bulkUpsertHotelOptions($input, 'abilities');
+				break;
+			case 'booking-package/admin-bulk-upsert-taxes':
+				$result = $admin->bulkUpsertTaxes($input, 'abilities');
+				break;
+			case 'booking-package/admin-bulk-update-notifications':
+				$result = $admin->bulkUpdateNotifications($input, 'abilities');
+				break;
+			case 'booking-package/admin-get-user-state':
+				$result = $admin->getUserState('abilities');
+				break;
+			case 'booking-package/admin-bulk-update-user-form-fields':
+				$result = $admin->bulkUpdateUserFormFields($input, 'abilities');
+				break;
+			case 'booking-package/admin-bulk-update-user-notifications':
+				$result = $admin->bulkUpdateUserNotifications($input, 'abilities');
+				break;
+			case 'booking-package/admin-update-user-settings':
+				$result = $admin->updateUserSettingsAi($input, 'abilities');
+				break;
+			default:
+				$result = $this->makeError('INVALID_ABILITY', 'Unknown admin settings operation.', 400);
 		}
-
-		$finalizeMeta = array(
-			'public'       => true,
-			'show_in_rest' => true,
-			'mcp'          => array(
-				'public' => true,
-				'type'   => 'tool',
-			),
-			'annotations'  => array(
-				'readonly'    => false,
-				'destructive' => false,
-				'idempotent'  => true,
-			),
-		);
-
-		if ($settings['ai_agent_public_booking'] === 1 || $settings['ai_agent_admin_booking_write'] === 1) {
-			wp_register_ability(
-				'booking-package/prepare-booking',
-				array(
-					'label'               => 'Prepare Booking Quote',
-					'description'         => 'Validates booking rules, capacity, services, guests, hotel options, coupons, and customer form fields without locking inventory, returning authoritative pricing and a short-lived quoteToken. Before calling this tool, always present available services (including each service\'s sub-options in services[].options when present), guest types with their selectable ranges (minCount to maxCount / choices and prices), hotel rooms/options (for hotel calendars), payment methods, and required customer form fields from get-calendar-context and obtain the user\'s explicit choices; never auto-select, guess, or fabricate placeholder customer data unless the user explicitly asks to use specific test values. If rejected or an error occurs (including permission, validation, or client policy blocks), never assume the booking is ready; report the exact error code, reason, and recoveryHint to the user and guide them to adjust inputs or book directly on the site.',
-					'category' => 'booking-package-booking',
-					'input_schema'        => array(
-						'type'                 => 'object',
-						'additionalProperties' => false,
-						'required'             => array('calendarKey'),
-						'properties'           => array(
-							'calendarKey'      => array('type' => 'integer', 'minimum' => 1),
-							'bookingContext'   => array('type' => 'string', 'enum' => array('public', 'member', 'admin'), 'default' => 'public'),
-							'context'          => array('type' => 'string', 'enum' => array('public', 'member', 'admin')),
-							'scheduleKey'      => array('type' => 'integer', 'minimum' => 1),
-							'checkInDate'      => array('type' => 'string'),
-							'checkOutDate'     => array('type' => 'string'),
-							'checkInKey'       => array('type' => 'integer', 'minimum' => 1),
-							'checkOutKey'      => array('type' => 'integer', 'minimum' => 1),
-							'nights'           => array('type' => 'integer', 'minimum' => 1),
-							'applicantCount'   => array('type' => 'integer', 'minimum' => 1, 'default' => 1),
-							'services'         => array('type' => 'array'),
-							'guests'           => array('type' => array('array', 'object')),
-							'rooms'            => array('type' => 'array'),
-							'couponCode'       => array('type' => 'string'),
-							'customerForm'     => array('type' => 'object', 'additionalProperties' => true),
-							'paymentMethod'    => array('type' => 'string'),
-							'registeredUserId' => array('type' => 'integer', 'minimum' => 0),
-							'permalink'        => array('type' => 'string'),
-							'sendEmail'        => array('type' => 'boolean', 'default' => true),
-						),
-					),
-					'output_schema'       => array(
-						'type'       => 'object',
-						'properties' => array(
-							'schemaVersion'    => array('type' => 'string'),
-							'status'           => array('type' => 'string'),
-							'quoteToken'       => array('type' => 'string'),
-							'expiresAtIso'     => array('type' => 'string'),
-							'validationPassed' => array('type' => 'boolean'),
-							'calendarKey'      => array('type' => 'integer'),
-							'scheduleKey'      => array('type' => 'integer'),
-							'startIso'         => array('type' => 'string'),
-							'pricing'          => array('type' => 'object'),
-							'paymentRequired'  => array('type' => 'boolean'),
-							'paymentSession'   => array('type' => array('object', 'null')),
-							'nextAction'       => array('type' => 'object'),
-						),
-					),
-					'permission_callback' => array($this, 'checkBookingAbilityPermission'),
-					'execute_callback'    => array($this, 'executePrepareBookingAbility'),
-					'meta'                => $readOnlyMeta,
-				)
-			);
-
-			wp_register_ability(
-				'booking-package/finalize-booking',
-				array(
-					'label'               => 'Finalize Booking',
-					'description'         => 'Finalizes a previously prepared booking quote using quoteToken, idempotencyKey, and explicit humanConfirmed=true. If rejected or blocked (including permission errors, expired quoteToken, online payment requirements, or client execution policy blocks), never claim the booking is confirmed; explain the exact error reason and recoveryHint and instruct the user to complete the reservation directly on the booking page.',					
-					'category'            => 'booking-package-booking',
-					'input_schema'        => array(
-						'type'                 => 'object',
-						'additionalProperties' => false,
-						'required'             => array('quoteToken', 'idempotencyKey', 'humanConfirmed'),
-						'properties'           => array(
-							'quoteToken'         => array('type' => 'string', 'minLength' => 48, 'maxLength' => 48),
-							'idempotencyKey'     => array('type' => 'string', 'minLength' => 16, 'maxLength' => 128),
-							'humanConfirmed'     => array('type' => 'boolean'),
-							'bookingContext'     => array('type' => 'string', 'enum' => array('public', 'member', 'admin'), 'default' => 'public'),
-							'context'            => array('type' => 'string', 'enum' => array('public', 'member', 'admin')),
-							'calendarKey'        => array('type' => 'integer', 'minimum' => 1),
-							'paymentMethod'      => array('type' => 'string'),
-							'amountMinor'        => array('type' => 'integer', 'minimum' => 0),
-							'currency'           => array('type' => 'string'),
-							'paymentTokenType'   => array('type' => 'string', 'enum' => array('stripe_payment_intent', 'paypal_order', 'stripe_spt', 'agent_network_token')),
-							'paymentToken'       => array('type' => 'string', 'minLength' => 8, 'maxLength' => 512),
-							'agentApprovalProof' => array(
-								'type'                 => 'object',
-								'additionalProperties' => true,
-								'properties'           => array(
-									'protocol'    => array('type' => 'string'),
-									'mandateId'   => array('type' => 'string'),
-									'verifiedAt'  => array('type' => 'integer'),
-									'amountMinor' => array('type' => 'integer', 'minimum' => 0),
-									'currency'    => array('type' => 'string'),
-								),
-							),
-						),
-					),
-					'output_schema'       => array(
-						'type'       => 'object',
-						'properties' => array(
-							'schemaVersion'    => array('type' => 'string'),
-							'status'           => array('type' => 'string'),
-							'bookingKey'       => array('type' => 'integer'),
-							'bookingStatus'    => array('type' => 'string'),
-							'calendarKey'      => array('type' => 'integer'),
-							'startIso'         => array('type' => 'string'),
-							'totalMinor'       => array('type' => 'integer'),
-							'currency'         => array('type' => 'string'),
-							'totalFormatted'   => array('type' => 'string'),
-							'paymentMethod'    => array('type' => 'string'),
-							'paymentTokenType' => array('type' => array('string', 'null')),
-							'paymentStatus'    => array('type' => 'string'),
-							'cancellationUrl'  => array('type' => array('string', 'null')),
-						),
-					),
-					'permission_callback' => array($this, 'checkBookingAbilityPermission'),
-					'execute_callback'    => array($this, 'executeFinalizeBookingAbility'),
-					'meta'                => $finalizeMeta,
-				)
-			);
-		}
-
-		if ($settings['ai_agent_member_self_service'] === 1) {
-			wp_register_ability(
-				'booking-package/member-list-bookings',
-				array(
-					'label'               => 'List My Bookings (Member)',
-					'description'         => 'Lists reservations belonging exclusively to the currently authenticated WordPress user/member along with cancellation eligibility.',
-					'category'            => 'booking-package-booking',
-					'input_schema'        => array(
-						'type'                 => 'object',
-						'default'              => array(),
-						'additionalProperties' => false,
-						'properties'           => array(
-							'calendarKey' => array('type' => 'integer', 'minimum' => 1),
-							'status'      => array('type' => 'string', 'enum' => array('all', 'pending', 'approved', 'canceled'), 'default' => 'all'),
-							'limit'       => array('type' => 'integer', 'minimum' => 1, 'maximum' => 100, 'default' => 20),
-							'offset'      => array('type' => 'integer', 'minimum' => 0, 'default' => 0),
-						),
-					),
-					'output_schema'       => array(
-						'type'       => 'object',
-						'properties' => array(
-							'schemaVersion' => array('type' => 'string'),
-							'userId'        => array('type' => 'integer'),
-							'offset'        => array('type' => 'integer'),
-							'limit'         => array('type' => 'integer'),
-							'count'         => array('type' => 'integer'),
-							'bookings'      => array('type' => 'array'),
-						),
-					),
-					'permission_callback' => array($this, 'checkMemberSelfServicePermission'),
-					'execute_callback'    => array($this, 'executeMemberListBookingsAbility'),
-					'meta'                => $readOnlyMeta,
-				)
-			);
-
-			wp_register_ability(
-				'booking-package/member-cancel-booking',
-				array(
-					'label'               => 'Cancel My Booking (Member)',
-					'description'         => 'Cancels a reservation owned by the authenticated member according to calendar cancellation rules and deadlines. Refunds are never allowed on this path (allowRefund must be false). Requires a unique idempotencyKey.',
-					'category'            => 'booking-package-booking',
-					'input_schema'        => array(
-						'type'                 => 'object',
-						'additionalProperties' => false,
-						'required'             => array('bookingKey', 'idempotencyKey'),
-						'properties'           => array(
-							'bookingKey'     => array('type' => 'integer', 'minimum' => 1),
-							'idempotencyKey' => array('type' => 'string', 'minLength' => 16, 'maxLength' => 128),
-							'sendEmail'      => array('type' => 'boolean', 'default' => true),
-							'allowRefund'    => array('type' => 'boolean', 'default' => false),
-							'humanConfirmed' => array('type' => 'boolean'),
-						),
-					),
-					'output_schema'       => array(
-						'type'       => 'object',
-						'properties' => array(
-							'schemaVersion'  => array('type' => 'string'),
-							'status'         => array('type' => 'string'),
-							'bookingKey'     => array('type' => 'integer'),
-							'calendarKey'    => array('type' => 'integer'),
-							'previousStatus' => array('type' => 'string'),
-							'bookingStatus'  => array('type' => 'string'),
-							'refundExecuted' => array('type' => 'boolean'),
-						),
-					),
-					'permission_callback' => array($this, 'checkMemberSelfServicePermission'),
-					'execute_callback'    => array($this, 'executeMemberCancelBookingAbility'),
-					'meta'                => $finalizeMeta,
-				)
-			);
-		}
-
-		if ($settings['ai_agent_admin_booking_write'] === 1) {
-			$adminWriteMeta = array(
-				'show_in_rest' => true,
-				'mcp'          => array('public' => true, 'type' => 'tool'),
-				'annotations'  => array(
-					'readonly'    => false,
-					'destructive' => false,
-					'idempotent'  => true,
-				),
-			);
-			$adminDestructiveMeta = array(
-				'show_in_rest' => true,
-				'mcp'          => array('public' => true, 'type' => 'tool'),
-				'annotations'  => array(
-					'readonly'    => false,
-					'destructive' => true,
-					'idempotent'  => true,
-				),
-			);
-
-			wp_register_ability(
-				'booking-package/admin-update-booking-status',
-				array(
-					'label'               => 'Update Booking Status (Admin)',
-					'description'         => 'Updates a booking status (pending, approved, or canceled without refund), syncing remaining capacity and optional email notifications. Requires authenticated administrator, manager, or editor credentials and a unique idempotencyKey.',
-					'category'            => 'booking-package-admin',
-					'input_schema'        => array(
-						'type'                 => 'object',
-						'additionalProperties' => false,
-						'required'             => array('calendarKey', 'bookingKey', 'status', 'idempotencyKey'),
-						'properties'           => array(
-							'calendarKey'    => array('type' => 'integer', 'minimum' => 1),
-							'bookingKey'     => array('type' => 'integer', 'minimum' => 1),
-							'status'         => array('type' => 'string', 'enum' => array('pending', 'approved', 'canceled')),
-							'sendEmail'      => array('type' => 'boolean', 'default' => true),
-							'idempotencyKey' => array('type' => 'string', 'minLength' => 16, 'maxLength' => 128),
-						),
-					),
-					'output_schema'       => array(
-						'type'       => 'object',
-						'properties' => array(
-							'schemaVersion'  => array('type' => 'string'),
-							'status'         => array('type' => 'string'),
-							'calendarKey'    => array('type' => 'integer'),
-							'bookingKey'     => array('type' => 'integer'),
-							'previousStatus' => array('type' => 'string'),
-							'bookingStatus'  => array('type' => 'string'),
-							'sendEmail'      => array('type' => 'boolean'),
-						),
-					),
-					'permission_callback' => array($this, 'checkAdminBookingStatusPermission'),
-					'execute_callback'    => array($this, 'executeAdminUpdateBookingStatusAbility'),
-					'meta'                => $adminWriteMeta,
-				)
-			);
-
-			wp_register_ability(
-				'booking-package/admin-cancel-booking',
-				array(
-					'label'               => 'Cancel or Refund Booking (Admin Destructive)',
-					'description'         => 'Destructive two-stage booking cancellation, optional deletion, and optional online refund (paid plan + administrator/manager only). Always call with dryRun=true first to preview impact and obtain a confirmationToken, then execute with dryRun=false, confirmationToken, humanConfirmed=true, and idempotencyKey.',
-					'category'            => 'booking-package-admin',
-					'input_schema'        => array(
-						'type'                 => 'object',
-						'additionalProperties' => false,
-						'required'             => array('calendarKey', 'bookingKey'),
-						'properties'           => array(
-							'calendarKey'       => array('type' => 'integer', 'minimum' => 1),
-							'bookingKey'        => array('type' => 'integer', 'minimum' => 1),
-							'dryRun'            => array('type' => 'boolean', 'default' => true),
-							'allowRefund'       => array('type' => 'boolean', 'default' => false),
-							'deleteRecord'      => array('type' => 'boolean', 'default' => false),
-							'sendEmail'         => array('type' => 'boolean', 'default' => true),
-							'confirmationToken' => array('type' => 'string', 'minLength' => 48, 'maxLength' => 48),
-							'humanConfirmed'    => array('type' => 'boolean'),
-							'idempotencyKey'    => array('type' => 'string', 'minLength' => 16, 'maxLength' => 128),
-						),
-					),
-					'output_schema'       => array(
-						'type'       => 'object',
-						'properties' => array(
-							'schemaVersion'     => array('type' => 'string'),
-							'status'            => array('type' => 'string'),
-							'dryRun'            => array('type' => 'boolean'),
-							'confirmationToken' => array('type' => 'string'),
-							'calendarKey'       => array('type' => 'integer'),
-							'bookingKey'        => array('type' => 'integer'),
-							'refundExecuted'    => array('type' => 'boolean'),
-						),
-					),
-					'permission_callback' => array($this, 'checkAdminCancelBookingPermission'),
-					'execute_callback'    => array($this, 'executeAdminCancelBookingAbility'),
-					'meta'                => $adminDestructiveMeta,
-				)
-			);
-		}
-
-		if ($settings['ai_agent_admin_schedule_write'] === 1) {
-			$adminWriteMeta = array(
-				'show_in_rest' => true,
-				'mcp'          => array('public' => true, 'type' => 'tool'),
-				'annotations'  => array(
-					'readonly'    => false,
-					'destructive' => false,
-					'idempotent'  => true,
-				),
-			);
-			$adminDestructiveMeta = array(
-				'show_in_rest' => true,
-				'mcp'          => array('public' => true, 'type' => 'tool'),
-				'annotations'  => array(
-					'readonly'    => false,
-					'destructive' => true,
-					'idempotent'  => true,
-				),
-			);
-
-			wp_register_ability(
-				'booking-package/admin-upsert-schedule',
-				array(
-					'label'               => 'Create or Update Schedule Slots (Admin/Manager)',
-					'description'         => 'Creates or updates calendar schedule slots (capacity/rooms, remainder, paused state, title, bookingDeadlineMinutes, nightlyRate). Requires administrator or manager credentials and a unique idempotencyKey.',
-					'category'            => 'booking-package-admin',
-					'input_schema'        => array(
-						'type'                 => 'object',
-						'additionalProperties' => false,
-						'required'             => array('calendarKey', 'idempotencyKey'),
-						'properties'           => array(
-							'calendarKey'            => array('type' => 'integer', 'minimum' => 1),
-							'idempotencyKey'         => array('type' => 'string', 'minLength' => 16, 'maxLength' => 128),
-							'scheduleKey'            => array('type' => 'integer', 'minimum' => 1),
-							'date'                   => array('type' => 'string'),
-							'hour'                   => array('type' => 'integer', 'minimum' => 0, 'maximum' => 23),
-							'min'                    => array('type' => 'integer', 'minimum' => 0, 'maximum' => 59),
-							'minute'                 => array('type' => 'integer', 'minimum' => 0, 'maximum' => 59),
-							'title'                  => array('type' => 'string'),
-							'capacity'               => array('type' => 'integer', 'minimum' => 0),
-							'rooms'                  => array('type' => 'integer', 'minimum' => 0),
-							'remainder'              => array('type' => 'integer', 'minimum' => 0),
-							'paused'                 => array('type' => 'boolean'),
-							'bookingDeadlineMinutes' => array('type' => 'integer', 'minimum' => 0),
-							'nightlyRate'            => array('type' => 'integer', 'minimum' => 0),
-							'slots'                  => array('type' => 'array'),
-						),
-					),
-					'output_schema'       => array(
-						'type'       => 'object',
-						'properties' => array(
-							'schemaVersion' => array('type' => 'string'),
-							'status'        => array('type' => 'string'),
-							'calendarKey'   => array('type' => 'integer'),
-							'createdCount'  => array('type' => 'integer'),
-							'updatedCount'  => array('type' => 'integer'),
-							'count'         => array('type' => 'integer'),
-							'schedules'     => array('type' => 'array'),
-						),
-					),
-					'permission_callback' => array($this, 'checkAdminScheduleWritePermission'),
-					'execute_callback'    => array($this, 'executeAdminUpsertScheduleAbility'),
-					'meta'                => $adminWriteMeta,
-				)
-			);
-
-			wp_register_ability(
-				'booking-package/admin-delete-schedule',
-				array(
-					'label'               => 'Delete Schedule Slots (Admin/Manager Destructive)',
-					'description'         => 'Destructive two-stage schedule slot deletion by scheduleKey(s) or date range. Always call with dryRun=true first to preview affected slots and active booking impact and obtain a confirmationToken, then execute with dryRun=false, confirmationToken, humanConfirmed=true, and idempotencyKey.',
-					'category'            => 'booking-package-admin',
-					'input_schema'        => array(
-						'type'                 => 'object',
-						'additionalProperties' => false,
-						'required'             => array('calendarKey'),
-						'properties'           => array(
-							'calendarKey'            => array('type' => 'integer', 'minimum' => 1),
-							'scheduleKey'            => array('type' => 'integer', 'minimum' => 1),
-							'scheduleKeys'           => array('type' => 'array'),
-							'startDate'              => array('type' => 'string'),
-							'endDate'                => array('type' => 'string'),
-							'deletionType'           => array('type' => 'string', 'enum' => array('incomplete', 'perfect'), 'default' => 'incomplete'),
-							'cancelAffectedBookings' => array('type' => 'boolean', 'default' => false),
-							'dryRun'                 => array('type' => 'boolean', 'default' => true),
-							'confirmationToken'      => array('type' => 'string', 'minLength' => 48, 'maxLength' => 48),
-							'humanConfirmed'         => array('type' => 'boolean'),
-							'idempotencyKey'         => array('type' => 'string', 'minLength' => 16, 'maxLength' => 128),
-						),
-					),
-					'output_schema'       => array(
-						'type'       => 'object',
-						'properties' => array(
-							'schemaVersion'         => array('type' => 'string'),
-							'status'                => array('type' => 'string'),
-							'dryRun'                => array('type' => 'boolean'),
-							'confirmationToken'     => array('type' => 'string'),
-							'calendarKey'           => array('type' => 'integer'),
-							'affectedScheduleCount' => array('type' => 'integer'),
-							'affectedBookingCount'  => array('type' => 'integer'),
-						),
-					),
-					'permission_callback' => array($this, 'checkAdminScheduleWritePermission'),
-					'execute_callback'    => array($this, 'executeAdminDeleteScheduleAbility'),
-					'meta'                => $adminDestructiveMeta,
-				)
-			);
-		}
+		$this->logOutcome('abilities', $name, 'admin', $start, $result, array('calendar_key' => $key));
+		return $result;
 	}
 
 	/**
@@ -8697,6 +10365,47 @@ class booking_package_AiAgent {
 		$res = $this->getAvailability($calendarKey, $startDate, $endDate, $onlyAvailable, $context);
 		$this->logOutcome('abilities', 'booking-package/get-availability', $context, $startTime, $res, array('calendar_key' => intval($calendarKey)));
 		return $res;
+	}
+
+	/**
+	 * Execute callback for booking-package/find-available-slots.
+	 *
+	 * @param mixed $input Ability input.
+	 * @return array<string, mixed>|WP_Error
+	 */
+	public function executeFindAvailableSlotsAbility($input = array()) {
+		$startTime = microtime(true);
+		$in = is_array($input) ? $input : array();
+		$calendarKey = isset($in['calendarKey']) ? $in['calendarKey'] : 0;
+		$context = (isset($in['context']) && $in['context'] === 'admin') ? 'admin' : 'public';
+		$gate = $this->checkAbilityFeatureEnabled($context);
+		if (is_wp_error($gate)) {
+			$this->logOutcome('abilities', 'booking-package/find-available-slots', $context, $startTime, $gate, array('calendar_key' => intval($calendarKey)));
+			return $gate;
+		}
+		$res = $this->findAvailableSlots($in, $context);
+		$this->logOutcome('abilities', 'booking-package/find-available-slots', $context, $startTime, $res, array('calendar_key' => intval($calendarKey)));
+		return $res;
+	}
+
+	/**
+	 * Execute callback for booking-package/guest-get-booking.
+	 *
+	 * @param mixed $input Ability input.
+	 * @return array<string, mixed>|WP_Error
+	 */
+	public function executeGuestGetBookingAbility($input = array()) {
+		return $this->guestGetBooking(is_array($input) ? $input : array(), 'abilities');
+	}
+
+	/**
+	 * Execute callback for booking-package/guest-cancel-booking.
+	 *
+	 * @param mixed $input Ability input.
+	 * @return array<string, mixed>|WP_Error
+	 */
+	public function executeGuestCancelBookingAbility($input = array()) {
+		return $this->guestCancelBooking(is_array($input) ? $input : array(), 'abilities');
 	}
 
 	/**
@@ -8793,6 +10502,16 @@ class booking_package_AiAgent {
 	}
 
 	/**
+	 * Execute callback for booking-package/admin-reschedule-booking.
+	 *
+	 * @param mixed $input Ability input.
+	 * @return array<string, mixed>|WP_Error
+	 */
+	public function executeAdminRescheduleBookingAbility($input = array()) {
+		return $this->adminRescheduleBooking(is_array($input) ? $input : array(), 'abilities');
+	}
+
+	/**
 	 * Execute callback for booking-package/admin-upsert-schedule.
 	 *
 	 * @param mixed $input Ability input.
@@ -8822,6 +10541,16 @@ class booking_package_AiAgent {
 		$adminEnabled = self::isAdminKillSwitchEnabled();
 
 		if ($adminEnabled) {
+			register_rest_route(
+				'booking-package/v1',
+				'/admin-ai/schemas',
+				array(
+					'methods'             => WP_REST_Server::READABLE,
+					'callback'            => array($this, 'restGetAdminAiSchemas'),
+					'permission_callback' => array($this, 'checkAdminDashboardRestPermission'),
+				)
+			);
+
 			register_rest_route(
 				'booking-package/v1',
 				'/admin-ai/calendars',
@@ -9016,6 +10745,16 @@ class booking_package_AiAgent {
 
 		register_rest_route(
 			'booking-package/v1',
+			'/agent/webmcp-schemas',
+			array(
+				'methods'             => WP_REST_Server::READABLE,
+				'callback'            => array($this, 'restGetWebMcpSchemas'),
+				'permission_callback' => array($this, 'checkPublicRestPermission'),
+			)
+		);
+
+		register_rest_route(
+			'booking-package/v1',
 			'/agent/calendars',
 			array(
 				'methods'             => WP_REST_Server::READABLE,
@@ -9065,6 +10804,58 @@ class booking_package_AiAgent {
 						'default'  => true,
 					),
 				),
+			)
+		);
+
+		register_rest_route(
+			'booking-package/v1',
+			'/agent/calendars/(?P<calendarKey>\d+)/available-slots',
+			array(
+				'methods'             => WP_REST_Server::READABLE,
+				'callback'            => array($this, 'restFindAvailableSlots'),
+				'permission_callback' => array($this, 'checkPublicRestPermission'),
+				'args'                => array(
+					'calendarKey' => array(
+						'required'          => true,
+						'sanitize_callback' => 'absint',
+					),
+					'startDate'   => array(
+						'required'          => false,
+						'sanitize_callback' => 'sanitize_text_field',
+					),
+					'endDate'     => array(
+						'required'          => false,
+						'sanitize_callback' => 'sanitize_text_field',
+					),
+					'timeFrom'    => array(
+						'required'          => false,
+						'sanitize_callback' => 'sanitize_text_field',
+					),
+					'timeTo'      => array(
+						'required'          => false,
+						'sanitize_callback' => 'sanitize_text_field',
+					),
+				),
+			)
+		);
+
+		register_rest_route(
+			'booking-package/v1',
+			'/agent/guest-bookings/lookup',
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => array($this, 'restGuestGetBooking'),
+				'permission_callback' => array($this, 'checkPublicRestPermission'),
+			)
+		);
+
+		register_rest_route(
+			'booking-package/v1',
+			'/agent/guest-bookings/cancel',
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => array($this, 'restGuestCancelBooking'),
+				'permission_callback' => array($this, 'checkPublicBookingRestPermission'),
 			)
 		);
 
@@ -9175,6 +10966,20 @@ class booking_package_AiAgent {
 
 		register_rest_route(
 			'booking-package/v1',
+			'/agent/calendars/(?P<calendarKey>\d+)/bookings/(?P<bookingKey>\d+)/reschedule',
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => array($this, 'restAdminRescheduleBooking'),
+				'permission_callback' => array($this, 'checkAdminRescheduleBookingPermission'),
+				'args'                => array(
+					'calendarKey' => array('required' => true, 'sanitize_callback' => 'absint'),
+					'bookingKey'  => array('required' => true, 'sanitize_callback' => 'absint'),
+				),
+			)
+		);
+
+		register_rest_route(
+			'booking-package/v1',
 			'/agent/calendars/(?P<calendarKey>\d+)/schedules',
 			array(
 				'methods'             => WP_REST_Server::CREATABLE,
@@ -9249,9 +11054,13 @@ class booking_package_AiAgent {
 	public function checkPublicBookingRestPermission($request) {
 		$startTime = microtime(true);
 		$route = ($request instanceof WP_REST_Request) ? (string) $request->get_route() : '';
-		$ability = (strpos($route, '/bookings/finalize') !== false)
-			? 'booking-package/finalize-booking'
-			: 'booking-package/prepare-booking';
+		if (strpos($route, '/guest-bookings/cancel') !== false) {
+			$ability = 'booking-package/guest-cancel-booking';
+		} else if (strpos($route, '/bookings/finalize') !== false) {
+			$ability = 'booking-package/finalize-booking';
+		} else {
+			$ability = 'booking-package/prepare-booking';
+		}
 
 		if (!self::isKillSwitchEnabled()) {
 			$err = $this->makeError(
@@ -9390,32 +11199,12 @@ class booking_package_AiAgent {
 	 * @return array<string, mixed>
 	 */
 	private function buildAgentGuideMetadata($settings, $baseUrl) {
-		$abilities = array();
-		if ($settings['ai_agent_public_read'] === 1 || $settings['ai_agent_admin_read'] === 1) {
-			$abilities[] = 'booking-package/list-calendars';
-			$abilities[] = 'booking-package/get-calendar-context';
-			$abilities[] = 'booking-package/get-availability';
+		$abilities = [];
+		foreach (booking_package_AiAgentSchemas::getAbilitySchemas($settings) as $name => $schema) {
+			if (in_array('public', $schema['meta']['scopes'] ?? [], true)) {
+				$abilities[] = $name;
+			}
 		}
-		if ($settings['ai_agent_admin_read'] === 1) {
-			$abilities[] = 'booking-package/list-bookings';
-		}
-		if ($settings['ai_agent_public_booking'] === 1 || $settings['ai_agent_admin_booking_write'] === 1) {
-			$abilities[] = 'booking-package/prepare-booking';
-			$abilities[] = 'booking-package/finalize-booking';
-		}
-		if ($settings['ai_agent_member_self_service'] === 1) {
-			$abilities[] = 'booking-package/member-list-bookings';
-			$abilities[] = 'booking-package/member-cancel-booking';
-		}
-		if ($settings['ai_agent_admin_booking_write'] === 1) {
-			$abilities[] = 'booking-package/admin-update-booking-status';
-			$abilities[] = 'booking-package/admin-cancel-booking';
-		}
-		if ($settings['ai_agent_admin_schedule_write'] === 1) {
-			$abilities[] = 'booking-package/admin-upsert-schedule';
-			$abilities[] = 'booking-package/admin-delete-schedule';
-		}
-
 		$openapiUrl = $baseUrl . '/openapi.json';
 
 		return array(
@@ -9434,17 +11223,17 @@ class booking_package_AiAgent {
 				'pciRawCardRejected'       => true,
 			),
 			'authentication'    => array(
-				'publicEndpoints'  => 'No authentication required for /openapi.json, /agent (legacy), /calendars, /context, /availability, /bookings/prepare, and /bookings/finalize (with bookingContext=public).',
-				'customGptActions' => 'Use the single OpenAPI URL ' . $openapiUrl . ' for public availability checks, custom REST API integrations, or OpenAPI-compatible AI clients (no authentication required for public availability & booking, or HTTP Basic Auth with WordPress Application Passwords for member self-service and admin management; use the MCP endpoint for MCP clients).',
+				'publicEndpoints'  => 'No authentication required for /openapi.json, /agent (legacy), /calendars, /context, /availability, /available-slots, /bookings/prepare, /bookings/finalize (with bookingContext=public), /guest-bookings/lookup, and /guest-bookings/cancel (guest lookup/cancel require bookingKey + cancellationToken/email on paid-plan calendars with cancellationOfBooking=1).',
+				'openApiClients'   => 'Use the single OpenAPI URL ' . $openapiUrl . ' for public availability checks, custom REST API integrations, or OpenAPI-compatible AI clients (no authentication required for public availability & booking, or HTTP Basic Auth with WordPress Application Passwords for member self-service and admin management; use the MCP endpoint for MCP clients).',
 				'memberEndpoints'  => 'WordPress Application Passwords (HTTP Basic Auth) or logged-in session required for GET /me/bookings and POST /me/bookings/{bookingKey}/cancel (own bookings only; refunds disallowed).',
-				'adminEndpoints'   => 'WordPress Application Passwords (HTTP Basic Auth) with administrator, manager, or editor permissions required for GET /calendars/{calendarKey}/bookings, POST /calendars/{calendarKey}/bookings/{bookingKey}/status, POST /calendars/{calendarKey}/bookings/{bookingKey}/cancel (refund/delete restricted to admin/manager + paid plan), POST /calendars/{calendarKey}/schedules, and POST /calendars/{calendarKey}/schedules/delete (admin/manager only).',
+				'adminEndpoints'   => 'WordPress Application Passwords (HTTP Basic Auth) with administrator, manager, or editor permissions required for GET /calendars/{calendarKey}/bookings, POST /calendars/{calendarKey}/bookings/{bookingKey}/status, POST /calendars/{calendarKey}/bookings/{bookingKey}/cancel (refund/delete restricted to admin/manager + paid plan), POST /calendars/{calendarKey}/bookings/{bookingKey}/reschedule (Day calendars only, two-step dryRun flow), POST /calendars/{calendarKey}/schedules, and POST /calendars/{calendarKey}/schedules/delete (both schedule routes require calendar settings permission).',
 				'mcpEndpoint'      => 'WordPress MCP Adapter (/wp-json/mcp/mcp-adapter-default-server) requires WordPress Application Passwords (HTTP Basic Auth). Clients that only support OAuth or unauthenticated MCP should use these public REST endpoints instead.',
 			),
 			'instructionsForAi' => array(
 				'bookingFlow'    => array(
 					'1. Call GET /calendars to discover open calendars (calendarKey, type, timezone, currency). If multiple calendars exist, ask the user which calendar to use.',
 					'2. Call GET /calendars/{calendarKey}/context to inspect services, guests, hotelOptions (for hotel calendars), payment methods, and required customerForm fields.',
-					'3. Call GET /calendars/{calendarKey}/availability?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD to get bookable scheduleKey slots or hotel nights.',
+					'3. Call GET /calendars/{calendarKey}/availability?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD (or GET /calendars/{calendarKey}/available-slots with weekday/time/capacity/nights filters) to get bookable scheduleKey slots or hotel nights.',
 					'4. Present the available choices from /context and /availability to the user and collect their explicit selections before preparing a quote: date/time or stay dates, services (for day calendars), guest types and counts, rooms and hotelOptions (for hotel calendars), paymentMethod (if multiple), and all required customerForm fields.',
 					'5. Call POST /bookings/prepare only with the user-selected inputs to validate rules and obtain a short-lived quoteToken, authoritative pricing, and (if online payment is required) paymentRequired=true with paymentSession.',
 					'6. Show the prepared summary (calendar, date/time or stay dates, selected services/options, guest breakdown, customer details, payment method, and total price) and ask for explicit confirmation. For online payments, complete browser checkout via paymentSession (to obtain paymentTokenType + paymentToken) or provide an authorized single-use agent token (stripe_spt / agent_network_token) with agentApprovalProof when enabled, then call POST /bookings/finalize with quoteToken, idempotencyKey, and humanConfirmed=true.',
@@ -9456,6 +11245,11 @@ class booking_package_AiAgent {
 					'For hotel calendars, always ask the user for check-in/check-out dates, room count, guest types/counts per room (with selectable minCount to maxCount ranges), and applicable hotelOptions from /context before calling POST /bookings/prepare.',
 					'Never invent or fill dummy/placeholder customerForm data (name, email, phone, address, etc.) unless the user explicitly instructs you to use specific test values.',
 				),
+				'guestFlow'      => array(
+					'1. Guest booking lookup and cancellation are available ONLY on paid-plan calendars where cancellationOfBooking is enabled.',
+					'2. Call POST /guest-bookings/lookup with bookingKey and either cancellationToken or the registered guest email address to inspect status, pricing, and canCancel eligibility.',
+					'3. To cancel a guest booking, present the booking summary, obtain explicit user confirmation, and call POST /guest-bookings/cancel with bookingKey, cancellationToken or email, humanConfirmed=true, and a unique idempotencyKey (online refunds are never issued on guest paths).',
+				),
 				'memberFlow'     => array(
 					'1. Call GET /me/bookings with the member\'s HTTP Basic Auth (WordPress Application Password) to inspect only their own bookings and canCancel eligibility.',
 					'2. To cancel a member booking, confirm with the user and call POST /me/bookings/{bookingKey}/cancel with a unique idempotencyKey (allowRefund is always prohibited on member paths).',
@@ -9464,7 +11258,8 @@ class booking_package_AiAgent {
 					'1. To inspect reservations, call GET /calendars/{calendarKey}/bookings with administrator/manager/editor HTTP Basic Auth.',
 					'2. To approve/pend/cancel a reservation without refund, call POST /calendars/{calendarKey}/bookings/{bookingKey}/status with status and idempotencyKey.',
 					'3. To cancel/delete/refund a reservation, ALWAYS call POST /calendars/{calendarKey}/bookings/{bookingKey}/cancel with dryRun=true first, present the impact preview and confirmationToken to the human operator, then execute with dryRun=false, confirmationToken, humanConfirmed=true, and idempotencyKey.',
-					'4. To create or update schedule slots (capacity, remainder, stop, title), call POST /calendars/{calendarKey}/schedules with idempotencyKey (administrator/manager only).',
+					'3b. To move a Day calendar booking to another open slot, ALWAYS call POST /calendars/{calendarKey}/bookings/{bookingKey}/reschedule with newScheduleKey and dryRun=true first to preview oldSlot, newSlot, and priceDifferenceMinor, then execute with dryRun=false, confirmationToken, and a unique idempotencyKey (hotel calendars and canceled bookings are rejected; price differences are informational only).',
+					'4. To create or update schedule slots (capacity, remainder, stop, title), call POST /calendars/{calendarKey}/schedules with idempotencyKey and calendar settings permission.',
 					'5. To delete schedule slots, ALWAYS call POST /calendars/{calendarKey}/schedules/delete with dryRun=true first to preview affected slots and bookings, then execute with dryRun=false, confirmationToken, humanConfirmed=true, and idempotencyKey.',
 				),
 				'errorHandling'  => 'If any request fails or is blocked (including permission errors, validation errors, online payment requirements, or client execution policy blocks), never assume or claim success. Report the exact error code, message, and recoveryHint to the user and guide them to adjust inputs or complete the booking on the site.',
@@ -9523,6 +11318,28 @@ class booking_package_AiAgent {
 					'params'      => array('startDate (YYYY-MM-DD)', 'endDate (YYYY-MM-DD, max 62 days)', 'onlyAvailable (bool, optional)'),
 					'example'     => array('url' => $baseUrl . '/calendars/1/availability?startDate=2026-12-15&endDate=2026-12-15&onlyAvailable=false'),
 					'description' => 'Returns bookable dates, slots, and remaining capacity.',
+				),
+				array(
+					'method'      => 'GET',
+					'url'         => $baseUrl . '/calendars/{calendarKey}/available-slots',
+					'auth'        => 'public',
+					'whenToUse'   => 'When searching for top matching bookable slots or hotel multi-night windows filtered by weekdays, timeFrom/timeTo, applicantCount, nights, or active serviceKeys.',
+					'params'      => array('startDate', 'endDate (max 62 days)', 'weekdays (0..6)', 'timeFrom (HH:MM)', 'timeTo (HH:MM)', 'applicantCount (>=1)', 'nights (>=1, hotel)', 'serviceKeys', 'limit (1..50)'),
+					'description' => 'Smart search returning top ranked available Day slots or Hotel check-in/check-out windows with totalMatched and truncated.',
+				),
+				array(
+					'method'      => 'POST',
+					'url'         => $baseUrl . '/guest-bookings/lookup',
+					'auth'        => 'public (bookingKey + cancellationToken or email; paid plan + cancellationOfBooking=1 required)',
+					'whenToUse'   => 'When a guest wants to inspect an existing reservation without logging in (available only on paid-plan calendars with cancellationOfBooking enabled).',
+					'description' => 'Verifies bookingKey with cancellationToken or email and returns sanitized booking summary and canCancel eligibility.',
+				),
+				array(
+					'method'      => 'POST',
+					'url'         => $baseUrl . '/guest-bookings/cancel',
+					'auth'        => 'public (bookingKey + cancellationToken or email; paid plan + cancellationOfBooking=1 required)',
+					'whenToUse'   => 'When a guest confirms canceling an existing reservation without logging in (no online refunds).',
+					'description' => 'Cancels a verified guest booking using humanConfirmed=true and idempotencyKey without issuing online refunds.',
 				),
 				array(
 					'method'      => 'GET',
@@ -9604,21 +11421,57 @@ class booking_package_AiAgent {
 				),
 				array(
 					'method'      => 'POST',
+					'url'         => $baseUrl . '/calendars/{calendarKey}/bookings/{bookingKey}/reschedule',
+					'auth'        => 'admin (WordPress Application Passwords Basic Auth)',
+					'whenToUse'   => 'When an administrator, manager, or editor moves an active Day calendar booking to another open schedule slot: call dryRun=true first to preview oldSlot, newSlot, and priceDifferenceMinor and get confirmationToken, then dryRun=false with confirmationToken and idempotencyKey.',
+					'description' => 'Atomically reschedules a Day booking (row-locked transaction) and returns old/new slot details and price difference.',
+				),
+				array(
+					'method'      => 'POST',
 					'url'         => $baseUrl . '/calendars/{calendarKey}/schedules',
-					'auth'        => 'admin/manager (WordPress Application Passwords Basic Auth)',
-					'whenToUse'   => 'When an administrator or manager creates or updates schedule slots (capacity/rooms, remainder, paused, title, bookingDeadlineMinutes, nightlyRate).',
+					'auth'        => 'Calendar settings permission (WordPress Application Passwords Basic Auth)',
+					'whenToUse'   => 'When an authorized calendar editor creates or updates schedule slots (capacity/rooms, remainder, paused, title, bookingDeadlineMinutes, nightlyRate).',
 					'description' => 'Creates or updates calendar schedule slots using idempotencyKey.',
 				),
 				array(
 					'method'      => 'POST',
 					'url'         => $baseUrl . '/calendars/{calendarKey}/schedules/delete',
-					'auth'        => 'admin/manager (WordPress Application Passwords Basic Auth)',
+					'auth'        => 'Calendar settings permission (WordPress Application Passwords Basic Auth)',
 					'whenToUse'   => 'Destructive two-stage operation: call dryRun=true first to preview affected slots and booking count, then dryRun=false with confirmationToken, humanConfirmed=true, and idempotencyKey.',
 					'description' => 'Deletes schedule slots by scheduleKey(s) or date range in two confirmed stages.',
 				),
 		);
 
 		return $this->createNoCacheRestResponse($guide);
+	}
+
+	private function hasGuestCancellation($calendarKeys) {
+		$schedule = $this->createSchedule();
+		$accounts = $schedule->getCalendarAccountListData('`key`, `status`, `aiAgentMode`, `cancellationOfBooking`');
+		foreach ((array) $accounts as $account) {
+			if ($calendarKeys && !in_array(intval($account['key']), $calendarKeys, true)) {
+				continue;
+			}
+			if ($account['status'] !== 'open' || $this->normalizeAiAgentMode($account['aiAgentMode']) === 'disabled') {
+				continue;
+			}
+			if (intval($account['isExtensionsValid'] ?? 0) === 1 && intval($account['cancellationOfBooking'] ?? 0) === 1) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	public function restGetWebMcpSchemas($request) {
+		$settings = $this->getSettings();
+		$tools = array();
+		if ($settings['ai_agent_webmcp_enabled'] === 1) {
+			$tools = booking_package_AiAgentSchemas::getWebMcpSchemas(
+				$settings['ai_agent_public_booking'] === 1,
+				$this->hasGuestCancellation(array())
+			);
+		}
+		return $this->createNoCacheRestResponse(array('tools' => $tools), 200);
 	}
 
 	/**
@@ -9646,33 +11499,17 @@ class booking_package_AiAgent {
 			'6) Before calling POST /bookings/finalize, always present the full prepared quote summary and authoritative total price returned by POST /bookings/prepare and obtain explicit human confirmation (humanConfirmed=true).',
 		));
 
-		$errorSchema = array(
-			'type'       => 'object',
-			'properties' => array(
-				'code'    => array('type' => 'string'),
-				'message' => array('type' => 'string'),
-				'data'    => array(
-					'type'       => 'object',
-					'properties' => array(
-						'status'       => array('type' => 'integer'),
-						'field'        => array('type' => array('string', 'null')),
-						'recoveryHint' => array('type' => 'string'),
-					),
-				),
-			),
-		);
-
 		$schema = array(
 			'openapi'                 => '3.1.0',
 			'info'                    => array(
 				'title'       => sprintf('%s - Booking Package AI Agent API', $siteName),
 				'version'     => '1.0.0',
 				'description' => 'Unified Booking Package AI Agent API (public, member self-service, and admin booking/schedule management). '
-					. 'AUTHENTICATION: Public booking operations (/calendars, /calendars/{calendarKey}/context, /calendars/{calendarKey}/availability, /bookings/prepare, /bookings/finalize) require NO authentication (security: []). '
-					. 'Member self-service (/me/bookings, /me/bookings/{bookingKey}/cancel) and Admin operations (/calendars/{calendarKey}/bookings, /bookings/{bookingKey}/status, /bookings/{bookingKey}/cancel, /schedules, /schedules/delete) REQUIRE WordPress Application Passwords via HTTP Basic Auth (security: [{"basicAuth": []}]). '
+					. 'AUTHENTICATION: Public booking operations (/calendars, /calendars/{calendarKey}/context, /calendars/{calendarKey}/availability, /calendars/{calendarKey}/available-slots, /bookings/prepare, /bookings/finalize, /guest-bookings/lookup, /guest-bookings/cancel) require NO WordPress login (security: []); guest booking lookup/cancel require bookingKey + cancellationToken or email and are restricted to paid-plan calendars with cancellationOfBooking=1 (no online refunds). '
+					. 'Member self-service (/me/bookings, /me/bookings/{bookingKey}/cancel) and Admin operations (/calendars/{calendarKey}/bookings, /bookings/{bookingKey}/status, /bookings/{bookingKey}/cancel, /bookings/{bookingKey}/reschedule, /schedules, /schedules/delete) REQUIRE WordPress Application Passwords via HTTP Basic Auth (security: [{"basicAuth": []}]). '
 					. 'ONLINE PAYMENTS: PCI raw card numbers/CVC are always rejected. When paymentRequired=true, complete browser checkout via paymentSession or submit an authorized payment token (supportedTokenTypes listed in x-booking-package-guide.capabilities). '
 					. 'MEMBER FLOW: Call GET /me/bookings to inspect own bookings and canCancel eligibility; confirm with the user before calling POST /me/bookings/{bookingKey}/cancel with idempotencyKey (refunds are prohibited on member paths). '
-					. 'ADMIN & DESTRUCTIVE OPERATIONS: POST /calendars/{calendarKey}/bookings/{bookingKey}/cancel and POST /calendars/{calendarKey}/schedules/delete enforce a mandatory two-step flow: first call with dryRun=true to preview impact and obtain a short-lived confirmationToken, then re-call with dryRun=false, confirmationToken, humanConfirmed=true, and a unique idempotencyKey. '
+					. 'ADMIN & DESTRUCTIVE OPERATIONS: POST /calendars/{calendarKey}/bookings/{bookingKey}/cancel, POST /calendars/{calendarKey}/bookings/{bookingKey}/reschedule, and POST /calendars/{calendarKey}/schedules/delete enforce a mandatory two-step flow: first call with dryRun=true to preview impact and obtain a short-lived confirmationToken, then re-call with dryRun=false, confirmationToken, humanConfirmed=true (cancel/delete), and a unique idempotencyKey. '
 					. 'Public booking workflow: (1) GET /calendars, (2) GET /calendars/{calendarKey}/context, (3) GET /calendars/{calendarKey}/availability, '
 					. '(4) POST /bookings/prepare after collecting all explicit user choices, (5) POST /bookings/finalize only after explicit user confirmation of the prepared summary and total price. '
 					. 'ERROR HANDLING: Never assume or claim success on any error or policy block; report the exact error code, message, and recoveryHint. '
@@ -9687,628 +11524,7 @@ class booking_package_AiAgent {
 			),
 			'security'                => array(),
 			'x-booking-package-guide' => $guideMetadata,
-			'paths'                   => array(
-				'/calendars' => array(
-					'get' => array(
-						'operationId'            => 'listCalendars',
-						'summary'                => 'List open AI-enabled booking calendars',
-						'description'            => 'Returns open calendars enabled for public AI Agent access, including calendarKey, name, type (day or hotel), timezone, currency, status, aiAgentMode, and aiAgentNotes. If multiple calendars exist, present them and ask the user which calendar to use.',
-						'security'               => array(),
-						'x-openai-isConsequential' => false,
-						'responses'              => array(
-							'200' => array(
-								'description' => 'List of open AI-enabled calendars.',
-								'content'     => array(
-									'application/json' => array(
-										'schema' => array(
-											'type'       => 'object',
-											'properties' => array(
-												'schemaVersion' => array('type' => 'string'),
-												'calendars'     => array(
-													'type'  => 'array',
-													'items' => array(
-														'type'       => 'object',
-														'properties' => array(
-															'calendarKey'  => array('type' => 'integer'),
-															'name'         => array('type' => 'string'),
-															'type'         => array('type' => 'string', 'enum' => array('day', 'hotel')),
-															'timezone'     => array('type' => 'string'),
-															'currency'     => array('type' => 'string'),
-															'status'       => array('type' => 'string'),
-															'aiAgentMode'  => array('type' => 'string', 'enum' => array('read_only', 'booking_enabled')),
-															'aiAgentNotes' => array('type' => 'string'),
-														),
-													),
-												),
-											),
-										),
-									),
-								),
-							),
-							'403' => array(
-								'description' => 'AI Agent public read access is disabled.',
-								'content'     => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse'))),
-							),
-						),
-					),
-				),
-				'/calendars/{calendarKey}/context' => array(
-					'get' => array(
-						'operationId'            => 'getCalendarContext',
-						'summary'                => 'Get calendar booking rules, services, guests, hotel options, payment methods, and customer form fields',
-						'description'            => 'Returns selectable booking options and rules: services (with sub-options), guests (minCount/maxCount/prices), hotelOptions, paymentMethods, and required customerForm fields. Always inspect and present choices to the user before POST /bookings/prepare.',
-						'security'               => array(),
-						'x-openai-isConsequential' => false,
-						'parameters'             => array(
-							array(
-								'name'        => 'calendarKey',
-								'in'          => 'path',
-								'required'    => true,
-								'description' => 'Numeric calendarKey obtained from GET /calendars.',
-								'schema'      => array('type' => 'integer', 'minimum' => 1),
-							),
-						),
-						'responses'              => array(
-							'200' => array(
-								'description' => 'Calendar configuration, selectable options, and required form fields.',
-								'content'     => array(
-									'application/json' => array(
-										'schema' => array(
-											'type'       => 'object',
-											'properties' => array(
-												'schemaVersion'  => array('type' => 'string'),
-												'calendar'       => array('type' => 'object'),
-												'bookingRules'   => array('type' => 'object'),
-												'services'       => array('type' => 'array', 'items' => array('type' => 'object')),
-												'guests'         => array('type' => 'array', 'items' => array('type' => 'object')),
-												'hotelOptions'   => array('type' => 'array', 'items' => array('type' => 'object')),
-												'paymentMethods' => array('type' => 'array', 'items' => array('type' => 'object')),
-												'formFields'     => array('type' => 'array', 'items' => array('type' => 'object')),
-											),
-										),
-									),
-								),
-							),
-							'403' => array(
-								'description' => 'Calendar is not available for public AI Agent access.',
-								'content'     => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse'))),
-							),
-							'404' => array(
-								'description' => 'Calendar not found.',
-								'content'     => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse'))),
-							),
-						),
-					),
-				),
-				'/calendars/{calendarKey}/availability' => array(
-					'get' => array(
-						'operationId'            => 'getAvailability',
-						'summary'                => 'Check bookable dates, time slots, and remaining capacity',
-						'description'            => 'Returns bookable dates, scheduleKey time slots (for day calendars) or hotel nights (for hotel calendars), and remaining capacity for up to 62 days.',
-						'security'               => array(),
-						'x-openai-isConsequential' => false,
-						'parameters'             => array(
-							array(
-								'name'        => 'calendarKey',
-								'in'          => 'path',
-								'required'    => true,
-								'description' => 'Numeric calendarKey obtained from GET /calendars.',
-								'schema'      => array('type' => 'integer', 'minimum' => 1),
-							),
-							array(
-								'name'        => 'startDate',
-								'in'          => 'query',
-								'required'    => false,
-								'description' => 'Start date in YYYY-MM-DD format (defaults to today in site timezone).',
-								'schema'      => array('type' => 'string', 'format' => 'date'),
-							),
-							array(
-								'name'        => 'endDate',
-								'in'          => 'query',
-								'required'    => false,
-								'description' => 'End date in YYYY-MM-DD format (max 62-day range; defaults to startDate + 6 days).',
-								'schema'      => array('type' => 'string', 'format' => 'date'),
-							),
-							array(
-								'name'        => 'onlyAvailable',
-								'in'          => 'query',
-								'required'    => false,
-								'description' => 'When true (default), returns only currently bookable slots/dates. Pass false to inspect full or closed slots as well.',
-								'schema'      => array('type' => 'boolean', 'default' => true),
-							),
-						),
-						'responses'              => array(
-							'200' => array(
-								'description' => 'Available dates, time slots, and remaining capacity.',
-								'content'     => array(
-									'application/json' => array(
-										'schema' => array(
-											'type'       => 'object',
-											'properties' => array(
-												'schemaVersion' => array('type' => 'string'),
-												'calendarKey'   => array('type' => 'integer'),
-												'type'          => array('type' => 'string'),
-												'timezone'      => array('type' => 'string'),
-												'currency'      => array('type' => 'string'),
-												'startDate'     => array('type' => 'string'),
-												'endDate'       => array('type' => 'string'),
-												'slots'         => array('type' => 'array', 'items' => array('type' => 'object')),
-												'dates'         => array('type' => 'array', 'items' => array('type' => 'object')),
-											),
-										),
-									),
-								),
-							),
-							'400' => array(
-								'description' => 'Invalid date format or date range exceeds 62 days.',
-								'content'     => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse'))),
-							),
-							'403' => array(
-								'description' => 'Calendar is not available for public AI Agent access.',
-								'content'     => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse'))),
-							),
-						),
-					),
-				),
-				'/bookings/prepare' => array(
-					'post' => array(
-						'operationId'            => 'prepareBooking',
-						'summary'                => 'Validate booking inputs and prepare an authoritative price quote and quoteToken',
-						'description'            => 'Validates booking rules, capacity, services/sub-options, guests, hotel rooms/options, paymentMethod, and required customerForm fields without locking inventory, returning pricing and a short-lived quoteToken. Never auto-select options or fill dummy customer data.',
-						'security'               => array(),
-						'x-openai-isConsequential' => false,
-						'requestBody'            => array(
-							'required' => true,
-							'content'  => array(
-								'application/json' => array(
-									'schema' => array('$ref' => '#/components/schemas/PrepareBookingRequest'),
-								),
-							),
-						),
-						'responses'              => array(
-							'200' => array(
-								'description' => 'Booking inputs validated and quote prepared.',
-								'content'     => array(
-									'application/json' => array(
-										'schema' => array(
-											'type'       => 'object',
-											'properties' => array(
-												'schemaVersion'    => array('type' => 'string'),
-												'status'           => array('type' => 'string'),
-												'quoteToken'       => array('type' => 'string'),
-												'expiresAtIso'     => array('type' => 'string'),
-												'validationPassed' => array('type' => 'boolean'),
-												'calendarKey'      => array('type' => 'integer'),
-												'scheduleKey'      => array('type' => 'integer'),
-												'startIso'         => array('type' => 'string'),
-												'pricing'          => array('type' => 'object'),
-												'paymentRequired'  => array('type' => 'boolean'),
-												'paymentSession'   => array('type' => array('object', 'null')),
-												'nextAction'       => array('type' => 'object'),
-											),
-										),
-									),
-								),
-							),
-							'400' => array(
-								'description' => 'Validation error (missing required fields, invalid service/guest/hotel option, insufficient capacity, etc.). Report error code, message, and recoveryHint to the user.',
-								'content'     => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse'))),
-							),
-							'403' => array(
-								'description' => 'Public booking creation is disabled or calendar aiAgentMode is not booking_enabled.',
-								'content'     => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse'))),
-							),
-							'404' => array(
-								'description' => 'Calendar or schedule slot not found.',
-								'content'     => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse'))),
-							),
-						),
-					),
-				),
-				'/bookings/finalize' => array(
-					'post' => array(
-						'operationId'            => 'finalizeBooking',
-						'summary'                => 'Finalize a prepared booking quote after explicit user confirmation',
-						'description'            => 'Finalizes a prepared quote with quoteToken, unique idempotencyKey (16-128 chars), and humanConfirmed=true. Call ONLY after showing the prepared summary and total price and obtaining explicit user confirmation. On error or paymentRequired, report exact code and recoveryHint.',
-						'security'               => array(),
-						'x-openai-isConsequential' => true,
-						'requestBody'            => array(
-							'required' => true,
-							'content'  => array(
-								'application/json' => array(
-									'schema' => array('$ref' => '#/components/schemas/FinalizeBookingRequest'),
-								),
-							),
-						),
-						'responses'              => array(
-							'200' => array(
-								'description' => 'Booking finalized.',
-								'content'     => array(
-									'application/json' => array(
-										'schema' => array(
-											'type'       => 'object',
-											'properties' => array(
-												'schemaVersion'   => array('type' => 'string'),
-												'status'          => array('type' => 'string'),
-												'bookingKey'      => array('type' => 'integer'),
-												'bookingStatus'   => array('type' => 'string'),
-												'calendarKey'     => array('type' => 'integer'),
-												'startIso'        => array('type' => 'string'),
-												'totalMinor'      => array('type' => 'integer'),
-												'currency'        => array('type' => 'string'),
-												'totalFormatted'   => array('type' => 'string'),
-												'paymentMethod'    => array('type' => 'string'),
-												'paymentTokenType' => array('type' => array('string', 'null')),
-												'paymentStatus'    => array('type' => 'string'),
-												'cancellationUrl'  => array('type' => array('string', 'null')),
-											),
-										),
-									),
-								),
-							),
-							'400' => array(
-								'description' => 'Invalid/expired quoteToken, invalid idempotencyKey, invalid paymentTokenType/raw card data, or humanConfirmed is not true.',
-								'content'     => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse'))),
-							),
-							'402' => array(
-								'description' => 'Online payment required (PAYMENT_NOT_CONFIRMED) or amount/currency verification failed.',
-								'content'     => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse'))),
-							),
-							'403' => array(
-								'description' => 'Public booking creation disabled, paid plan required for online payment, or agent payment tokens disabled.',
-								'content'     => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse'))),
-							),
-							'409' => array(
-								'description' => 'Idempotency conflict or slot capacity exhausted.',
-								'content'     => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse'))),
-							),
-						),
-					),
-				),
-				'/calendars/{calendarKey}/bookings' => array(
-					'get' => array(
-						'operationId'              => 'listBookings',
-						'summary'                  => 'List booked reservations for a calendar (Admin/Staff)',
-						'description'              => 'Retrieves booked reservations, start times, services, and (when enabled) customer details across a YYYY-MM-DD date range (max 62 days). Requires WordPress Application Passwords (HTTP Basic Auth) with administrator, manager, or editor role.',
-						'security'                 => array(array('basicAuth' => array())),
-						'x-openai-isConsequential' => false,
-						'parameters'               => array(
-							array('name' => 'calendarKey', 'in' => 'path', 'required' => true, 'schema' => array('type' => 'integer', 'minimum' => 1)),
-							array('name' => 'startDate', 'in' => 'query', 'required' => false, 'schema' => array('type' => 'string', 'format' => 'date')),
-							array('name' => 'endDate', 'in' => 'query', 'required' => false, 'schema' => array('type' => 'string', 'format' => 'date')),
-							array('name' => 'status', 'in' => 'query', 'required' => false, 'schema' => array('type' => 'string', 'enum' => array('all', 'pending', 'approved', 'canceled'), 'default' => 'all')),
-							array('name' => 'limit', 'in' => 'query', 'required' => false, 'schema' => array('type' => 'integer', 'minimum' => 1, 'maximum' => 200, 'default' => 100)),
-						),
-						'responses'                => array(
-							'200' => array('description' => 'Reservation list returned.', 'content' => array('application/json' => array('schema' => array('type' => 'object')))),
-							'401' => array('description' => 'Authentication required.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'403' => array('description' => 'Insufficient permissions or admin read disabled.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-						),
-					),
-				),
-				'/me/bookings' => array(
-					'get' => array(
-						'operationId'              => 'memberListBookings',
-						'summary'                  => 'List authenticated member\'s own bookings',
-						'description'              => 'Returns only reservations where user_id matches the currently authenticated WordPress user, along with canCancel eligibility. Never returns another user\'s reservations or PII. Requires WordPress Application Passwords (HTTP Basic Auth).',
-						'security'                 => array(array('basicAuth' => array())),
-						'x-openai-isConsequential' => false,
-						'parameters'               => array(
-							array('name' => 'status', 'in' => 'query', 'required' => false, 'schema' => array('type' => 'string', 'enum' => array('all', 'pending', 'approved', 'canceled'), 'default' => 'all')),
-							array('name' => 'limit', 'in' => 'query', 'required' => false, 'schema' => array('type' => 'integer', 'minimum' => 1, 'maximum' => 100, 'default' => 20)),
-							array('name' => 'offset', 'in' => 'query', 'required' => false, 'schema' => array('type' => 'integer', 'minimum' => 0, 'default' => 0)),
-							array('name' => 'calendarKey', 'in' => 'query', 'required' => false, 'schema' => array('type' => 'integer', 'minimum' => 1)),
-						),
-						'responses'                => array(
-							'200' => array('description' => 'Authenticated member\'s bookings.', 'content' => array('application/json' => array('schema' => array('type' => 'object')))),
-							'401' => array('description' => 'Authentication required.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'403' => array('description' => 'Member self-service disabled.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-						),
-					),
-				),
-				'/me/bookings/{bookingKey}/cancel' => array(
-					'post' => array(
-						'operationId'              => 'memberCancelBooking',
-						'summary'                  => 'Cancel authenticated member\'s own booking (no refund)',
-						'description'              => 'Cancels a reservation owned by the authenticated member after verifying ownership and calendar cancellation rules/deadlines. Online refunds are strictly disallowed (allowRefund=false). Requires WordPress Application Passwords (HTTP Basic Auth) and a unique idempotencyKey.',
-						'security'                 => array(array('basicAuth' => array())),
-						'x-openai-isConsequential' => true,
-						'parameters'               => array(
-							array('name' => 'bookingKey', 'in' => 'path', 'required' => true, 'schema' => array('type' => 'integer', 'minimum' => 1)),
-						),
-						'requestBody'              => array(
-							'required' => true,
-							'content'  => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/MemberCancelBookingRequest'))),
-						),
-						'responses'                => array(
-							'200' => array('description' => 'Booking canceled.', 'content' => array('application/json' => array('schema' => array('type' => 'object')))),
-							'401' => array('description' => 'Authentication required.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'403' => array('description' => 'Ownership mismatch, cancellation deadline passed, refund requested, or feature disabled.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'404' => array('description' => 'Booking not found.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'409' => array('description' => 'Already canceled or idempotency conflict.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-						),
-					),
-				),
-				'/calendars/{calendarKey}/bookings/{bookingKey}/status' => array(
-					'post' => array(
-						'operationId'              => 'adminUpdateBookingStatus',
-						'summary'                  => 'Update booking status (Admin/Staff)',
-						'description'              => 'Updates a reservation status to pending, approved, or canceled (without refund), keeping slot capacity and email notifications synchronized. Requires WordPress Application Passwords (HTTP Basic Auth) and a unique idempotencyKey.',
-						'security'                 => array(array('basicAuth' => array())),
-						'x-openai-isConsequential' => true,
-						'parameters'               => array(
-							array('name' => 'calendarKey', 'in' => 'path', 'required' => true, 'schema' => array('type' => 'integer', 'minimum' => 1)),
-							array('name' => 'bookingKey', 'in' => 'path', 'required' => true, 'schema' => array('type' => 'integer', 'minimum' => 1)),
-						),
-						'requestBody'              => array(
-							'required' => true,
-							'content'  => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/AdminUpdateBookingStatusRequest'))),
-						),
-						'responses'                => array(
-							'200' => array('description' => 'Booking status updated.', 'content' => array('application/json' => array('schema' => array('type' => 'object')))),
-							'401' => array('description' => 'Authentication required.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'403' => array('description' => 'Insufficient permissions or admin booking write disabled.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'404' => array('description' => 'Calendar or booking not found.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'409' => array('description' => 'Already canceled or idempotency conflict.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-						),
-					),
-				),
-				'/calendars/{calendarKey}/bookings/{bookingKey}/cancel' => array(
-					'post' => array(
-						'operationId'              => 'adminCancelBooking',
-						'summary'                  => 'Cancel, delete, or refund a booking (Admin Destructive, Two-Stage)',
-						'description'              => 'Two-stage destructive operation: first call with dryRun=true for impact preview and confirmationToken, then execute with dryRun=false, confirmationToken, humanConfirmed=true, and idempotencyKey. Refunds (paid plan) and deletion require administrator/manager role.',
-						'security'                 => array(array('basicAuth' => array())),
-						'x-openai-isConsequential' => true,
-						'parameters'               => array(
-							array('name' => 'calendarKey', 'in' => 'path', 'required' => true, 'schema' => array('type' => 'integer', 'minimum' => 1)),
-							array('name' => 'bookingKey', 'in' => 'path', 'required' => true, 'schema' => array('type' => 'integer', 'minimum' => 1)),
-						),
-						'requestBody'              => array(
-							'required' => true,
-							'content'  => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/AdminCancelBookingRequest'))),
-						),
-						'responses'                => array(
-							'200' => array('description' => 'Dry-run impact preview (with confirmationToken) or confirmed cancellation/refund result.', 'content' => array('application/json' => array('schema' => array('type' => 'object')))),
-							'400' => array('description' => 'Missing/invalid confirmationToken, humanConfirmed not true, or invalid idempotencyKey.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'401' => array('description' => 'Authentication required.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'403' => array('description' => 'Insufficient permissions (e.g. editor attempting refund/delete), free plan refund attempt, or feature disabled.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'404' => array('description' => 'Calendar or booking not found.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'409' => array('description' => 'Already canceled or idempotency conflict.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-						),
-					),
-				),
-				'/calendars/{calendarKey}/schedules' => array(
-					'post' => array(
-						'operationId'              => 'adminUpsertSchedule',
-						'summary'                  => 'Create or update calendar schedule slots (Admin/Manager)',
-						'description'              => 'Creates new schedule slots or updates existing slots (capacity/rooms, remainder, paused state, title, bookingDeadlineMinutes, nightlyRate). Requires WordPress Application Passwords (HTTP Basic Auth) with administrator or booking_package_manager role and a unique idempotencyKey.',
-						'security'                 => array(array('basicAuth' => array())),
-						'x-openai-isConsequential' => true,
-						'parameters'               => array(
-							array('name' => 'calendarKey', 'in' => 'path', 'required' => true, 'schema' => array('type' => 'integer', 'minimum' => 1)),
-						),
-						'requestBody'              => array(
-							'required' => true,
-							'content'  => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/AdminUpsertScheduleRequest'))),
-						),
-						'responses'                => array(
-							'200' => array('description' => 'Schedule slot(s) created or updated.', 'content' => array('application/json' => array('schema' => array('type' => 'object')))),
-							'400' => array('description' => 'Validation error or invalid idempotencyKey.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'401' => array('description' => 'Authentication required.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'403' => array('description' => 'Insufficient permissions or admin schedule write disabled.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'404' => array('description' => 'Calendar or scheduleKey not found.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'409' => array('description' => 'Idempotency conflict.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-						),
-					),
-				),
-				'/calendars/{calendarKey}/schedules/delete' => array(
-					'post' => array(
-						'operationId'              => 'adminDeleteSchedule',
-						'summary'                  => 'Delete calendar schedule slots (Admin/Manager Destructive, Two-Stage)',
-						'description'              => 'Destructive two-stage operation: call with dryRun=true first to preview target slots, affected booking count, and obtain confirmationToken; then execute with dryRun=false, confirmationToken, humanConfirmed=true, and idempotencyKey. Requires administrator or booking_package_manager HTTP Basic Auth.',
-						'security'                 => array(array('basicAuth' => array())),
-						'x-openai-isConsequential' => true,
-						'parameters'               => array(
-							array('name' => 'calendarKey', 'in' => 'path', 'required' => true, 'schema' => array('type' => 'integer', 'minimum' => 1)),
-						),
-						'requestBody'              => array(
-							'required' => true,
-							'content'  => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/AdminDeleteScheduleRequest'))),
-						),
-						'responses'                => array(
-							'200' => array('description' => 'Dry-run impact preview (with confirmationToken) or confirmed deletion result.', 'content' => array('application/json' => array('schema' => array('type' => 'object')))),
-							'400' => array('description' => 'Missing/invalid confirmationToken, humanConfirmed not true, or invalid idempotencyKey.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'401' => array('description' => 'Authentication required.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'403' => array('description' => 'Insufficient permissions or admin schedule write disabled.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'404' => array('description' => 'Calendar or target schedule slot(s) not found.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-							'409' => array('description' => 'Active bookings remain on target slot(s) or idempotency conflict.', 'content' => array('application/json' => array('schema' => array('$ref' => '#/components/schemas/ErrorResponse')))),
-						),
-					),
-				),
-			),
-			'components' => array(
-				'securitySchemes' => array(
-					'basicAuth' => array(
-						'type'        => 'http',
-						'scheme'      => 'basic',
-						'description' => 'WordPress Application Passwords (HTTP Basic Auth) required for member self-service (/me/*) and admin (/calendars/{calendarKey}/bookings, /status, /cancel, /schedules*) endpoints.',
-					),
-				),
-				'schemas' => array(
-					'ErrorResponse' => $errorSchema,
-					'ServiceSelection' => array(
-						'type'        => 'object',
-						'description' => 'A selected day-calendar service and its optional sub-options from GET /calendars/{calendarKey}/context.',
-						'properties'  => array(
-							'key'        => array('type' => 'integer', 'minimum' => 1, 'description' => 'Service key (serviceKey from /context).'),
-							'serviceKey' => array('type' => 'integer', 'minimum' => 1, 'description' => 'Alias for key (serviceKey from /context).'),
-							'options'    => array(
-								'type'        => 'array',
-								'description' => 'Selected sub-option names from services[].options[].name (required when the service has required sub-options).',
-								'items'       => array('type' => 'string'),
-							),
-						),
-					),
-					'HotelRoomSelection' => array(
-						'type'        => 'object',
-						'description' => 'Per-room guest counts and hotel option selections for hotel calendars.',
-						'properties'  => array(
-							'guests'  => array(
-								'type'                 => 'object',
-								'description'          => 'Map of guestKey (stringified integer from /context guests[].guestKey) to chosen guest count within minCount..maxCount.',
-								'additionalProperties' => array('type' => 'integer', 'minimum' => 0),
-							),
-							'options' => array(
-								'type'                 => 'object',
-								'description'          => 'Map of hotel optionKey (stringified integer from /context hotelOptions[].optionKey) to chosen choice index (integer from hotelOptions[].choices[].index).',
-								'additionalProperties' => array('type' => 'integer', 'minimum' => 0),
-							),
-						),
-					),
-					'PrepareBookingRequest' => array(
-						'type'       => 'object',
-						'required'   => array('calendarKey'),
-						'properties' => array(
-							'calendarKey'    => array('type' => 'integer', 'minimum' => 1, 'description' => 'Target calendarKey from GET /calendars.'),
-							'bookingContext' => array('type' => 'string', 'enum' => array('public'), 'default' => 'public', 'description' => 'Public REST booking context (must be "public").'),
-							'scheduleKey'    => array('type' => 'integer', 'minimum' => 1, 'description' => 'Required for day calendars: bookable scheduleKey from GET /calendars/{calendarKey}/availability.'),
-							'checkInDate'    => array('type' => 'string', 'format' => 'date', 'description' => 'For hotel calendars: check-in date in YYYY-MM-DD format.'),
-							'checkOutDate'   => array('type' => 'string', 'format' => 'date', 'description' => 'For hotel calendars: check-out date in YYYY-MM-DD format.'),
-							'checkInKey'     => array('type' => 'integer', 'minimum' => 1, 'description' => 'Optional alternative to checkInDate for hotel calendars.'),
-							'checkOutKey'    => array('type' => 'integer', 'minimum' => 1, 'description' => 'Optional alternative to checkOutDate for hotel calendars.'),
-							'nights'         => array('type' => 'integer', 'minimum' => 1, 'description' => 'Optional stay length in nights for hotel calendars.'),
-							'applicantCount' => array('type' => 'integer', 'minimum' => 1, 'default' => 1, 'description' => 'Number of applicants (day calendars without guest list) or rooms (hotel calendars).'),
-							'services'       => array(
-								'type'        => 'array',
-								'description' => 'For day calendars with services enabled: user-selected services and sub-options from /context.',
-								'items'       => array('$ref' => '#/components/schemas/ServiceSelection'),
-							),
-							'guests'         => array(
-								'type'                 => 'object',
-								'description'          => 'For day calendars with guests enabled: map of guestKey (stringified integer from /context guests[].guestKey) to user-chosen count within minCount..maxCount.',
-								'additionalProperties' => array('type' => 'integer', 'minimum' => 0),
-							),
-							'rooms'          => array(
-								'type'        => 'array',
-								'description' => 'For hotel calendars: array of room objects specifying per-room guests and hotelOptions.',
-								'items'       => array('$ref' => '#/components/schemas/HotelRoomSelection'),
-							),
-							'customerForm'   => array(
-								'type'                 => 'object',
-								'description'          => 'User-provided customer form values keyed by formFields[].id from /context (never fabricate dummy values).',
-								'additionalProperties' => true,
-							),
-							'paymentMethod'  => array('type' => 'string', 'description' => 'Payment method id from /context paymentMethods[].id (e.g., "locally").'),
-							'couponCode'     => array('type' => 'string', 'description' => 'Optional coupon code provided by the user.'),
-							'permalink'      => array('type' => 'string', 'format' => 'uri', 'description' => 'Optional booking page URL.'),
-						),
-					),
-					'AgentApprovalProof' => array(
-						'type'        => 'object',
-						'description' => 'Optional authorization proof metadata when submitting an agent-issued single-use payment token (never include raw card details).',
-						'properties'  => array(
-							'protocol'    => array('type' => 'string', 'description' => 'Approval protocol identifier (e.g., "ap2", "acp").'),
-							'mandateId'   => array('type' => 'string', 'description' => 'Unique mandate or approval reference identifier.'),
-							'approvedAt'  => array('type' => 'integer', 'description' => 'Client-claimed Unix timestamp when human approval was recorded (logged as approvalClaimedAt).'),
-							'verifiedAt'  => array('type' => 'integer', 'description' => 'Alias for client-claimed Unix timestamp when human approval was recorded (logged as approvalClaimedAt).'),
-							'amountMinor' => array('type' => 'integer', 'minimum' => 0, 'description' => 'Optional quoted totalMinor for strict verification.'),
-							'currency'    => array('type' => 'string', 'description' => 'Optional ISO currency code for strict verification.'),
-						),
-					),
-					'FinalizeBookingRequest' => array(
-						'type'       => 'object',
-						'required'   => array('quoteToken', 'idempotencyKey', 'humanConfirmed'),
-						'properties' => array(
-							'quoteToken'         => array('type' => 'string', 'minLength' => 48, 'maxLength' => 48, 'description' => '48-character hex quoteToken returned by POST /bookings/prepare.'),
-							'idempotencyKey'     => array('type' => 'string', 'minLength' => 16, 'maxLength' => 128, 'description' => 'Unique 16-128 character printable ASCII string (e.g., UUID v4) per booking attempt.'),
-							'humanConfirmed'     => array('type' => 'boolean', 'description' => 'Must be true ONLY after the user explicitly confirms the prepared quote summary and total price.'),
-							'bookingContext'     => array('type' => 'string', 'enum' => array('public'), 'default' => 'public', 'description' => 'Public REST booking context (must be "public").'),
-							'calendarKey'        => array('type' => 'integer', 'minimum' => 1, 'description' => 'Optional calendarKey consistency check matching prepare-booking.'),
-							'paymentMethod'      => array('type' => 'string', 'description' => 'Payment method id matching the prepared quote (e.g., "locally", "stripe", "stripe_paypay", "stripe_konbini", "paypal").'),
-							'amountMinor'        => array('type' => 'integer', 'minimum' => 0, 'description' => 'Optional quoted totalMinor consistency check.'),
-							'currency'           => array('type' => 'string', 'description' => 'Optional quoted currency consistency check.'),
-							'paymentTokenType'   => array(
-								'type'        => 'string',
-								'enum'        => array('stripe_payment_intent', 'paypal_order', 'stripe_spt', 'agent_network_token'),
-								'description' => 'Required when paymentRequired=true. Browser checkout uses stripe_payment_intent or paypal_order; authorized single-use agent tokens use stripe_spt or agent_network_token.',
-							),
-							'paymentToken'       => array(
-								'type'        => 'string',
-								'minLength'   => 8,
-								'maxLength'   => 512,
-								'description' => 'Required when paymentRequired=true. Tokenized payment credential or PaymentIntent/Order ID (never raw card numbers or CVC).',
-							),
-							'agentApprovalProof' => array('$ref' => '#/components/schemas/AgentApprovalProof'),
-						),
-					),
-					'MemberCancelBookingRequest' => array(
-						'type'       => 'object',
-						'required'   => array('idempotencyKey'),
-						'properties' => array(
-							'idempotencyKey' => array('type' => 'string', 'minLength' => 16, 'maxLength' => 128),
-							'sendEmail'      => array('type' => 'boolean', 'default' => true),
-							'allowRefund'    => array('type' => 'boolean', 'default' => false, 'description' => 'Must be false on member self-service endpoints.'),
-						),
-					),
-					'AdminUpdateBookingStatusRequest' => array(
-						'type'       => 'object',
-						'required'   => array('status', 'idempotencyKey'),
-						'properties' => array(
-							'status'         => array('type' => 'string', 'enum' => array('pending', 'approved', 'canceled')),
-							'sendEmail'      => array('type' => 'boolean', 'default' => true),
-							'idempotencyKey' => array('type' => 'string', 'minLength' => 16, 'maxLength' => 128),
-						),
-					),
-					'AdminCancelBookingRequest' => array(
-						'type'       => 'object',
-						'properties' => array(
-							'dryRun'            => array('type' => 'boolean', 'default' => true, 'description' => 'Set true first for impact preview + confirmationToken; set false with confirmationToken + humanConfirmed=true + idempotencyKey to execute.'),
-							'allowRefund'       => array('type' => 'boolean', 'default' => false),
-							'deleteRecord'      => array('type' => 'boolean', 'default' => false),
-							'sendEmail'         => array('type' => 'boolean', 'default' => true),
-							'confirmationToken' => array('type' => 'string', 'minLength' => 48, 'maxLength' => 48),
-							'humanConfirmed'    => array('type' => 'boolean'),
-							'idempotencyKey'    => array('type' => 'string', 'minLength' => 16, 'maxLength' => 128),
-						),
-					),
-					'AdminUpsertScheduleRequest' => array(
-						'type'       => 'object',
-						'required'   => array('idempotencyKey'),
-						'properties' => array(
-							'idempotencyKey'         => array('type' => 'string', 'minLength' => 16, 'maxLength' => 128),
-							'scheduleKey'            => array('type' => 'integer', 'minimum' => 1),
-							'date'                   => array('type' => 'string', 'format' => 'date'),
-							'hour'                   => array('type' => 'integer', 'minimum' => 0, 'maximum' => 23),
-							'min'                    => array('type' => 'integer', 'minimum' => 0, 'maximum' => 59),
-							'title'                  => array('type' => 'string'),
-							'capacity'               => array('type' => 'integer', 'minimum' => 0),
-							'rooms'                  => array('type' => 'integer', 'minimum' => 0),
-							'remainder'              => array('type' => 'integer', 'minimum' => 0),
-							'paused'                 => array('type' => 'boolean'),
-							'bookingDeadlineMinutes' => array('type' => 'integer', 'minimum' => 0),
-							'nightlyRate'            => array('type' => 'integer', 'minimum' => 0),
-							'slots'                  => array('type' => 'array', 'items' => array('type' => 'object')),
-						),
-					),
-					'AdminDeleteScheduleRequest' => array(
-						'type'       => 'object',
-						'properties' => array(
-							'scheduleKey'            => array('type' => 'integer', 'minimum' => 1),
-							'scheduleKeys'           => array('type' => 'array', 'items' => array('type' => 'integer', 'minimum' => 1)),
-							'startDate'              => array('type' => 'string', 'format' => 'date'),
-							'endDate'                => array('type' => 'string', 'format' => 'date'),
-							'deletionType'           => array('type' => 'string', 'enum' => array('incomplete', 'perfect'), 'default' => 'incomplete'),
-							'cancelAffectedBookings' => array('type' => 'boolean', 'default' => false),
-							'dryRun'                 => array('type' => 'boolean', 'default' => true),
-							'confirmationToken'      => array('type' => 'string', 'minLength' => 48, 'maxLength' => 48),
-							'humanConfirmed'         => array('type' => 'boolean'),
-							'idempotencyKey'         => array('type' => 'string', 'minLength' => 16, 'maxLength' => 128),
-						),
-					),
-				),
-			),
-		);
+		) + booking_package_AiAgentSchemas::getOpenApiSchema();
 
 		$response = $this->createNoCacheRestResponse($schema, 200);
 		$response->header('Content-Type', 'application/json; charset=utf-8');
@@ -10377,6 +11593,75 @@ class booking_package_AiAgent {
 			return $result;
 		}
 		return $this->createNoCacheRestResponse($result);
+	}
+
+	/**
+	 * REST callback: GET /booking-package/v1/agent/calendars/{calendarKey}/available-slots
+	 *
+	 * @param WP_REST_Request $request REST request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public function restFindAvailableSlots($request) {
+		$startTime = microtime(true);
+		$calendarKey = $request->get_param('calendarKey');
+		$input = array(
+			'calendarKey'    => $calendarKey,
+			'startDate'      => $request->get_param('startDate'),
+			'endDate'        => $request->get_param('endDate'),
+			'weekdays'       => $request->get_param('weekdays'),
+			'timeFrom'       => $request->get_param('timeFrom'),
+			'timeTo'         => $request->get_param('timeTo'),
+			'applicantCount' => $request->get_param('applicantCount'),
+			'nights'         => $request->get_param('nights'),
+			'serviceKeys'    => $request->get_param('serviceKeys'),
+			'limit'          => $request->get_param('limit'),
+		);
+
+		$result = $this->findAvailableSlots($input, 'public');
+		$this->logOutcome('rest', 'booking-package/find-available-slots', 'public', $startTime, $result, array('calendar_key' => intval($calendarKey)));
+		if (is_wp_error($result)) {
+			return $result;
+		}
+		return $this->createNoCacheRestResponse($result);
+	}
+
+	/**
+	 * REST callback: POST /booking-package/v1/agent/guest-bookings/lookup
+	 *
+	 * @param WP_REST_Request $request REST request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public function restGuestGetBooking($request) {
+		$params = $this->extractRestParams($request);
+		$result = $this->guestGetBooking($params, 'rest');
+		if (is_wp_error($result)) {
+			return $result;
+		}
+		return $this->createNoCacheRestResponse($result, 200);
+	}
+
+	/**
+	 * REST callback: POST /booking-package/v1/agent/guest-bookings/cancel
+	 *
+	 * @param WP_REST_Request $request REST request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public function restGuestCancelBooking($request) {
+		$params = $this->extractRestParams($request);
+		if (isset($params['bookingContext']) && $params['bookingContext'] === 'admin') {
+			return $this->makeError(
+				'UNAUTHORIZED',
+				'Admin booking context is not permitted on public REST endpoints.',
+				403,
+				'bookingContext',
+				'Use admin-cancel-booking with authenticated admin credentials, or pass bookingContext=public.'
+			);
+		}
+		$result = $this->guestCancelBooking($params, 'rest');
+		if (is_wp_error($result)) {
+			return $result;
+		}
+		return $this->createNoCacheRestResponse($result, 200);
 	}
 
 	/**
@@ -10545,6 +11830,23 @@ class booking_package_AiAgent {
 	}
 
 	/**
+	 * REST callback: POST /booking-package/v1/agent/calendars/{calendarKey}/bookings/{bookingKey}/reschedule
+	 *
+	 * @param WP_REST_Request $request REST request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public function restAdminRescheduleBooking($request) {
+		$params = $this->extractRestParams($request);
+		$params['calendarKey'] = intval($request->get_param('calendarKey'));
+		$params['bookingKey'] = intval($request->get_param('bookingKey'));
+		$result = $this->adminRescheduleBooking($params, 'rest');
+		if (is_wp_error($result)) {
+			return $result;
+		}
+		return $this->createNoCacheRestResponse($result, 200);
+	}
+
+	/**
 	 * REST callback: POST /booking-package/v1/agent/calendars/{calendarKey}/schedules
 	 *
 	 * @param WP_REST_Request $request REST request.
@@ -10591,7 +11893,7 @@ class booking_package_AiAgent {
 	}
 
 	/**
-	 * Verify WP REST cookie + wp_rest nonce + admin/manager capability for Dashboard Admin AI endpoints.
+	 * Verify WP REST cookie + wp_rest nonce + calendar settings permission for Dashboard Admin AI endpoints.
 	 *
 	 * @param WP_REST_Request $request Incoming REST request.
 	 * @param bool            $requireEnabledSetting Whether to enforce ai_agent_admin_assistant_enabled === 1.
@@ -10639,6 +11941,10 @@ class booking_package_AiAgent {
 	 */
 	public function checkAdminDashboardRestPermission($request) {
 		return $this->verifyAdminDashboardRestAuth($request, true);
+	}
+
+	public function restGetAdminAiSchemas($request) {
+		return $this->createNoCacheRestResponse(booking_package_AiAgentSchemas::getSchemas(), 200);
 	}
 
 	/**

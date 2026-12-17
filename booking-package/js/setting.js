@@ -205,7 +205,16 @@ window.addEventListener('load', function(){
 						link.setAttribute("class", "menuItem active");
 						panel.setAttribute("class", "");
 						
-						if (clickKey == 'formLink') {
+						if (clickKey == 'aiAgentLink') {
+							window.requestAnimationFrame(function() {
+								var lists = document.querySelectorAll('#aiAgentPanel .bp-ai-tabs[role="tablist"]');
+								for (var i = 0; i < lists.length; i++) {
+									if (typeof lists[i]._updateTabScrollButtons === 'function') {
+										lists[i]._updateTabScrollButtons();
+									}
+								}
+							});
+						} else if (clickKey == 'formLink') {
 							
 							object.createFormPanel();
 							
@@ -300,23 +309,36 @@ window.addEventListener('load', function(){
 			
 		}
 		
-		if (typeof tabFrame._updateTabScrollButtons === 'function') {
+		this.attachTabScrollControls(tabFrame, wrapper, menuList, 200);
+	};
+
+	Booking_Package_Settings.prototype.attachTabScrollControls = function(owner, wrapper, menuList, minStep) {
+		if (typeof owner._updateTabScrollButtons === 'function') {
 			
-			tabFrame._updateTabScrollButtons();
+			owner._updateTabScrollButtons();
 			if (typeof window.requestAnimationFrame === 'function') {
 				
-				window.requestAnimationFrame(tabFrame._updateTabScrollButtons);
+				window.requestAnimationFrame(owner._updateTabScrollButtons);
 				
 			}
 			return;
 			
 		}
 		
+		if (wrapper == null) {
+			wrapper = document.createElement('div');
+			wrapper.className = 'bp-ai-tabs-scroll-wrapper';
+			menuList.parentNode.insertBefore(wrapper, menuList);
+			wrapper.appendChild(menuList);
+		}
 		wrapper.classList.add('bp_tab_scroll_wrapper');
 		wrapper.style.overflowX = 'hidden';
 		
 		var viewport = document.createElement('div');
 		viewport.className = 'bp_tab_scroll_viewport';
+		if (wrapper.classList.contains('bp-ai-tabs-scroll-wrapper')) {
+			viewport.classList.add('bp-ai-tabs-scroll-viewport');
+		}
 		wrapper.insertBefore(viewport, menuList);
 		viewport.appendChild(menuList);
 		
@@ -371,14 +393,14 @@ window.addEventListener('load', function(){
 		
 		prevBtn.addEventListener('click', function() {
 			
-			var step = Math.max(200, Math.floor(viewport.clientWidth * 0.6));
+			var step = Math.max(minStep, Math.floor(viewport.clientWidth * 0.6));
 			viewport.scrollBy({ left: -step, behavior: 'smooth' });
 			
 		});
 		
 		nextBtn.addEventListener('click', function() {
 			
-			var step = Math.max(200, Math.floor(viewport.clientWidth * 0.6));
+			var step = Math.max(minStep, Math.floor(viewport.clientWidth * 0.6));
 			viewport.scrollBy({ left: step, behavior: 'smooth' });
 			
 		});
@@ -390,11 +412,11 @@ window.addEventListener('load', function(){
 			var ro = new window.ResizeObserver(updateTabScrollButtons);
 			ro.observe(viewport);
 			ro.observe(menuList);
-			tabFrame._tabScrollResizeObserver = ro;
+			owner._tabScrollResizeObserver = ro;
 			
 		}
 		
-		tabFrame._updateTabScrollButtons = updateTabScrollButtons;
+		owner._updateTabScrollButtons = updateTabScrollButtons;
 		updateTabScrollButtons();
 		if (typeof window.requestAnimationFrame === 'function') {
 			
@@ -2545,6 +2567,249 @@ window.addEventListener('load', function(){
         }
         
         var statusEl = document.getElementById('ai_agent_save_status');
+        var prereqConfig = null;
+        var prereqConfigRaw = panel.getAttribute('data-bp-ai-prereq-config');
+        if (typeof prereqConfigRaw === 'string' && prereqConfigRaw !== '') {
+            try {
+                prereqConfig = JSON.parse(prereqConfigRaw);
+            } catch (err) {
+                prereqConfig = null;
+            }
+        }
+
+        var isSafePrereqUrl = function(url) {
+            if (typeof url !== 'string' || url === '') {
+                return false;
+            }
+            return /^(https?:\/\/|\/)/i.test(url);
+        };
+
+        var buildMcpAdapterItem = function(mcpAdapter) {
+            var li = document.createElement('li');
+            if (mcpAdapter == null || typeof mcpAdapter !== 'object') {
+                return li;
+            }
+            var template = typeof mcpAdapter.template === 'string' ? mcpAdapter.template : '';
+            var pluginName = typeof mcpAdapter.pluginName === 'string' ? mcpAdapter.pluginName : '';
+            var orgUrl = typeof mcpAdapter.orgUrl === 'string' ? mcpAdapter.orgUrl : '';
+            var searchUrl = typeof mcpAdapter.searchUrl === 'string' ? mcpAdapter.searchUrl : '';
+            var searchLabel = typeof mcpAdapter.searchLabel === 'string' ? mcpAdapter.searchLabel : '';
+            var tokens = template.split(/(%[123]\$s)/g);
+            for (var idx = 0; idx < tokens.length; idx++) {
+                var token = tokens[idx];
+                if (token === '') {
+                    continue;
+                }
+                if (token === '%1$s') {
+                    var strongEl = document.createElement('strong');
+                    strongEl.textContent = pluginName;
+                    li.appendChild(strongEl);
+                } else if (token === '%2$s') {
+                    if (isSafePrereqUrl(orgUrl)) {
+                        var orgLink = document.createElement('a');
+                        orgLink.setAttribute('href', orgUrl);
+                        orgLink.setAttribute('target', '_blank');
+                        orgLink.setAttribute('rel', 'noopener noreferrer');
+                        orgLink.textContent = orgUrl;
+                        li.appendChild(orgLink);
+                    } else {
+                        li.appendChild(document.createTextNode(orgUrl));
+                    }
+                } else if (token === '%3$s') {
+                    if (isSafePrereqUrl(searchUrl)) {
+                        var searchLink = document.createElement('a');
+                        searchLink.setAttribute('href', searchUrl);
+                        searchLink.textContent = searchLabel;
+                        li.appendChild(searchLink);
+                    } else {
+                        li.appendChild(document.createTextNode(searchLabel));
+                    }
+                } else {
+                    li.appendChild(document.createTextNode(token));
+                }
+            }
+            return li;
+        };
+
+        var syncAiAgentPrerequisites = function(savedSettings) {
+            if (prereqConfig == null || typeof prereqConfig !== 'object') {
+                return;
+            }
+            var settingsObj = (savedSettings != null && typeof savedSettings === 'object') ? savedSettings : {};
+            var isFlagOn = function(key) {
+                if (!Object.prototype.hasOwnProperty.call(settingsObj, key)) {
+                    return false;
+                }
+                var val = settingsObj[key];
+                return val === true || val === 1 || val === '1';
+            };
+
+            var enabled = isFlagOn('ai_agent_enabled');
+            var publicRead = isFlagOn('ai_agent_public_read');
+            var publicBooking = isFlagOn('ai_agent_public_booking');
+            var adminRead = isFlagOn('ai_agent_admin_read');
+            var webmcpEnabled = isFlagOn('ai_agent_webmcp_enabled');
+
+            var env = (prereqConfig.env != null && typeof prereqConfig.env === 'object') ? prereqConfig.env : {};
+            var messages = (prereqConfig.messages != null && typeof prereqConfig.messages === 'object') ? prereqConfig.messages : {};
+            var activeCalendars = parseInt(env.activeCalendars, 10) || 0;
+            var bookingEnabledCalendars = parseInt(env.bookingEnabledCalendars, 10) || 0;
+            var abilitiesApi = env.abilitiesApi === true;
+            var mcpAdapterDetected = env.mcpAdapterDetected === true;
+            var httpsEnabled = env.httpsEnabled === true;
+
+            var missingPublic = [];
+            if (!enabled) {
+                missingPublic.push({ type: 'text', key: 'enable_ai_agent' });
+            }
+            if (!publicRead) {
+                missingPublic.push({ type: 'text', key: 'public_read' });
+            }
+            if (activeCalendars <= 0) {
+                missingPublic.push({ type: 'text', key: 'calendar_any' });
+            }
+            if (!httpsEnabled) {
+                missingPublic.push({ type: 'text', key: 'https_public' });
+            }
+
+            var missingConnectMcp = [];
+            if (!enabled) {
+                missingConnectMcp.push({ type: 'text', key: 'enable_ai_agent' });
+            }
+            if (!abilitiesApi) {
+                missingConnectMcp.push({ type: 'text', key: 'abilities_api' });
+            }
+            if (!mcpAdapterDetected) {
+                missingConnectMcp.push({ type: 'mcp_adapter' });
+            }
+            if (!httpsEnabled) {
+                missingConnectMcp.push({ type: 'text', key: 'https_mcp' });
+            }
+
+            var missingConnectWebMcp = [];
+            if (!enabled) {
+                missingConnectWebMcp.push({ type: 'text', key: 'enable_ai_agent' });
+            }
+            if (!publicRead) {
+                missingConnectWebMcp.push({ type: 'text', key: 'public_read' });
+            }
+            if (!webmcpEnabled) {
+                missingConnectWebMcp.push({ type: 'text', key: 'webmcp_enabled' });
+            }
+            if (activeCalendars <= 0) {
+                missingConnectWebMcp.push({ type: 'text', key: 'calendar_any' });
+            }
+
+            var missingTestBooking = [];
+            if (!enabled) {
+                missingTestBooking.push({ type: 'text', key: 'enable_ai_agent' });
+            }
+            if (!publicRead) {
+                missingTestBooking.push({ type: 'text', key: 'public_read' });
+            }
+            if (!publicBooking) {
+                missingTestBooking.push({ type: 'text', key: 'public_booking' });
+            }
+            if (bookingEnabledCalendars <= 0) {
+                missingTestBooking.push({ type: 'text', key: 'calendar_booking' });
+            }
+            if (!abilitiesApi) {
+                missingTestBooking.push({ type: 'text', key: 'abilities_api' });
+            }
+            if (!mcpAdapterDetected) {
+                missingTestBooking.push({ type: 'mcp_adapter' });
+            }
+            if (!httpsEnabled) {
+                missingTestBooking.push({ type: 'text', key: 'https_mcp' });
+            }
+
+            var missingAdminList = [];
+            if (!enabled) {
+                missingAdminList.push({ type: 'text', key: 'enable_ai_agent' });
+            }
+            if (!adminRead) {
+                missingAdminList.push({ type: 'text', key: 'admin_read' });
+            }
+            if (!abilitiesApi) {
+                missingAdminList.push({ type: 'text', key: 'abilities_api' });
+            }
+            if (!mcpAdapterDetected) {
+                missingAdminList.push({ type: 'mcp_adapter' });
+            }
+            if (!httpsEnabled) {
+                missingAdminList.push({ type: 'text', key: 'https_mcp' });
+            }
+
+            var scopeMissingMap = {
+                connect_rest: missingPublic,
+                connect_mcp: missingConnectMcp,
+                connect_webmcp: missingConnectWebMcp,
+                prompt_public: missingPublic,
+                prompt_test_booking: missingTestBooking,
+                prompt_admin_list: missingAdminList,
+                prompt_end_user: missingPublic
+            };
+
+            var scopeNames = Object.keys(scopeMissingMap);
+            for (var s = 0; s < scopeNames.length; s++) {
+                var scopeName = scopeNames[s];
+                var items = scopeMissingMap[scopeName];
+                var isBlocked = items.length > 0;
+
+                var alertNodes = panel.querySelectorAll('[data-bp-ai-prereq-scope="' + scopeName + '"][data-bp-ai-prereq-role="alert"]');
+                for (var a = 0; a < alertNodes.length; a++) {
+                    var alertEl = alertNodes[a];
+                    var listEl = alertEl.querySelector('.bp-ai-warning-list');
+                    if (listEl != null) {
+                        while (listEl.firstChild) {
+                            listEl.removeChild(listEl.firstChild);
+                        }
+                        if (isBlocked) {
+                            for (var m = 0; m < items.length; m++) {
+                                var item = items[m];
+                                if (item.type === 'mcp_adapter') {
+                                    listEl.appendChild(buildMcpAdapterItem(prereqConfig.mcpAdapter));
+                                } else {
+                                    var textMsg = typeof messages[item.key] === 'string' ? messages[item.key] : '';
+                                    if (textMsg !== '') {
+                                        var liEl = document.createElement('li');
+                                        liEl.textContent = textMsg;
+                                        listEl.appendChild(liEl);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    alertEl.hidden = !isBlocked;
+                    if (isBlocked) {
+                        alertEl.removeAttribute('hidden');
+                    } else {
+                        alertEl.setAttribute('hidden', 'hidden');
+                    }
+                }
+
+                var lockNodes = panel.querySelectorAll('[data-bp-ai-prereq-scope="' + scopeName + '"][data-bp-ai-prereq-role="lock"]');
+                for (var l = 0; l < lockNodes.length; l++) {
+                    var lockEl = lockNodes[l];
+                    if (isBlocked) {
+                        lockEl.classList.add('bp-ai-prompt-blocked');
+                    } else {
+                        lockEl.classList.remove('bp-ai-prompt-blocked');
+                    }
+                    var controls = lockEl.querySelectorAll('textarea, input, button');
+                    for (var k = 0; k < controls.length; k++) {
+                        var ctrl = controls[k];
+                        ctrl.disabled = isBlocked;
+                        if (isBlocked) {
+                            ctrl.setAttribute('aria-disabled', 'true');
+                        } else {
+                            ctrl.removeAttribute('aria-disabled');
+                        }
+                    }
+                }
+            }
+        };
+
         saveButton.onclick = function() {
             
             var postData = {
@@ -2586,8 +2851,12 @@ window.addEventListener('load', function(){
             assignBoolIfPresent('ai_agent_public_booking');
             assignBoolIfPresent('ai_agent_member_self_service');
             assignBoolIfPresent('ai_agent_admin_booking_write');
-            assignBoolIfPresent('ai_agent_admin_schedule_write');
+            assignBoolIfPresent('ai_agent_admin_settings_write');
             assignBoolIfPresent('ai_agent_webmcp_enabled');
+            var originTrialTokenEl = document.getElementById(object._prefix + 'ai_agent_webmcp_origin_trial_token');
+            if (originTrialTokenEl != null) {
+                postData.ai_agent_webmcp_origin_trial_token = String(originTrialTokenEl.value || '').trim();
+            }
             assignBoolIfPresent('ai_agent_anonymize_ip');
             assignBoolIfPresent('ai_agent_log_readonly');
             assignBoolIfPresent('ai_agent_accept_agent_payment_tokens');
@@ -2608,6 +2877,26 @@ window.addEventListener('load', function(){
                     if (statusEl != null) {
                         statusEl.textContent = object._i18n.get('Saved');
                     }
+                    if (originTrialTokenEl != null && json.settings != null && typeof json.settings.ai_agent_webmcp_origin_trial_token === 'string') {
+                        originTrialTokenEl.value = json.settings.ai_agent_webmcp_origin_trial_token;
+                    }
+                    var syncedSettings = {};
+                    var syncKeys = [
+                        'ai_agent_enabled',
+                        'ai_agent_public_read',
+                        'ai_agent_public_booking',
+                        'ai_agent_admin_read',
+                        'ai_agent_webmcp_enabled'
+                    ];
+                    for (var skIdx = 0; skIdx < syncKeys.length; skIdx++) {
+                        var skKey = syncKeys[skIdx];
+                        if (json.settings != null && Object.prototype.hasOwnProperty.call(json.settings, skKey)) {
+                            syncedSettings[skKey] = json.settings[skKey];
+                        } else if (Object.prototype.hasOwnProperty.call(postData, skKey)) {
+                            syncedSettings[skKey] = postData[skKey];
+                        }
+                    }
+                    syncAiAgentPrerequisites(syncedSettings);
                     if (json.cloudStatus != null && typeof json.cloudStatus === 'object') {
                         for (var cIdx = 0; cIdx < cloudProviders.length; cIdx++) {
                             var cp = cloudProviders[cIdx];
@@ -2646,56 +2935,70 @@ window.addEventListener('load', function(){
             
         };
         
-        // Step 2: AI tool connection tabs
-        var tabButtons = panel.querySelectorAll('.bp-ai-tab-btn');
-        var tabPanels = panel.querySelectorAll('.bp-ai-tab-panel');
-        var activateTab = function(targetBtn) {
-            if (targetBtn == null) {
-                return;
-            }
-            var targetPanelId = targetBtn.getAttribute('aria-controls');
-            for (var i = 0; i < tabButtons.length; i++) {
-                var btn = tabButtons[i];
-                var isSelected = (btn === targetBtn);
-                btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
-                if (isSelected) {
-                    btn.classList.add('is-active');
-                } else {
-                    btn.classList.remove('is-active');
-                }
-            }
-            for (var j = 0; j < tabPanels.length; j++) {
-                var tabPanel = tabPanels[j];
-                var isMatch = (tabPanel.id === targetPanelId);
-                if (isMatch) {
-                    tabPanel.classList.add('is-active');
-                    tabPanel.removeAttribute('hidden');
-                } else {
-                    tabPanel.classList.remove('is-active');
-                    tabPanel.setAttribute('hidden', 'hidden');
-                }
-            }
-        };
-        
-        for (var t = 0; t < tabButtons.length; t++) {
-            (function(btn, idx) {
-                btn.onclick = function() {
-                    activateTab(btn);
-                };
-                btn.onkeydown = function(e) {
-                    var key = e ? e.key : '';
-                    if (key === 'ArrowRight' || key === 'ArrowLeft') {
-                        if (e && e.preventDefault) {
-                            e.preventDefault();
+        // Step 2 & Step 3: Scoped AI tab groups (independent per tablist)
+        var tabLists = panel.querySelectorAll('.bp-ai-tabs[role="tablist"]');
+        for (var g = 0; g < tabLists.length; g++) {
+            (function(tabList) {
+                object.attachTabScrollControls(tabList, null, tabList, 180);
+                var groupButtons = tabList.querySelectorAll('.bp-ai-tab-btn');
+                var groupPanels = [];
+                for (var p = 0; p < groupButtons.length; p++) {
+                    var panelId = groupButtons[p].getAttribute('aria-controls');
+                    if (panelId) {
+                        var panelEl = document.getElementById(panelId);
+                        if (panelEl != null) {
+                            groupPanels.push(panelEl);
                         }
-                        var nextIdx = (key === 'ArrowRight')
-                            ? (idx + 1) % tabButtons.length
-                            : (idx - 1 + tabButtons.length) % tabButtons.length;
-                        activateTab(tabButtons[nextIdx]);
-                        tabButtons[nextIdx].focus();
+                    }
+                }
+                var activateTab = function(targetBtn) {
+                    if (targetBtn == null) {
+                        return;
+                    }
+                    var targetPanelId = targetBtn.getAttribute('aria-controls');
+                    for (var i = 0; i < groupButtons.length; i++) {
+                        var btn = groupButtons[i];
+                        var isSelected = (btn === targetBtn);
+                        btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+                        if (isSelected) {
+                            btn.classList.add('is-active');
+                        } else {
+                            btn.classList.remove('is-active');
+                        }
+                    }
+                    for (var j = 0; j < groupPanels.length; j++) {
+                        var tabPanel = groupPanels[j];
+                        var isMatch = (tabPanel.id === targetPanelId);
+                        if (isMatch) {
+                            tabPanel.classList.add('is-active');
+                            tabPanel.removeAttribute('hidden');
+                        } else {
+                            tabPanel.classList.remove('is-active');
+                            tabPanel.setAttribute('hidden', 'hidden');
+                        }
                     }
                 };
-            })(tabButtons[t], t);
+                for (var t = 0; t < groupButtons.length; t++) {
+                    (function(btn, idx) {
+                        btn.onclick = function() {
+                            activateTab(btn);
+                        };
+                        btn.onkeydown = function(e) {
+                            var key = e ? e.key : '';
+                            if (key === 'ArrowRight' || key === 'ArrowLeft') {
+                                if (e && e.preventDefault) {
+                                    e.preventDefault();
+                                }
+                                var nextIdx = (key === 'ArrowRight')
+                                    ? (idx + 1) % groupButtons.length
+                                    : (idx - 1 + groupButtons.length) % groupButtons.length;
+                                activateTab(groupButtons[nextIdx]);
+                                groupButtons[nextIdx].focus();
+                            }
+                        };
+                    })(groupButtons[t], t);
+                }
+            })(tabLists[g]);
         }
         
         // Step 2 & Step 3: One-click copy buttons with clipboard + execCommand fallback
@@ -2773,6 +3076,9 @@ window.addEventListener('load', function(){
         for (var c = 0; c < copyButtons.length; c++) {
             (function(btn) {
                 btn.onclick = function() {
+                    if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') {
+                        return;
+                    }
                     var targetId = btn.getAttribute('data-copy-target');
                     var textToCopy = '';
                     if (targetId) {

@@ -12,10 +12,10 @@
     }
 
     var modelContext = null;
-    if (typeof navigator !== 'undefined' && navigator != null && navigator.modelContext != null) {
-        modelContext = navigator.modelContext;
-    } else if (documentObj != null && documentObj.modelContext != null) {
+    if (documentObj != null && documentObj.modelContext != null) {
         modelContext = documentObj.modelContext;
+    } else if (typeof navigator !== 'undefined' && navigator != null && navigator.modelContext != null) {
+        modelContext = navigator.modelContext;
     }
 
     if (modelContext == null) {
@@ -32,6 +32,12 @@
         || config.publicBookingEnabled === 1
         || config.publicBookingEnabled === '1'
         || config.publicBookingEnabled === 'true'
+    );
+    var guestCancellationEnabled = (
+        config.guestCancellationEnabled === true
+        || config.guestCancellationEnabled === 1
+        || config.guestCancellationEnabled === '1'
+        || config.guestCancellationEnabled === 'true'
     );
     var calendarKeys = Array.isArray(config.calendarKeys) ? config.calendarKeys : [];
     var calendarHint = (calendarKeys.length > 0)
@@ -193,27 +199,10 @@
         return calKey;
     }
 
-    var errorOutputSchema = {
-        type: 'object',
-        properties: {
-            code: { type: 'string' },
-            message: { type: 'string' },
-            data: {
-                type: 'object',
-                properties: {
-                    status: { type: 'integer' },
-                    field: { type: ['string', 'null'] },
-                    recoveryHint: { type: 'string' }
-                }
-            }
-        }
-    };
-
     var tools = [
         {
             name: 'booking_package_list_calendars',
             title: 'List Booking Calendars',
-            description: 'Lists open Booking Package calendars enabled for public AI Agent access (calendarKey, name, type, timezone, currency, status, aiAgentMode, aiAgentNotes).' + calendarHint + ' If multiple calendars exist, present them and ask the user which calendar to use.',
             readOnlyHint: true,
             consequentialHint: false,
             annotations: {
@@ -221,18 +210,6 @@
                 destructiveHint: false,
                 idempotentHint: true,
                 consequentialHint: false
-            },
-            inputSchema: {
-                type: 'object',
-                additionalProperties: false,
-                properties: {}
-            },
-            outputSchema: {
-                type: 'object',
-                properties: {
-                    schemaVersion: { type: 'string' },
-                    calendars: { type: 'array', items: { type: 'object' } }
-                }
             },
             execute: async function () {
                 return callAgentApi('/calendars', 'GET', null, null);
@@ -241,7 +218,6 @@
         {
             name: 'booking_package_get_calendar_context',
             title: 'Get Calendar Booking Context',
-            description: 'Returns booking rules, services (including hasOptions and services[].options sub-options), guest types (minCount, maxCount, choices, prices, required flag), hotelOptions, paymentMethods, and required customerForm fields for a calendar.' + calendarHint,
             readOnlyHint: true,
             consequentialHint: false,
             annotations: {
@@ -249,32 +225,6 @@
                 destructiveHint: false,
                 idempotentHint: true,
                 consequentialHint: false
-            },
-            inputSchema: {
-                type: 'object',
-                additionalProperties: false,
-                required: ['calendarKey'],
-                properties: {
-                    calendarKey: {
-                        type: 'integer',
-                        minimum: 1,
-                        description: 'Numeric calendarKey from booking_package_list_calendars.'
-                    }
-                }
-            },
-            outputSchema: {
-                type: 'object',
-                properties: {
-                    schemaVersion: { type: 'string' },
-                    calendar: { type: 'object' },
-                    bookingRules: { type: 'object' },
-                    payment: { type: 'object' },
-                    services: { type: 'array', items: { type: 'object' } },
-                    guests: { type: 'array', items: { type: 'object' } },
-                    hotelOptions: { type: 'array', items: { type: 'object' } },
-                    taxes: { type: 'array', items: { type: 'object' } },
-                    formFields: { type: 'array', items: { type: 'object' } }
-                }
             },
             execute: async function (args) {
                 var calKey = requirePositiveCalendarKey(args);
@@ -295,7 +245,6 @@
         {
             name: 'booking_package_get_availability',
             title: 'Get Calendar Availability',
-            description: 'Returns bookable dates, scheduleKey time slots (for day calendars) or hotel nights (for hotel calendars), and remaining capacity for up to 62 days.' + calendarHint,
             readOnlyHint: true,
             consequentialHint: false,
             annotations: {
@@ -303,43 +252,6 @@
                 destructiveHint: false,
                 idempotentHint: true,
                 consequentialHint: false
-            },
-            inputSchema: {
-                type: 'object',
-                additionalProperties: false,
-                required: ['calendarKey'],
-                properties: {
-                    calendarKey: {
-                        type: 'integer',
-                        minimum: 1,
-                        description: 'Numeric calendarKey from booking_package_list_calendars.'
-                    },
-                    startDate: {
-                        type: 'string',
-                        description: 'Start date in YYYY-MM-DD format.'
-                    },
-                    endDate: {
-                        type: 'string',
-                        description: 'End date in YYYY-MM-DD format (max 62-day range).'
-                    },
-                    onlyAvailable: {
-                        type: 'boolean',
-                        default: true,
-                        description: 'When true, returns only currently bookable slots/dates.'
-                    }
-                }
-            },
-            outputSchema: {
-                type: 'object',
-                properties: {
-                    schemaVersion: { type: 'string' },
-                    calendarKey: { type: 'integer' },
-                    type: { type: 'string' },
-                    timezone: { type: 'string' },
-                    currency: { type: 'string' },
-                    days: { type: 'array', items: { type: 'object' } },
-                    dates: { type: 'array', items: { type: 'object' } }
-                }
             },
             execute: async function (args) {
                 var calKey = requirePositiveCalendarKey(args);
@@ -367,6 +279,62 @@
                 }
                 return callAgentApi('/calendars/' + encodeURIComponent(String(calKey)) + '/availability', 'GET', query, null);
             }
+        },
+        {
+            name: 'booking_package_find_available_slots',
+            title: 'Find Available Booking Slots',
+            readOnlyHint: true,
+            consequentialHint: false,
+            annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                idempotentHint: true,
+                consequentialHint: false
+            },
+            execute: async function (args) {
+                var calKey = requirePositiveCalendarKey(args);
+                if (calKey <= 0) {
+                    return {
+                        code: 'INVALID_CALENDAR_KEY',
+                        message: 'calendarKey must be a positive integer.',
+                        data: {
+                            status: 400,
+                            field: 'calendarKey',
+                            recoveryHint: 'Call booking_package_list_calendars first and pass a valid numeric calendarKey.'
+                        }
+                    };
+                }
+                var safeArgs = (args != null && typeof args === 'object') ? args : {};
+                var query = {};
+                if (typeof safeArgs.startDate === 'string' && safeArgs.startDate !== '') {
+                    query.startDate = safeArgs.startDate;
+                }
+                if (typeof safeArgs.endDate === 'string' && safeArgs.endDate !== '') {
+                    query.endDate = safeArgs.endDate;
+                }
+                if (Array.isArray(safeArgs.weekdays) && safeArgs.weekdays.length > 0) {
+                    query.weekdays = safeArgs.weekdays.join(',');
+                }
+                if (typeof safeArgs.timeFrom === 'string' && safeArgs.timeFrom !== '') {
+                    query.timeFrom = safeArgs.timeFrom;
+                }
+                if (typeof safeArgs.timeTo === 'string' && safeArgs.timeTo !== '') {
+                    query.timeTo = safeArgs.timeTo;
+                }
+                if (safeArgs.applicantCount != null) {
+                    query.applicantCount = safeArgs.applicantCount;
+                }
+                if (safeArgs.nights != null) {
+                    query.nights = safeArgs.nights;
+                }
+                if (Array.isArray(safeArgs.serviceKeys) && safeArgs.serviceKeys.length > 0) {
+                    query.serviceKeys = safeArgs.serviceKeys.join(',');
+                }
+                if (safeArgs.limit != null) {
+                    query.limit = safeArgs.limit;
+                }
+                return callAgentApi('/calendars/' + encodeURIComponent(String(calKey)) + '/available-slots', 'GET', query, null);
+            }
         }
     ];
 
@@ -375,7 +343,6 @@
             {
                 name: 'booking_package_prepare_booking',
                 title: 'Prepare Booking Quote',
-                description: 'Validates booking inputs and returns authoritative pricing, quoteToken, paymentRequired, and paymentSession without locking inventory. MANDATORY RULES: Never auto-select, assume, or invent dummy values for services, service sub-options (services[].options), guest counts (always present each guest type minCount to maxCount selectable range and prices from get_calendar_context), hotel rooms/options (present all hotelOptions), paymentMethod, or customerForm fields. Always collect explicit user choices first.',
                 readOnlyHint: true,
                 consequentialHint: false,
                 annotations: {
@@ -383,65 +350,6 @@
                     destructiveHint: false,
                     idempotentHint: false,
                     consequentialHint: false
-                },
-                inputSchema: {
-                    type: 'object',
-                    additionalProperties: false,
-                    required: ['calendarKey'],
-                    properties: {
-                        calendarKey: { type: 'integer', minimum: 1 },
-                        bookingContext: { type: 'string', enum: ['public'], default: 'public' },
-                        scheduleKey: { type: 'integer', minimum: 1 },
-                        checkInDate: { type: 'string' },
-                        checkOutDate: { type: 'string' },
-                        checkInKey: { type: 'integer', minimum: 1 },
-                        checkOutKey: { type: 'integer', minimum: 1 },
-                        nights: { type: 'integer', minimum: 1 },
-                        applicantCount: { type: 'integer', minimum: 1, default: 1 },
-                        services: {
-                            type: 'array',
-                            items: {
-                                type: 'object',
-                                properties: {
-                                    key: { type: 'integer', minimum: 1 },
-                                    serviceKey: { type: 'integer', minimum: 1 },
-                                    options: { type: 'array', items: { type: 'string' } }
-                                }
-                            }
-                        },
-                        guests: {
-                            type: 'object',
-                            additionalProperties: { type: 'integer', minimum: 0 }
-                        },
-                        rooms: {
-                            type: 'array',
-                            items: { type: 'object' }
-                        },
-                        customerForm: {
-                            type: 'object',
-                            additionalProperties: true
-                        },
-                        paymentMethod: { type: 'string' },
-                        couponCode: { type: 'string' },
-                        permalink: { type: 'string' }
-                    }
-                },
-                outputSchema: {
-                    type: 'object',
-                    properties: {
-                        schemaVersion: { type: 'string' },
-                        status: { type: 'string' },
-                        quoteToken: { type: 'string' },
-                        expiresAtIso: { type: 'string' },
-                        validationPassed: { type: 'boolean' },
-                        calendarKey: { type: 'integer' },
-                        scheduleKey: { type: 'integer' },
-                        startIso: { type: 'string' },
-                        pricing: { type: 'object' },
-                        paymentRequired: { type: 'boolean' },
-                        paymentSession: { type: ['object', 'null'] },
-                        nextAction: { type: 'object' }
-                    }
                 },
                 execute: async function (args) {
                     if (containsRawCardData(args, '')) {
@@ -467,7 +375,6 @@
             {
                 name: 'booking_package_finalize_booking',
                 title: 'Finalize Booking',
-                description: 'Creates a real reservation from a prepared quoteToken. Requires humanConfirmed=true ONLY after showing the full quote summary and total price to the user and receiving explicit confirmation, plus a unique idempotencyKey (16-128 chars). When paymentRequired=true, online payment must be completed first and paymentTokenType + paymentToken supplied (never raw card numbers or CVC). If any error occurs, report the exact error code, message, and recoveryHint.',
                 readOnlyHint: false,
                 consequentialHint: true,
                 annotations: {
@@ -475,57 +382,6 @@
                     destructiveHint: false,
                     idempotentHint: true,
                     consequentialHint: true
-                },
-                inputSchema: {
-                    type: 'object',
-                    additionalProperties: false,
-                    required: ['quoteToken', 'idempotencyKey', 'humanConfirmed'],
-                    properties: {
-                        quoteToken: { type: 'string', minLength: 48, maxLength: 48 },
-                        idempotencyKey: { type: 'string', minLength: 16, maxLength: 128 },
-                        humanConfirmed: { type: 'boolean' },
-                        bookingContext: { type: 'string', enum: ['public'], default: 'public' },
-                        calendarKey: { type: 'integer', minimum: 1 },
-                        paymentMethod: { type: 'string' },
-                        amountMinor: { type: 'integer', minimum: 0 },
-                        currency: { type: 'string' },
-                        paymentTokenType: {
-                            type: 'string',
-                            enum: ['stripe_payment_intent', 'paypal_order', 'stripe_spt', 'agent_network_token']
-                        },
-                        paymentToken: { type: 'string', minLength: 8, maxLength: 512 },
-                        agentApprovalProof: {
-                            type: 'object',
-                            additionalProperties: true,
-                            properties: {
-                                protocol: { type: 'string' },
-                                mandateId: { type: 'string' },
-                                approvedAt: { type: 'integer' },
-                                verifiedAt: { type: 'integer' },
-                                amountMinor: { type: 'integer', minimum: 0 },
-                                currency: { type: 'string' }
-                            }
-                        }
-                    }
-                },
-                outputSchema: {
-                    type: 'object',
-                    properties: {
-                        schemaVersion: { type: 'string' },
-                        status: { type: 'string' },
-                        bookingKey: { type: 'integer' },
-                        bookingStatus: { type: 'string' },
-                        calendarKey: { type: 'integer' },
-                        startIso: { type: 'string' },
-                        totalMinor: { type: 'integer' },
-                        currency: { type: 'string' },
-                        totalFormatted: { type: 'string' },
-                        paymentMethod: { type: 'string' },
-                        paymentTokenType: { type: ['string', 'null'] },
-                        paymentStatus: { type: 'string' },
-                        cancellationUrl: { type: ['string', 'null'] },
-                        error: errorOutputSchema
-                    }
                 },
                 execute: async function (args) {
                     if (containsRawCardData(args, '')) {
@@ -545,21 +401,148 @@
         );
     }
 
-    function registerTools() {
-        if (typeof modelContext.registerTool === 'function') {
-            for (var i = 0; i < tools.length; i++) {
-                try {
-                    modelContext.registerTool(tools[i]);
-                } catch (_regErr) {
-                    // Ignore duplicate or unsupported tool registration errors safely
+    if (guestCancellationEnabled) {
+        tools.push(
+            {
+                name: 'booking_package_guest_get_booking',
+                title: 'Lookup Guest Booking',
+                readOnlyHint: true,
+                consequentialHint: false,
+                annotations: {
+                    readOnlyHint: true,
+                    destructiveHint: false,
+                    idempotentHint: true,
+                    consequentialHint: false
+                },
+                execute: async function (args) {
+                    var safeArgs = (args != null && typeof args === 'object') ? args : {};
+                    var bKey = safeArgs.bookingKey != null ? parseInt(safeArgs.bookingKey, 10) : 0;
+                    if (isNaN(bKey) || bKey <= 0) {
+                        return {
+                            code: 'INVALID_BOOKING_KEY',
+                            message: 'bookingKey must be a positive integer.',
+                            data: {
+                                status: 400,
+                                field: 'bookingKey',
+                                recoveryHint: 'Provide a valid numeric bookingKey.'
+                            }
+                        };
+                    }
+                    var tok = typeof safeArgs.cancellationToken === 'string' ? safeArgs.cancellationToken.trim() : '';
+                    var em = typeof safeArgs.email === 'string' ? safeArgs.email.trim() : '';
+                    if (tok === '' && em === '') {
+                        return {
+                            code: 'VERIFICATION_REQUIRED',
+                            message: 'bookingKey must be paired with either cancellationToken or email.',
+                            data: {
+                                status: 400,
+                                field: 'cancellationToken',
+                                recoveryHint: 'Provide cancellationToken or the guest email address used for this booking.'
+                            }
+                        };
+                    }
+                    var payload = pickAllowedProps(safeArgs, ['bookingKey', 'cancellationToken', 'email']);
+                    payload.bookingKey = bKey;
+                    return callAgentApi('/guest-bookings/lookup', 'POST', null, payload);
                 }
             }
-            windowObj.__bookingPackageWebMcpRegistered = true;
+        );
+
+        if (publicBookingEnabled) {
+            tools.push(
+                {
+                    name: 'booking_package_guest_cancel_booking',
+                    title: 'Cancel Guest Booking',
+                    readOnlyHint: false,
+                    consequentialHint: true,
+                    annotations: {
+                        readOnlyHint: false,
+                        destructiveHint: true,
+                        idempotentHint: true,
+                        consequentialHint: true
+                    },
+                    execute: async function (args) {
+                        var safeArgs = (args != null && typeof args === 'object') ? args : {};
+                        var bKey = safeArgs.bookingKey != null ? parseInt(safeArgs.bookingKey, 10) : 0;
+                        if (isNaN(bKey) || bKey <= 0) {
+                            return {
+                                code: 'INVALID_BOOKING_KEY',
+                                message: 'bookingKey must be a positive integer.',
+                                data: {
+                                    status: 400,
+                                    field: 'bookingKey',
+                                    recoveryHint: 'Provide a valid numeric bookingKey.'
+                                }
+                            };
+                        }
+                        var tok = typeof safeArgs.cancellationToken === 'string' ? safeArgs.cancellationToken.trim() : '';
+                        var em = typeof safeArgs.email === 'string' ? safeArgs.email.trim() : '';
+                        if (tok === '' && em === '') {
+                            return {
+                                code: 'VERIFICATION_REQUIRED',
+                                message: 'bookingKey must be paired with either cancellationToken or email.',
+                                data: {
+                                    status: 400,
+                                    field: 'cancellationToken',
+                                    recoveryHint: 'Provide cancellationToken or the guest email address used for this booking.'
+                                }
+                            };
+                        }
+                        var payload = pickAllowedProps(safeArgs, ['bookingKey', 'cancellationToken', 'email', 'idempotencyKey', 'humanConfirmed', 'sendEmail']);
+                        payload.bookingKey = bKey;
+                        payload.bookingContext = 'public';
+                        return callAgentApi('/guest-bookings/cancel', 'POST', null, payload);
+                    }
+                }
+            );
+        }
+    }
+
+    async function registerToolWithFallback(ctx, tool) {
+        try {
+            await ctx.registerTool(tool);
             return true;
+        } catch (_fullErr) {
+            // Fall back without outputSchema for Chrome < 159 compatibility.
+        }
+        var withoutOutputSchema = Object.assign({}, tool);
+        delete withoutOutputSchema.outputSchema;
+        try {
+            await ctx.registerTool(withoutOutputSchema);
+            return true;
+        } catch (_noOutputErr) {
+            // Fall back to minimal WebMCP tool definition.
+        }
+        var minimalTool = {
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+            execute: tool.execute
+        };
+        try {
+            await ctx.registerTool(minimalTool);
+            return true;
+        } catch (_minimalErr) {
+            return false;
+        }
+    }
+
+    async function registerTools() {
+        if (typeof modelContext.registerTool === 'function') {
+            var results = await Promise.allSettled(tools.map(function (tool) {
+                return registerToolWithFallback(modelContext, tool);
+            }));
+            var succeeded = results.some(function (res) {
+                return res.status === 'fulfilled' && res.value === true;
+            });
+            if (succeeded) {
+                windowObj.__bookingPackageWebMcpRegistered = true;
+            }
+            return succeeded;
         }
         if (typeof modelContext.provideContext === 'function') {
             try {
-                modelContext.provideContext({ tools: tools });
+                await modelContext.provideContext({ tools: tools });
                 windowObj.__bookingPackageWebMcpRegistered = true;
                 return true;
             } catch (_provErr) {
@@ -569,7 +552,47 @@
         return false;
     }
 
-    var regPromise = Promise.resolve(registerTools());
+    async function loadAndRegisterTools() {
+        try {
+            var schemas = null;
+            if (config.tools != null && typeof config.tools === 'object' && !Array.isArray(config.tools)) {
+                schemas = config.tools;
+            } else {
+                if (!config.schemaUrl) {
+                    throw new Error('Missing schema URL');
+                }
+                var response = await windowObj.fetch(config.schemaUrl, { cache: 'no-store' });
+                if (response.status !== 200) {
+                    throw new Error('Schema request failed');
+                }
+                var payload = await response.json();
+                schemas = (payload != null && typeof payload === 'object') ? payload.tools : null;
+            }
+            if (schemas == null || typeof schemas !== 'object') {
+                throw new Error('Invalid schema payload');
+            }
+            tools = tools.filter(function (tool) {
+                var schema = schemas[tool.name];
+                if (!schema || !schema.inputSchema || !schema.outputSchema || !schema.description) {
+                    return false;
+                }
+                tool.description = schema.description + calendarHint;
+                tool.inputSchema = schema.inputSchema;
+                tool.outputSchema = schema.outputSchema;
+                return true;
+            });
+        } catch (_schemaError) {
+            // Discovery is the only operation safe to advertise without a current contract.
+            var discovery = tools[0];
+            discovery.description = discovery.title + calendarHint;
+            discovery.inputSchema = { type: 'object', properties: {}, additionalProperties: false };
+            discovery.outputSchema = { type: 'object' };
+            tools = [discovery];
+        }
+        return await registerTools();
+    }
+
+    var regPromise = loadAndRegisterTools();
     if (typeof modelContext.waitForToolsUntil === 'function') {
         try {
             modelContext.waitForToolsUntil(regPromise);

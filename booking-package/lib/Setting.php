@@ -119,6 +119,7 @@
 				'getSubscriptionData'                   => array( 'edit_others_posts' => false, $this->prefix . 'manager' => false, $this->prefix . 'editor' => false ), 
                 'updatePaidSubscription'                => array( 'edit_others_posts' => false, $this->prefix . 'manager' => false, $this->prefix . 'editor' => false ), 
 				
+				'calendarSettings'                      => array( 'edit_others_posts' => true, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ),
 				'setting'                               => array( 'edit_others_posts' => false, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
 				'getBlockEmailLists'                    => array( 'edit_others_posts' => false, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
 				'addBlockEmail'                         => array( 'edit_others_posts' => false, $this->prefix . 'manager' => true, $this->prefix . 'editor' => false ), 
@@ -2156,6 +2157,7 @@
                         'read_only' => __('Read-only (Inquiry / Availability)', 'booking-package'),
                         'booking_enabled' => __('Booking Enabled (Read + Booking)', 'booking-package'),
                     ),
+                    'message' => __('Controls access to this calendar for public visitors and users via MCP, REST/OpenAPI, and WebMCP. Authenticated administrators can still view, book, and manage calendar settings via admin AI tools according to General Settings and user roles.', 'booking-package'),
                 );
                 $calendarAccount['aiAgentNotes'] = array(
                     'key' => 'aiAgentNotes',
@@ -2167,7 +2169,7 @@
                     'inputType' => 'TEXTAREA',
                     'isExtensionsValid' => 0,
                     'option' => 0,
-                    'message' => __('Optional instructions or guidelines for AI agents (max 1000 characters).', 'booking-package'),
+                    'message' => __('Shared with AI agents when answering questions or guiding bookings for this calendar (e.g., cancellation policy, parking/access, age limits, or items to bring). Because this text is exposed publicly to external AI clients, do not include passwords, API keys, or confidential internal notes (max 1000 characters).', 'booking-package'),
                 );
                 
             }

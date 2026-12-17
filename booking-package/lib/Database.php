@@ -775,6 +775,12 @@
         
         public function create() {
 			
+			if (!function_exists('dbDelta')) {
+				
+				require_once(ABSPATH . 'wp-admin/includes/upgrade.php');
+				
+			}
+			
 			$queries = array('tables' => array(), 'columns' => array(), 'indexes' => array(), 'lastUpdate' => date('r'));
 			if (is_null(get_option('_' . $this->prefix . 'databaseUpdateErrors', null))) {
 				

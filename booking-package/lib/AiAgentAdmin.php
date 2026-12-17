@@ -4,6 +4,8 @@ if (!defined('ABSPATH')) {
 	exit;
 }
 
+require_once __DIR__ . '/AiAgentSchemas.php';
+
 /**
  * Dashboard Admin AI Assistant & Schedule Bulk Operations (Phase 1).
  *
@@ -1111,13 +1113,13 @@ class booking_package_AiAgentAdmin {
 				'Sign in to WordPress admin.'
 			);
 		}
-		if (!current_user_can('manage_options') && !current_user_can($this->prefix . 'manager')) {
+		if ($this->setting->verifyPermissionRules('calendarSettings') !== true) {
 			return $this->makeError(
 				'INSUFFICIENT_PERMISSION',
-				'Administrator or Booking Package manager capability is required.',
+				'Calendar settings permission is required.',
 				403,
 				null,
-				'Sign in as an administrator or booking_package_manager user.'
+				'Use an administrator, WordPress editor or Booking Package manager account.'
 			);
 		}
 		if ($requireEnabledSetting) {
@@ -1226,8 +1228,8 @@ class booking_package_AiAgentAdmin {
 	 * @param string     $endDate     Optional YYYY-MM-DD end date.
 	 * @return array<string, mixed>|WP_Error
 	 */
-	public function getCalendarState($calendarKey, $startDate = '', $endDate = '') {
-		$access = $this->checkAdminAccess(true);
+	public function getCalendarState($calendarKey, $startDate = '', $endDate = '', $channel = 'admin_dashboard') {
+		$access = $channel === 'abilities' ? $this->aiAgent->checkCalendarReadPermission() : $this->checkAdminAccess(true);
 		if (is_wp_error($access)) {
 			return $access;
 		}
@@ -1708,6 +1710,7 @@ class booking_package_AiAgentAdmin {
 				'endDate'   => $endDt->format('Y-m-d'),
 			),
 			'schedules'       => $schedules,
+			'weeklyTemplates' => ($type === 'day') ? $this->loadWeeklyTemplates($calKeyInt) : array(),
 			'regularHolidays' => $regularHolidays,
 			'formFields'      => $formFields,
 			'services'        => $services,
@@ -2716,10 +2719,434 @@ class booking_package_AiAgentAdmin {
 	}
 
 	/**
+	 * Load weekly schedule templates for a Day calendar ordered by weekday and time.
+	 *
+	 * @param int $calendarKey Calendar account key.
+	 * @return array<int, array<string, mixed>>
+	 */
+	private function loadWeeklyTemplates($calendarKey) {
+		global $wpdb;
+		$templateTable = $wpdb->prefix . 'booking_package_template_schedules';
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT `key`, `weekKey`, `hour`, `min`, `title`, `capacity`, `deadlineTime`, `stop` FROM `{$templateTable}` WHERE `accountKey` = %d ORDER BY `weekKey` ASC, `hour` ASC, `min` ASC;",
+				intval($calendarKey)
+			),
+			ARRAY_A
+		);
+		$templates = array();
+		foreach ((array) $rows as $tpl) {
+			if (!is_array($tpl)) {
+				continue;
+			}
+			$hour = intval($tpl['hour']);
+			$min = intval($tpl['min']);
+			$templates[] = array(
+				'templateKey'  => intval($tpl['key']),
+				'weekday'      => intval($tpl['weekKey']),
+				'time'         => sprintf('%02d:%02d', $hour, $min),
+				'hour'         => $hour,
+				'min'          => $min,
+				'title'        => (isset($tpl['title']) && $tpl['title'] !== null) ? (string) $tpl['title'] : '',
+				'capacity'     => isset($tpl['capacity']) ? intval($tpl['capacity']) : 0,
+				'deadlineTime' => isset($tpl['deadlineTime']) ? intval($tpl['deadlineTime']) : 0,
+				'paused'       => (isset($tpl['stop']) && (string) $tpl['stop'] === 'true'),
+			);
+		}
+		return $templates;
+	}
+
+	/**
+	 * Expand and validate weeklyTemplates entries into normalized (weekKey, hour, min) plans.
+	 *
+	 * @param mixed $rawTemplates Raw weeklyTemplates input array.
+	 * @param int   $calendarKey  Calendar account key.
+	 * @return array<int, array<string, mixed>>|WP_Error
+	 */
+	private function buildWeeklyTemplatePlans($rawTemplates, $calendarKey) {
+		if (!is_array($rawTemplates) || empty($rawTemplates)) {
+			return $this->makeError(
+				'INVALID_WEEKLY_TEMPLATES',
+				'weeklyTemplates must be a non-empty array.',
+				400,
+				'weeklyTemplates',
+				'Provide at least one weekly template rule object.'
+			);
+		}
+
+		$plans = array();
+		$indexByKey = array();
+		$existingByWeekday = null;
+
+		foreach ($rawTemplates as $tplIn) {
+			if (!is_array($tplIn)) {
+				return $this->makeError(
+					'INVALID_WEEKLY_TEMPLATE',
+					'Each weeklyTemplates entry must be an object.',
+					400,
+					'weeklyTemplates',
+					'Provide valid weekly template objects.'
+				);
+			}
+
+			if (array_key_exists('weekdays', $tplIn) && $tplIn['weekdays'] !== null && $tplIn['weekdays'] !== '') {
+				$weekdays = $this->normalizeWeekdays($tplIn['weekdays']);
+			} elseif (array_key_exists('weekday', $tplIn) && $tplIn['weekday'] !== null && $tplIn['weekday'] !== '') {
+				$weekdays = $this->normalizeWeekdays(array($tplIn['weekday']));
+			} else {
+				return $this->makeError(
+					'INVALID_WEEKDAYS',
+					'Each weeklyTemplates entry must specify weekday (0-6) or weekdays ([0-6]).',
+					400,
+					'weeklyTemplates',
+					'Specify weekday (0=Sun..6=Sat) or weekdays array.'
+				);
+			}
+			if (is_wp_error($weekdays)) {
+				return $weekdays;
+			}
+
+			$hasTitle = array_key_exists('title', $tplIn) && $tplIn['title'] !== null;
+			$title = $hasTitle ? sanitize_text_field((string) $tplIn['title']) : '';
+
+			$hasCapacity = array_key_exists('capacity', $tplIn) && $tplIn['capacity'] !== null && $tplIn['capacity'] !== '';
+			$capacity = 1;
+			if ($hasCapacity) {
+				$parsedCap = $this->parseStrictNonNegInt($tplIn['capacity']);
+				if ($parsedCap === false) {
+					return $this->makeError('INVALID_CAPACITY', 'capacity (>= 0) must be a non-negative integer.', 400, 'weeklyTemplates', 'Provide a non-negative integer capacity.');
+				}
+				$capacity = $parsedCap;
+			}
+
+			list($hasDeadKey, $rawDead) = self::pickKey($tplIn, array('deadlineTime', 'bookingDeadlineMinutes'));
+			$hasDeadlineTime = $hasDeadKey && $rawDead !== null && $rawDead !== '';
+			$deadlineTime = 0;
+			if ($hasDeadlineTime) {
+				$parsedDead = $this->parseStrictNonNegInt($rawDead);
+				if ($parsedDead === false) {
+					return $this->makeError('INVALID_DEADLINE', 'deadlineTime must be a non-negative integer.', 400, 'weeklyTemplates', 'Provide a non-negative integer deadlineTime.');
+				}
+				$deadlineTime = $parsedDead;
+			}
+
+			list($hasStopKey, $rawStop) = self::pickKey($tplIn, array('paused', 'stop'));
+			$hasStop = $hasStopKey && $rawStop !== null && $rawStop !== '';
+			$stop = $hasStop ? $this->toBool($rawStop) : false;
+
+			$hasDelete = array_key_exists('delete', $tplIn) && $tplIn['delete'] !== null && $tplIn['delete'] !== '';
+			$delete = $hasDelete ? $this->toBool($tplIn['delete']) : false;
+
+			$timePairs = array();
+			$seenTime = array();
+			$addPair = function ($hr, $mn) use (&$timePairs, &$seenTime) {
+				$k = sprintf('%02d:%02d', $hr, $mn);
+				if (!isset($seenTime[$k])) {
+					$seenTime[$k] = true;
+					$timePairs[] = array('hour' => $hr, 'min' => $mn);
+				}
+			};
+			$targetSlots = array();
+
+			if (array_key_exists('times', $tplIn) && $tplIn['times'] !== null) {
+				if (!is_array($tplIn['times']) || empty($tplIn['times'])) {
+					return $this->makeError('INVALID_TIME', 'times must be a non-empty array of HH:MM strings.', 400, 'weeklyTemplates', 'Provide e.g. ["09:00", "10:00"].');
+				}
+				foreach ($tplIn['times'] as $tStr) {
+					$mins = is_string($tStr) ? $this->parseTimeMinutes($tStr) : false;
+					if ($mins === false) {
+						return $this->makeError('INVALID_TIME', 'Each time in times[] must be a valid 24-hour HH:MM string.', 400, 'weeklyTemplates', 'Use 24-hour HH:MM format.');
+					}
+					$addPair(intdiv($mins, 60), $mins % 60);
+				}
+			} elseif (array_key_exists('time', $tplIn) && $tplIn['time'] !== null && $tplIn['time'] !== '') {
+				$mins = is_string($tplIn['time']) ? $this->parseTimeMinutes($tplIn['time']) : false;
+				if ($mins === false) {
+					return $this->makeError('INVALID_TIME', 'time must be a valid 24-hour HH:MM string.', 400, 'weeklyTemplates', 'Use 24-hour HH:MM format.');
+				}
+				$addPair(intdiv($mins, 60), $mins % 60);
+			} elseif (array_key_exists('startTime', $tplIn) && is_string($tplIn['startTime']) && trim($tplIn['startTime']) !== '') {
+				$startMins = $this->parseTimeMinutes($tplIn['startTime']);
+				$endTimeStr = (isset($tplIn['endTime']) && is_string($tplIn['endTime']) && trim($tplIn['endTime']) !== '') ? trim($tplIn['endTime']) : trim($tplIn['startTime']);
+				$endMins = $this->parseTimeMinutes($endTimeStr);
+				if ($startMins === false || $endMins === false) {
+					return $this->makeError('INVALID_TIME', 'startTime and endTime must be valid 24-hour HH:MM strings.', 400, 'weeklyTemplates', 'Provide e.g. startTime="09:00", endTime="17:00".');
+				}
+				if ($endMins < $startMins) {
+					return $this->makeError('INVALID_TIME_RANGE', 'endTime must be on or after startTime.', 400, 'weeklyTemplates', 'Set endTime >= startTime.');
+				}
+				list($hasIntKey, $rawInt) = self::pickKey($tplIn, array('intervalMinutes', 'slotIntervalMinutes'));
+				$intervalRaw = ($hasIntKey && $rawInt !== null && $rawInt !== '') ? $rawInt : 60;
+				$intervalMinutes = $this->parseStrictNonNegInt($intervalRaw);
+				if ($intervalMinutes === false || $intervalMinutes < 1 || $intervalMinutes > 1440) {
+					return $this->makeError('INVALID_INTERVAL', 'intervalMinutes must be between 1 and 1440.', 400, 'weeklyTemplates', 'Use a positive interval in minutes (e.g. 30, 60).');
+				}
+				$breaks = array();
+				if (isset($tplIn['breakTimes']) && is_array($tplIn['breakTimes'])) {
+					foreach ($tplIn['breakTimes'] as $brk) {
+						if (!is_array($brk)) {
+							continue;
+						}
+						$bStartStr = isset($brk['start']) ? (string) $brk['start'] : (isset($brk['startTime']) ? (string) $brk['startTime'] : '');
+						$bEndStr = isset($brk['end']) ? (string) $brk['end'] : (isset($brk['endTime']) ? (string) $brk['endTime'] : '');
+						$bStart = $this->parseTimeMinutes($bStartStr);
+						$bEnd = $this->parseTimeMinutes($bEndStr);
+						if ($bStart === false || $bEnd === false || $bEnd <= $bStart) {
+							return $this->makeError('INVALID_BREAK_TIME', 'Each breakTimes entry must have valid HH:MM start and end with end > start.', 400, 'weeklyTemplates', 'Provide e.g. {"start":"12:00","end":"13:00"}.');
+						}
+						$breaks[] = array('start' => $bStart, 'end' => $bEnd);
+					}
+				}
+				if ($startMins === $endMins) {
+					$candidates = array($startMins);
+				} else {
+					$candidates = array();
+					for ($t = $startMins; ($t + $intervalMinutes) <= $endMins; $t += $intervalMinutes) {
+						$candidates[] = $t;
+					}
+					if (empty($candidates)) {
+						$candidates[] = $startMins;
+					}
+				}
+				foreach ($candidates as $tMin) {
+					$inBreak = false;
+					$slotEndMin = $tMin + $intervalMinutes;
+					foreach ($breaks as $b) {
+						if ($tMin < $b['end'] && $slotEndMin > $b['start']) {
+							$inBreak = true;
+							break;
+						}
+					}
+					if (!$inBreak) {
+						$addPair(intdiv($tMin, 60), $tMin % 60);
+					}
+				}
+			} elseif (array_key_exists('hour', $tplIn) && $tplIn['hour'] !== null && $tplIn['hour'] !== '') {
+				$hr = $this->parseStrictNonNegInt($tplIn['hour']);
+				$mnRaw = array_key_exists('min', $tplIn) ? $tplIn['min'] : (array_key_exists('minute', $tplIn) ? $tplIn['minute'] : 0);
+				$mn = $this->parseStrictNonNegInt($mnRaw);
+				if ($hr === false || $mn === false || $hr > 23 || $mn > 59) {
+					return $this->makeError('INVALID_TIME', 'hour (0-23) and min (0-59) must be valid integers.', 400, 'weeklyTemplates', 'Specify valid hour/min or HH:MM time.');
+				}
+				$addPair($hr, $mn);
+			} else {
+				$hasModProp = ($hasTitle || $hasCapacity || $hasDeadlineTime || $hasStop || $hasDelete);
+				if (!$hasModProp) {
+					return $this->makeError('INVALID_TIME', 'Each weeklyTemplates entry must specify time, times, or startTime.', 400, 'weeklyTemplates', 'Provide time="09:00", times=["09:00"], or startTime/endTime.');
+				}
+				if ($existingByWeekday === null) {
+					global $wpdb;
+					$templateTable = $wpdb->prefix . 'booking_package_template_schedules';
+					$existingRows = $wpdb->get_results(
+						$wpdb->prepare(
+							"SELECT `weekKey`, `hour`, `min` FROM `{$templateTable}` WHERE `accountKey` = %d ORDER BY `weekKey` ASC, `hour` ASC, `min` ASC;",
+							intval($calendarKey)
+						),
+						ARRAY_A
+					);
+					$existingByWeekday = array();
+					foreach ((array) $existingRows as $exRow) {
+						if (!is_array($exRow)) {
+							continue;
+						}
+						$exWk = intval($exRow['weekKey']);
+						if (!isset($existingByWeekday[$exWk])) {
+							$existingByWeekday[$exWk] = array();
+						}
+						$existingByWeekday[$exWk][] = array(
+							'hour' => intval($exRow['hour']),
+							'min'  => intval($exRow['min']),
+						);
+					}
+				}
+				foreach ($weekdays as $wk) {
+					$wkInt = intval($wk);
+					if (!empty($existingByWeekday[$wkInt])) {
+						foreach ($existingByWeekday[$wkInt] as $exPair) {
+							$targetSlots[] = array(
+								'weekKey' => $wkInt,
+								'hour'    => intval($exPair['hour']),
+								'min'     => intval($exPair['min']),
+							);
+						}
+					}
+				}
+				if (empty($targetSlots)) {
+					return $this->makeError(
+						'NO_MATCHING_WEEKLY_TEMPLATES',
+						'No existing weekly templates matched the specified weekday(s).',
+						400,
+						'weeklyTemplates',
+						'Specify time, times, or startTime to create new weekly templates, or target a weekday with existing templates.'
+					);
+				}
+			}
+
+			if (empty($targetSlots)) {
+				if (empty($timePairs)) {
+					return $this->makeError('NO_SLOTS_GENERATED', 'No weekly template times matched the specified range and breakTimes.', 400, 'weeklyTemplates', 'Adjust startTime, endTime, intervalMinutes, or breakTimes.');
+				}
+				foreach ($weekdays as $wk) {
+					foreach ($timePairs as $pair) {
+						$targetSlots[] = array(
+							'weekKey' => intval($wk),
+							'hour'    => intval($pair['hour']),
+							'min'     => intval($pair['min']),
+						);
+					}
+				}
+			}
+
+			foreach ($targetSlots as $tSlot) {
+				$mapKey = $tSlot['weekKey'] . '|' . $tSlot['hour'] . '|' . $tSlot['min'];
+				if (isset($indexByKey[$mapKey])) {
+					$idx = $indexByKey[$mapKey];
+					$existingPlan = $plans[$idx];
+					if ($hasDelete) {
+						$existingPlan['delete'] = $delete;
+						$existingPlan['hasDelete'] = true;
+					}
+					if ($hasTitle) {
+						$existingPlan['title'] = $title;
+						$existingPlan['hasTitle'] = true;
+					}
+					if ($hasCapacity) {
+						$existingPlan['capacity'] = $capacity;
+						$existingPlan['hasCapacity'] = true;
+					}
+					if ($hasDeadlineTime) {
+						$existingPlan['deadlineTime'] = $deadlineTime;
+						$existingPlan['hasDeadlineTime'] = true;
+					}
+					if ($hasStop) {
+						$existingPlan['stop'] = $stop;
+						$existingPlan['hasStop'] = true;
+					}
+					$plans[$idx] = $existingPlan;
+				} else {
+					$indexByKey[$mapKey] = count($plans);
+					$plans[] = array(
+						'weekKey'         => intval($tSlot['weekKey']),
+						'hour'            => intval($tSlot['hour']),
+						'min'             => intval($tSlot['min']),
+						'title'           => $title,
+						'hasTitle'        => $hasTitle,
+						'capacity'        => $capacity,
+						'hasCapacity'     => $hasCapacity,
+						'deadlineTime'    => $deadlineTime,
+						'hasDeadlineTime' => $hasDeadlineTime,
+						'stop'            => $stop,
+						'hasStop'         => $hasStop,
+						'delete'          => $delete,
+						'hasDelete'       => $hasDelete,
+					);
+					if (count($plans) > self::MAX_BULK_SLOTS) {
+						return $this->makeError('TOO_MANY_SLOTS', sprintf('A single bulk operation cannot exceed %d weekly template slots.', self::MAX_BULK_SLOTS), 400, 'weeklyTemplates', 'Split into smaller sets.');
+					}
+				}
+			}
+		}
+
+		return $plans;
+	}
+
+	/**
+	 * Apply validated weekly template plans to booking_package_template_schedules.
+	 *
+	 * @param int                             $calendarKey       Calendar account key.
+	 * @param array<int, array<string,mixed>> $tplPlans          Validated weekly template plans.
+	 * @param bool                            $overwriteExisting Whether to overwrite existing matching templates.
+	 * @return array<string, int>|WP_Error
+	 */
+	private function applyWeeklyTemplatePlans($calendarKey, $tplPlans, $overwriteExisting) {
+		global $wpdb;
+		$templateTable = $wpdb->prefix . 'booking_package_template_schedules';
+		$created = 0;
+		$updated = 0;
+		$deleted = 0;
+		$skipped = 0;
+		$uploadDate = time();
+
+		foreach ($tplPlans as $plan) {
+			$existingRow = $wpdb->get_row(
+				$wpdb->prepare(
+					"SELECT * FROM `{$templateTable}` WHERE `accountKey` = %d AND `weekKey` = %d AND `hour` = %d AND `min` = %d ORDER BY `key` ASC LIMIT 1;",
+					array(intval($calendarKey), intval($plan['weekKey']), intval($plan['hour']), intval($plan['min']))
+				),
+				ARRAY_A
+			);
+			$isDelete = !empty($plan['delete']);
+
+			if (is_array($existingRow)) {
+				$rowKey = intval($existingRow['key']);
+				if ($isDelete) {
+					$res = $wpdb->query(
+						$wpdb->prepare(
+							"DELETE FROM `{$templateTable}` WHERE `key` = %d;",
+							$rowKey
+						)
+					);
+					if ($res === false) {
+						return $this->makeError('TEMPLATE_DELETE_FAILED', 'Failed to delete weekly schedule template.', 500, 'weeklyTemplates');
+					}
+					$deleted++;
+				} elseif (!$overwriteExisting) {
+					$skipped++;
+				} else {
+					$newTitle = !empty($plan['hasTitle']) ? (string) $plan['title'] : (isset($existingRow['title']) ? (string) $existingRow['title'] : '');
+					$newCap = !empty($plan['hasCapacity']) ? intval($plan['capacity']) : intval($existingRow['capacity']);
+					$newDeadline = !empty($plan['hasDeadlineTime']) ? intval($plan['deadlineTime']) : intval($existingRow['deadlineTime']);
+					$newStop = !empty($plan['hasStop'])
+						? (!empty($plan['stop']) ? 'true' : 'false')
+						: ((isset($existingRow['stop']) && (string) $existingRow['stop'] === 'true') ? 'true' : 'false');
+
+					$res = $wpdb->query(
+						$wpdb->prepare(
+							"UPDATE `{$templateTable}` SET `title` = %s, `capacity` = %d, `deadlineTime` = %d, `stop` = %s, `uploadDate` = %d WHERE `key` = %d;",
+							array($newTitle, $newCap, $newDeadline, $newStop, $uploadDate, $rowKey)
+						)
+					);
+					if ($res === false) {
+						return $this->makeError('TEMPLATE_UPDATE_FAILED', 'Failed to update weekly schedule template.', 500, 'weeklyTemplates');
+					}
+					$updated++;
+				}
+			} else {
+				if ($isDelete) {
+					$skipped++;
+				} else {
+					$newTitle = !empty($plan['hasTitle']) ? (string) $plan['title'] : '';
+					$newCap = !empty($plan['hasCapacity']) ? intval($plan['capacity']) : 1;
+					$newDeadline = !empty($plan['hasDeadlineTime']) ? intval($plan['deadlineTime']) : 0;
+					$newStop = (!empty($plan['hasStop']) && !empty($plan['stop'])) ? 'true' : 'false';
+
+					$res = $wpdb->query(
+						$wpdb->prepare(
+							"INSERT INTO `{$templateTable}` (`accountKey`, `weekKey`, `hour`, `min`, `title`, `cost`, `capacity`, `deadlineTime`, `stop`, `holiday`, `uploadDate`) VALUES (%d, %d, %d, %d, %s, %d, %d, %d, %s, %s, %d);",
+							array(intval($calendarKey), intval($plan['weekKey']), intval($plan['hour']), intval($plan['min']), $newTitle, 0, $newCap, $newDeadline, $newStop, 'false', $uploadDate)
+						)
+					);
+					if ($res === false) {
+						return $this->makeError('TEMPLATE_INSERT_FAILED', 'Failed to create weekly schedule template.', 500, 'weeklyTemplates');
+					}
+					$created++;
+				}
+			}
+		}
+
+		return array(
+			'created' => $created,
+			'updated' => $updated,
+			'deleted' => $deleted,
+			'skipped' => $skipped,
+		);
+	}
+
+	/**
 	 * Bulk generate and upsert schedule slots across multiple days and time windows.
 	 *
 	 * Enforces:
-	 * - Admin dashboard kill-switch + cookie/nonce + admin/manager capability + setting toggle
+	 * - Channel-specific authentication, calendar settings permission and feature flags
 	 * - Strict humanConfirmed === true requirement
 	 * - Free plan (isExtensionsValid) guard for multi-day bulk generation
 	 * - Overwrite protection for slots with existing active bookings
@@ -2727,8 +3154,8 @@ class booking_package_AiAgentAdmin {
 	 * @param array<string, mixed> $input Request payload.
 	 * @return array<string, mixed>|WP_Error
 	 */
-	public function bulkUpsertSchedules($input) {
-		$access = $this->checkAdminAccess(true);
+	public function bulkUpsertSchedules($input, $channel = 'admin_dashboard') {
+		$access = $channel === 'abilities' ? $this->aiAgent->checkAdminScheduleWritePermission() : $this->checkAdminAccess(true);
 		if (is_wp_error($access)) {
 			return $access;
 		}
@@ -2765,33 +3192,61 @@ class booking_package_AiAgentAdmin {
 			);
 		}
 
+		$calType = (isset($account['type']) && is_string($account['type']) && $account['type'] !== '') ? $account['type'] : 'day';
+		$hasWeeklyTemplates = array_key_exists('weeklyTemplates', $input) && $input['weeklyTemplates'] !== null;
+		if ($hasWeeklyTemplates && $calType !== 'day') {
+			return $this->makeError(
+				'WEEKLY_TEMPLATE_UNSUPPORTED_FOR_HOTEL',
+				'Weekly schedule templates are only supported on Day calendars.',
+				400,
+				'weeklyTemplates',
+				'Use date-based schedule fields (startDate, endDate, rooms, nightlyRate) for Hotel calendars.'
+			);
+		}
+
+		$hasDateScheduleInput = (
+			array_key_exists('slots', $input)
+			|| (isset($input['startDate']) && is_string($input['startDate']) && trim($input['startDate']) !== '')
+			|| (isset($input['endDate']) && is_string($input['endDate']) && trim($input['endDate']) !== '')
+		);
+
 		$tzName = (isset($account['timezone']) && is_string($account['timezone']) && $account['timezone'] !== '' && $account['timezone'] !== 'none')
 			? $account['timezone']
 			: 'UTC';
 		$tz = $this->createDateTimeZone($tzName);
 
-		$plans = $this->buildBulkSlotPlans($input, $account, $tz, $calendarKey);
-		if (is_wp_error($plans)) {
-			return $plans;
+		$tplPlans = array();
+		if ($hasWeeklyTemplates) {
+			$tplPlans = $this->buildWeeklyTemplatePlans($input['weeklyTemplates'], $calendarKey);
+			if (is_wp_error($tplPlans)) {
+				return $tplPlans;
+			}
 		}
 
-		$distinctDates = array();
-		foreach ($plans as $plan) {
-			$distinctDates[$plan['date']] = true;
+		$plans = array();
+		if ($hasDateScheduleInput || !$hasWeeklyTemplates) {
+			$plans = $this->buildBulkSlotPlans($input, $account, $tz, $calendarKey);
+			if (is_wp_error($plans)) {
+				return $plans;
+			}
+
+			$distinctDates = array();
+			foreach ($plans as $plan) {
+				$distinctDates[$plan['date']] = true;
+			}
+
+			$isExtensionsValid = (isset($account['isExtensionsValid']) && intval($account['isExtensionsValid']) === 1);
+			if (!$isExtensionsValid && count($distinctDates) > 1) {
+				return $this->makeError(
+					'PAID_PLAN_REQUIRED',
+					'Paid plan subscription required for multi-day bulk schedule creation.',
+					403,
+					'endDate',
+					'Upgrade to a paid plan or limit bulk generation to a single day.'
+				);
+			}
 		}
 
-		$isExtensionsValid = (isset($account['isExtensionsValid']) && intval($account['isExtensionsValid']) === 1);
-		if (!$isExtensionsValid && count($distinctDates) > 1) {
-			return $this->makeError(
-				'PAID_PLAN_REQUIRED',
-				'Paid plan subscription required for multi-day bulk schedule creation.',
-				403,
-				'endDate',
-				'Upgrade to a paid plan or limit bulk generation to a single day.'
-			);
-		}
-
-		$calType = (isset($account['type']) && is_string($account['type']) && $account['type'] !== '') ? $account['type'] : 'day';
 		$overwriteExisting = array_key_exists('overwriteExisting', $input) ? $this->toBool($input['overwriteExisting']) : true;
 		$conflictPolicy = isset($input['conflictPolicy']) && is_string($input['conflictPolicy']) ? strtolower(trim($input['conflictPolicy'])) : 'skip_booked';
 		if (!in_array($conflictPolicy, array('skip_booked', 'error'), true)) {
@@ -3028,6 +3483,26 @@ class booking_package_AiAgentAdmin {
 			}
 		}
 
+		$templateSummary = array(
+			'created' => 0,
+			'updated' => 0,
+			'deleted' => 0,
+			'skipped' => 0,
+		);
+		if ($hasWeeklyTemplates && !empty($tplPlans)) {
+			$tplRes = $this->applyWeeklyTemplatePlans($calendarKey, $tplPlans, $overwriteExisting);
+			if (is_wp_error($tplRes)) {
+				return $tplRes;
+			}
+			$templateSummary = $tplRes;
+			$createdCount += intval($tplRes['created']);
+			$updatedCount += intval($tplRes['updated']);
+			$deletedCount += intval($tplRes['deleted']);
+			$skippedExistingCount += intval($tplRes['skipped']);
+		}
+
+		$latestTemplates = ($calType === 'day') ? $this->loadWeeklyTemplates($calendarKey) : array();
+
 		return array(
 			'schemaVersion'        => '1.0',
 			'status'               => 'completed',
@@ -3040,13 +3515,15 @@ class booking_package_AiAgentAdmin {
 			'totalProcessed'       => $createdCount + $updatedCount + $deletedCount,
 			'skippedBookedSlots'   => $skippedBookedSlots,
 			'schedules'            => $resultingSlots,
+			'templateSummary'      => $templateSummary,
+			'weeklyTemplates'      => $latestTemplates,
 		);
 	}
 
 	// Serialize bulk edits per calendar. A rejected item rolls back the whole batch.
-	private function editCalendar($input, $edit) {
+	private function editCalendar($input, $edit, $channel = 'admin_dashboard') {
 		global $wpdb;
-		$access = $this->checkAdminAccess(true);
+		$access = $channel === 'abilities' ? $this->aiAgent->checkAdminScheduleWritePermission() : $this->checkAdminAccess(true);
 		if (is_wp_error($access)) {
 			return $access;
 		}
@@ -3087,17 +3564,21 @@ class booking_package_AiAgentAdmin {
 		return is_array($items) && count($items) > 0 && array_values($items) === $items;
 	}
 
-	public function manageRegularHolidays($input) {
+	public function manageRegularHolidays($input, $channel = 'admin_dashboard') {
 		return $this->editCalendar($input, function ($key, $account) use ($input) {
 			global $wpdb;
+			$invalid = $this->makeError('INVALID_HOLIDAYS', __('Check the action, dates and weekdays. Use a range of up to 366 days.', 'booking-package'));
+			$hasDates = array_key_exists('dates', $input);
+			if ($hasDates && (array_key_exists('startDate', $input) || array_key_exists('endDate', $input) || array_key_exists('weekdays', $input))) {
+				return $invalid;
+			}
 			if (intval($account['schedulesSharing'] ?? 0) === 1) {
 				return $this->makeError('SHARED_SCHEDULE_READONLY', __('Edit holidays on the source calendar.', 'booking-package'));
 			}
-			$invalid = $this->makeError('INVALID_HOLIDAYS', __('Check the action, dates and weekdays. Use a range of up to 366 days.', 'booking-package'));
 			$action = array_key_exists('action', $input) ? $input['action'] : 'add';
 			$tz = $this->createDateTimeZone($account['timezone'] ?? 'UTC');
 			$dates = $input['dates'] ?? array();
-			if (!array_key_exists('dates', $input)) {
+			if (!$hasDates) {
 				$start = $this->parseStrictDate($input['startDate'] ?? '', $tz);
 				$end = $this->parseStrictDate($input['endDate'] ?? '', $tz);
 				$days = $input['weekdays'] ?? null;
@@ -3149,7 +3630,7 @@ class booking_package_AiAgentAdmin {
 				}
 			}
 			return count($seen);
-		});
+		}, $channel);
 	}
 
 	private static function parseBoolFlagString($val) {
@@ -3162,7 +3643,7 @@ class booking_package_AiAgentAdmin {
 		return false;
 	}
 
-	public function bulkAddFormFields($input) {
+	public function bulkAddFormFields($input, $channel = 'admin_dashboard') {
 		return $this->editCalendar($input, function ($key) use ($input) {
 			global $wpdb;
 			$table = $wpdb->prefix . 'booking_package_form';
@@ -3272,7 +3753,7 @@ class booking_package_AiAgentAdmin {
 			$where = array('accountKey'=>$key);
 			$result = $raw === null ? $wpdb->insert($table,$where+$data) : $wpdb->update($table,$data,$where);
 			return $result === false ? false : count($input['fields']);
-		});
+		}, $channel);
 	}
 
 	/**
@@ -3340,7 +3821,7 @@ class booking_package_AiAgentAdmin {
 		return $row;
 	}
 
-	public function bulkUpsertServices($input) {
+	public function bulkUpsertServices($input, $channel = 'admin_dashboard') {
 		return $this->editCalendar($input, function ($key,$account) use ($input) {
 			global $wpdb;
 			$calType = (isset($account['type']) && is_string($account['type']) && $account['type'] !== '') ? $account['type'] : 'day';
@@ -3650,7 +4131,7 @@ class booking_package_AiAgentAdmin {
 				}
 			}
 			return count($input['services']);
-		});
+		}, $channel);
 	}
 
 	/**
@@ -3829,7 +4310,7 @@ class booking_package_AiAgentAdmin {
 	 * @param array<string, mixed> $input Request payload.
 	 * @return array<string, mixed>|WP_Error
 	 */
-	public function bulkUpsertGuests($input) {
+	public function bulkUpsertGuests($input, $channel = 'admin_dashboard') {
 		return $this->editCalendar($input, function ($key, $account) use ($input) {
 			global $wpdb;
 			$paid = intval($account['isExtensionsValid'] ?? 0) === 1;
@@ -4144,7 +4625,7 @@ class booking_package_AiAgentAdmin {
 				}
 			}
 			return count($input['guests']);
-		});
+		}, $channel);
 	}
 
 	/**
@@ -4153,7 +4634,7 @@ class booking_package_AiAgentAdmin {
 	 * @param array<string, mixed> $input Request payload.
 	 * @return array<string, mixed>|WP_Error
 	 */
-	public function bulkUpsertCoupons($input) {
+	public function bulkUpsertCoupons($input, $channel = 'admin_dashboard') {
 		return $this->editCalendar($input, function ($key, $account) use ($input) {
 			global $wpdb;
 			$calType = (isset($account['type']) && is_string($account['type']) && $account['type'] !== '') ? $account['type'] : 'day';
@@ -4325,7 +4806,7 @@ class booking_package_AiAgentAdmin {
 				}
 			}
 			return count($input['coupons']);
-		});
+		}, $channel);
 	}
 
 	/**
@@ -4334,7 +4815,7 @@ class booking_package_AiAgentAdmin {
 	 * @param array<string, mixed> $input Request payload.
 	 * @return array<string, mixed>|WP_Error
 	 */
-	public function bulkUpsertHotelOptions($input) {
+	public function bulkUpsertHotelOptions($input, $channel = 'admin_dashboard') {
 		return $this->editCalendar($input, function ($key, $account) use ($input) {
 			global $wpdb;
 			$calType = (isset($account['type']) && is_string($account['type']) && $account['type'] !== '') ? $account['type'] : 'day';
@@ -4486,7 +4967,7 @@ class booking_package_AiAgentAdmin {
 				}
 			}
 			return count($input['hotelOptions']);
-		});
+		}, $channel);
 	}
 
 	/**
@@ -4495,7 +4976,7 @@ class booking_package_AiAgentAdmin {
 	 * @param array<string, mixed> $input Request payload.
 	 * @return array<string, mixed>|WP_Error
 	 */
-	public function bulkUpsertTaxes($input) {
+	public function bulkUpsertTaxes($input, $channel = 'admin_dashboard') {
 		return $this->editCalendar($input, function ($key, $account) use ($input) {
 			global $wpdb;
 			$calType = (isset($account['type']) && is_string($account['type']) && $account['type'] !== '') ? $account['type'] : 'day';
@@ -4715,7 +5196,7 @@ class booking_package_AiAgentAdmin {
 				}
 			}
 			return count($input['taxes']);
-		});
+		}, $channel);
 	}
 
 	/**
@@ -4724,7 +5205,7 @@ class booking_package_AiAgentAdmin {
 	 * @param array<string, mixed> $input Request payload.
 	 * @return array<string, mixed>|WP_Error
 	 */
-	public function bulkUpdateNotifications($input) {
+	public function bulkUpdateNotifications($input, $channel = 'admin_dashboard') {
 		return $this->editCalendar($input, function ($key, $account) use ($input) {
 			global $wpdb;
 			$paid = intval($account['isExtensionsValid'] ?? 0) === 1;
@@ -4734,15 +5215,7 @@ class booking_package_AiAgentAdmin {
 				return $invalid;
 			}
 
-			$validMailIds = array(
-				'new_booking_notification',
-				'booking_approved_notification',
-				'booking_pending_notification',
-				'booking_updated_notification',
-				'booking_reminder_notification',
-				'booking_cancellation_notification',
-				'booking_deleted_notification',
-			);
+			$validMailIds = booking_package_AiAgentSchemas::calendarMailIds(true);
 
 			// Ensure all 7 notification rows exist before locking/updating.
 			$this->setting->getEmailMessageList($key, isset($account['name']) ? (string) $account['name'] : null);
@@ -4848,7 +5321,7 @@ class booking_package_AiAgentAdmin {
 				}
 			}
 			return count($input['notifications']);
-		});
+		}, $channel);
 	}
 
 	/**
@@ -5092,17 +5565,7 @@ class booking_package_AiAgentAdmin {
 		}
 
 		$feature = isset($input['feature']) && is_string($input['feature']) ? trim($input['feature']) : '';
-		$allowedFeatures = array(
-			'schedules',
-			'holidays',
-			'formFields',
-			'services',
-			'guests',
-			'coupons',
-			'hotelOptions',
-			'taxes',
-			'notifications',
-		);
+		$allowedFeatures = booking_package_AiAgentSchemas::featureKeys(false);
 		if (!in_array($feature, $allowedFeatures, true)) {
 			return $this->makeError('INVALID_FEATURE', 'Unsupported feature target.', 400, 'feature');
 		}
@@ -5129,7 +5592,7 @@ class booking_package_AiAgentAdmin {
 			return $this->makeError('INVALID_PROVIDER', 'provider must be gemini, openai, or claude.', 400, 'provider');
 		}
 		$feature = isset($input['feature']) && is_string($input['feature']) ? trim($input['feature']) : '';
-		if (!in_array($feature, array('userFormFields', 'userNotifications', 'userSettings'), true)) {
+		if (!in_array($feature, booking_package_AiAgentSchemas::featureKeys(true), true)) {
 			return $this->makeError('INVALID_FEATURE', 'Unsupported user feature target.', 400, 'feature');
 		}
 		$rawSystem = array_key_exists('systemPrompt', $input) ? $input['systemPrompt'] : '';
@@ -5237,36 +5700,6 @@ class booking_package_AiAgentAdmin {
 		);
 	}
 
-	/**
-	 * Canonical-to-legacy option key map for Users > Settings.
-	 *
-	 * @return array<string, string>
-	 */
-	private static function getUserSettingOptionMap() {
-		return array(
-			'allowUserAccounts'                  => 'function_for_member',
-			'rejectNonMembers'                   => 'reject_non_membder',
-			'allowCustomerRegistration'          => 'visitors_registration_for_member',
-			'verifyEmailOnRegistrationAndUpdate' => 'check_email_for_member',
-			'acceptSubscribersAsUsers'           => 'accept_subscribers_as_users',
-			'acceptContributorsAsUsers'          => 'accept_contributors_as_users',
-			'showUserToolbar'                    => 'user_toolbar',
-			'enableLostPassword'                 => 'lost_password',
-		);
-	}
-
-	/**
-	 * Protected system field specifications for Users > Form Fields.
-	 *
-	 * @return array<string, array{name: string, type: string}>
-	 */
-	private static function getUserSystemFieldSpecs() {
-		return array(
-			'user_login' => array('name' => 'Username', 'type' => 'TEXT'),
-			'user_email' => array('name' => 'Email', 'type' => 'TEXT'),
-			'user_pass'  => array('name' => 'Password', 'type' => 'PASSWORD'),
-		);
-	}
 
 	/**
 	 * Parse a strict boolean (or boolean-string/0-1 alias when explicitly allowed).
@@ -5308,7 +5741,7 @@ class booking_package_AiAgentAdmin {
 	 */
 	private function formatUserFormFieldsForState($managementUsersV2) {
 		$rawFields = $this->setting->getUserInputFields();
-		$systemSpecs = self::getUserSystemFieldSpecs();
+		$systemSpecs = booking_package_AiAgentSchemas::getUserSystemFieldSpecs();
 		$out = array();
 		foreach ((array) $rawFields as $field) {
 			if (!is_array($field) || empty($field['id'])) {
@@ -5353,7 +5786,7 @@ class booking_package_AiAgentAdmin {
 		$list = (is_array($emailData) && isset($emailData['emailMessageList']) && is_array($emailData['emailMessageList']))
 			? $emailData['emailMessageList']
 			: array();
-		$mailIds = array('user_email_registered', 'user_email_updated', 'user_email_deleted');
+		$mailIds = booking_package_AiAgentSchemas::USER_MAIL_IDS;
 		$out = array();
 		foreach ($mailIds as $mailId) {
 			$optKey = '_' . $this->prefix . $mailId;
@@ -5381,7 +5814,7 @@ class booking_package_AiAgentAdmin {
 	private function formatUserSettingsForState($paid) {
 		$memberSetting = $this->setting->getMemberSetting($paid);
 		$out = array();
-		foreach (self::getUserSettingOptionMap() as $aiKey => $legacyKey) {
+		foreach (booking_package_AiAgentSchemas::getUserSettingOptionMap() as $aiKey => $legacyKey) {
 			$out[$aiKey] = ($paid && isset($memberSetting[$legacyKey]['value']) && intval($memberSetting[$legacyKey]['value']) === 1);
 		}
 		return $out;
@@ -5392,8 +5825,8 @@ class booking_package_AiAgentAdmin {
 	 *
 	 * @return array<string, mixed>|WP_Error
 	 */
-	public function getUserState() {
-		$access = $this->checkAdminAccess(true);
+	public function getUserState($channel = 'admin_dashboard') {
+		$access = $channel === 'abilities' ? $this->aiAgent->checkCalendarReadPermission() : $this->checkAdminAccess(true);
 		if (is_wp_error($access)) {
 			return $access;
 		}
@@ -5429,8 +5862,8 @@ class booking_package_AiAgentAdmin {
 	 * @param callable             $edit  Callback receiving ($paid) returning int count or WP_Error|false.
 	 * @return array<string, mixed>|WP_Error
 	 */
-	private function editUserSettings($input, $edit) {
-		$access = $this->checkAdminAccess(true);
+	private function editUserSettings($input, $edit, $channel = 'admin_dashboard') {
+		$access = $channel === 'abilities' ? $this->aiAgent->checkAdminScheduleWritePermission() : $this->checkAdminAccess(true);
 		if (is_wp_error($access)) {
 			return $access;
 		}
@@ -5454,7 +5887,7 @@ class booking_package_AiAgentAdmin {
 	 * @param array<string, mixed> $input Request payload.
 	 * @return array<string, mixed>|WP_Error
 	 */
-	public function bulkUpdateUserFormFields($input) {
+	public function bulkUpdateUserFormFields($input, $channel = 'admin_dashboard') {
 		return $this->editUserSettings($input, function () use ($input) {
 			$managementUsersV2 = $this->isManagementUsersV2Enabled();
 			$mode = $input['mode'] ?? 'append';
@@ -5466,7 +5899,7 @@ class booking_package_AiAgentAdmin {
 				return $this->makeError('FEATURE_DISABLED', __('Custom user form fields are disabled.', 'booking-package'), 403, 'mode');
 			}
 
-			$systemSpecs = self::getUserSystemFieldSpecs();
+			$systemSpecs = booking_package_AiAgentSchemas::getUserSystemFieldSpecs();
 			$existingList = $this->setting->getUserInputFields();
 			$existingById = array();
 			foreach ((array) $existingList as $ef) {
@@ -5682,7 +6115,7 @@ class booking_package_AiAgentAdmin {
 
 			update_option('_' . $this->prefix . 'getUserInputFields', wp_json_encode($finalMap));
 			return count($parsedItems);
-		});
+		}, $channel);
 	}
 
 	/**
@@ -5691,7 +6124,7 @@ class booking_package_AiAgentAdmin {
 	 * @param array<string, mixed> $input Request payload.
 	 * @return array<string, mixed>|WP_Error
 	 */
-	public function bulkUpdateUserNotifications($input) {
+	public function bulkUpdateUserNotifications($input, $channel = 'admin_dashboard') {
 		return $this->editUserSettings($input, function () use ($input) {
 			if (!$this->isNotificationsForUserEnabled()) {
 				return $this->makeError('FEATURE_DISABLED', __('User notifications are disabled.', 'booking-package'), 403);
@@ -5704,7 +6137,7 @@ class booking_package_AiAgentAdmin {
 			$existingMap = (is_array($emailData) && isset($emailData['emailMessageList']) && is_array($emailData['emailMessageList']))
 				? $emailData['emailMessageList']
 				: array();
-			$validMailIds = array('user_email_registered', 'user_email_updated', 'user_email_deleted');
+			$validMailIds = booking_package_AiAgentSchemas::USER_MAIL_IDS;
 			$optionPrefix = '_' . $this->prefix;
 
 			$updates = array();
@@ -5763,7 +6196,7 @@ class booking_package_AiAgentAdmin {
 				update_option($optKey, wp_json_encode($updatedObj));
 			}
 			return count($input['notifications']);
-		});
+		}, $channel);
 	}
 
 	/**
@@ -5772,19 +6205,17 @@ class booking_package_AiAgentAdmin {
 	 * @param array<string, mixed> $input Request payload.
 	 * @return array<string, mixed>|WP_Error
 	 */
-	public function updateUserSettingsAi($input) {
+	public function updateUserSettingsAi($input, $channel = 'admin_dashboard') {
+		if ($this->setting->verifyPermissionRules('updateMemberSetting') !== true) {
+			return $this->makeError('INSUFFICIENT_PERMISSION', 'User account settings permission is required.', 403);
+		}
 		return $this->editUserSettings($input, function ($paid) use ($input) {
 			if (!$paid) {
 				return $this->makeError('PAID_PLAN_REQUIRED', __('User settings require a paid plan subscription.', 'booking-package'), 403);
 			}
 			$invalid = $this->makeError('INVALID_USER_SETTINGS', __('Provide valid boolean flags for user settings.', 'booking-package'));
-			$canonicalMap = self::getUserSettingOptionMap();
-			$aliasToCanonical = array();
-			foreach ($canonicalMap as $aiKey => $legacyKey) {
-				$aliasToCanonical[$aiKey] = $aiKey;
-				$aliasToCanonical[$legacyKey] = $aiKey;
-			}
-			$aliasToCanonical['reject_non_member'] = 'rejectNonMembers';
+			$canonicalMap = booking_package_AiAgentSchemas::getUserSettingOptionMap();
+			$aliasToCanonical = booking_package_AiAgentSchemas::userSettingAliases();
 
 			$source = $input;
 			if (isset($input['settings']) && is_array($input['settings'])) {
@@ -5832,6 +6263,6 @@ class booking_package_AiAgentAdmin {
 			}
 
 			return count($parsedUpdates);
-		});
+		}, $channel);
 	}
 }

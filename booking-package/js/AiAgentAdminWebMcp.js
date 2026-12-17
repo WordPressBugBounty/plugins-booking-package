@@ -27,7 +27,7 @@
         return pageContext === 'users';
     }
     function isUserFeatureKey(key) {
-        return key === 'userFormFields' || key === 'userNotifications' || key === 'userSettings';
+        return !!(features[key] && features[key].users);
     }
     var userId = (config.userId != null) ? String(config.userId) : '0';
     var localStorageKey = 'bp_ai_admin_onboarding_dismissed_u' + userId;
@@ -38,6 +38,70 @@
             return i18n[key];
         }
         return fallback;
+    }
+
+    var catalog = null;
+    var schemaRequest = null;
+    var features = {};
+
+    function applyAdminSchemaPayload(payload) {
+        if (!payload || typeof payload !== 'object' || !payload.tabs || !payload.templates || !payload.read || !payload.read[pageContext]) {
+            return false;
+        }
+        var keys = Object.keys(payload.tabs);
+        if (!Array.isArray(payload.userSettingKeys) || !payload.userSettingAliases) {
+            return false;
+        }
+        if (!keys.length || !keys.every(function (key) {
+            var tab = payload.tabs[key];
+            return tab.cases && Array.isArray(tab.variants) && tab.variants.length && Object.values(tab.cases).every(function (index) {
+                var data = tab.variants[index];
+                return data && data.rule && data.copy && data.sample && (!data.tool || (data.tool.inputSchema && data.tool.description));
+            });
+        })) {
+            return false;
+        }
+        features = payload.tabs;
+        catalog = payload;
+        return true;
+    }
+
+    if (config.schemas != null && typeof config.schemas === 'object') {
+        applyAdminSchemaPayload(config.schemas);
+    }
+
+    function loadAdminSchemas() {
+        if (catalog) return Promise.resolve(true);
+        if (config.schemas != null && typeof config.schemas === 'object' && applyAdminSchemaPayload(config.schemas)) {
+            return Promise.resolve(true);
+        }
+        if (schemaRequest) return schemaRequest;
+        if (!config.schemaUrl || !restNonce) return Promise.resolve(false);
+        schemaRequest = Promise.resolve().then(async function () {
+            var response = await fetch(config.schemaUrl, {
+                credentials: 'same-origin', cache: 'no-store',
+                headers: { Accept: 'application/json', 'X-WP-Nonce': restNonce }
+            });
+            if (!response.ok) return false;
+            var payload = await response.json();
+            return applyAdminSchemaPayload(payload);
+        }).catch(function () { return false; }).finally(function () { schemaRequest = null; });
+        return schemaRequest;
+    }
+
+    function contractFor(key, state, calType, isPaid) {
+        var tab = features[key];
+        var type = tab.users ? 'users' : ((calType || (state && state.calendar && state.calendar.type)) === 'hotel' ? 'hotel' : 'day');
+        var paid = typeof isPaid === 'boolean' ? isPaid : isPaidPlan(state);
+        var enabled = {
+            groupOfInputField: isGroupOfInputFieldEnabled, stopService: isStopServiceEnabled,
+            guestForDayOfTheWeekRates: isGuestDayOfTheWeekRatesEnabled, expirationDateForTax: isTaxExpirationEnabled,
+            messagingApp: isMessagingAppEnabled, managementUsersV2: isManagementUsersV2Enabled,
+            notificationsForUser: isNotificationsForUserEnabled
+        };
+        var flag = tab.flag && enabled[tab.flag](state);
+        var variant = tab.cases[type + ':' + Number(paid) + ':' + Number(!!flag)];
+        return tab.variants[variant];
     }
 
     function readLocalDismissed() {
@@ -325,429 +389,247 @@
     // WebMCP Registration (only when ai_agent_admin_assistant_enabled === 1)
     // -------------------------------------------------------------------------
     function buildWebMcpTools(calType, isPaid) {
-        var resolvedType = resolveActiveCalendarType(calType);
-        var isHotel = (resolvedType === 'hotel');
-        var currentState = (typeof uiState !== 'undefined' && uiState != null) ? uiState.calendarState : null;
-        var paid = (typeof isPaid === 'boolean') ? isPaid : isPaidPlan(currentState);
-        var scheduleProperties = {
-            calendarKey: { type: 'integer', minimum: 1 },
-            humanConfirmed: { type: 'boolean' },
-            startDate: {
-                type: 'string',
-                description: paid
-                    ? 'Start date in YYYY-MM-DD format.'
-                    : 'Target date in YYYY-MM-DD format. Free plan restriction: single day only (startDate must equal endDate; multi-day bulk schedules are not allowed).'
-            },
-            endDate: {
-                type: 'string',
-                description: paid
-                    ? 'End date in YYYY-MM-DD format.'
-                    : 'End date in YYYY-MM-DD format. Free plan restriction: must equal startDate (single day only; multi-day bulk schedules are not allowed).'
-            },
-            weekdays: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 6 } },
-            excludeDates: { type: 'array', items: { type: 'string' } },
-            skipRegularHolidays: { type: 'boolean' },
-            paused: { type: 'boolean', description: 'Set true to pause slots or false to resume.' },
-            delete: { type: 'boolean', description: 'Set true to delete matching unbooked existing schedule slots.' },
-            publishAt: {
-                type: ['string', 'integer', 'null'],
-                description: 'Scheduled publish datetime (YYYY-MM-DD HH:MM), Unix timestamp, or null/empty/0 to clear and publish immediately.'
-            },
-            overwriteExisting: { type: 'boolean' },
-            conflictPolicy: { type: 'string', enum: ['skip_booked', 'error'] }
+        var state = uiState && uiState.calendarState;
+        var users = isUsersPage();
+        var read = Object.assign({}, catalog.read[pageContext]);
+        read.execute = users ? async function () {
+            return callAdminApi('/users/state', 'GET', null, null);
+        } : async function (args) {
+            var calKey = resolveCalendarKeyArg(args);
+            if (calKey <= 0) {
+                return {
+                    code: 'INVALID_CALENDAR_KEY',
+                    message: 'Select a calendar or pass calendarKey >= 1.',
+                    data: { status: 400, field: 'calendarKey' }
+                };
+            }
+            var query = {};
+            if (args != null && typeof args.startDate === 'string' && args.startDate !== '') {
+                query.startDate = args.startDate;
+            }
+            if (args != null && typeof args.endDate === 'string' && args.endDate !== '') {
+                query.endDate = args.endDate;
+            }
+            return callAdminApi('/calendars/' + calKey + '/state', 'GET', query, null);
         };
-        if (isHotel) {
-            scheduleProperties.rooms = {
-                type: 'integer',
-                minimum: 0,
-                description: 'Number of rooms available per night (0 closes availability). Specify only when creating new dates or changing the room count; omit when updating existing dates solely for nightlyRate, paused, or publishAt so existing room counts are preserved (do not fill with sample values).'
-            };
-            scheduleProperties.nightlyRate = {
-                type: 'integer',
-                minimum: 0,
-                description: 'Room nightly rate (hotel calendars only). Specify only when creating new dates or changing the nightly rate; omit when updating existing dates solely for rooms, paused, or publishAt so existing nightly rates are preserved.'
-            };
-        } else {
-            scheduleProperties.startTime = { type: 'string' };
-            scheduleProperties.endTime = { type: 'string' };
-            scheduleProperties.intervalMinutes = { type: 'integer', minimum: 1, maximum: 1440 };
-            scheduleProperties.breakTimes = {
-                type: 'array',
-                items: {
-                    type: 'object',
-                    properties: {
-                        start: { type: 'string' },
-                        end: { type: 'string' }
-                    }
-                }
-            };
-            scheduleProperties.slots = { type: 'array' };
-            scheduleProperties.title = {
-                type: 'string',
-                description: 'Optional slot title/label. Omit when updating existing slots without changing the title so existing titles are preserved.'
-            };
-            scheduleProperties.capacity = {
-                type: 'integer',
-                minimum: 0,
-                description: 'Maximum number of bookings/capacity per slot (0 closes availability). Specify only when creating new slots or changing capacity; omit when updating existing slots solely for paused, publishAt, title, or bookingDeadlineMinutes so existing capacity is preserved (do not fill with sample values).'
-            };
-            scheduleProperties.bookingDeadlineMinutes = {
-                type: 'integer',
-                minimum: 0,
-                description: 'Minutes before slot start when booking closes (0 for no cutoff). Omit when updating existing slots without changing the deadline so existing deadlines are preserved.'
-            };
-        }
-        var scheduleDesc = isHotel
-            ? 'Generates, updates, pauses (paused), deletes (delete=true), or schedules publication (publishAt) of hotel calendar slots across dates with rooms (including 0) and nightlyRate. Omit unchanged fields (rooms or nightlyRate) when updating existing dates to preserve existing values. Call admin_get_calendar_state first to check today\'s date, weekday, timezone, and existing settings. Requires humanConfirmed=true after showing a preview to the administrator. Protects slots with existing bookings.'
-            : 'Generates, updates, pauses (paused), deletes (delete=true), or schedules publication (publishAt) of schedule slots across dates/time windows with weekday filtering, excluded dates, break windows, capacity (including 0), title, and bookingDeadlineMinutes. startTime/endTime/intervalMinutes may be omitted when modifying existing slots; omit unchanged fields (capacity, title, bookingDeadlineMinutes) when updating existing slots to preserve existing values. Day calendars do not support nightlyRate. Call admin_get_calendar_state first to check today\'s date, weekday, timezone, and existing settings. Requires humanConfirmed=true after showing a preview to the administrator. Protects slots with existing bookings.';
-        if (!paid) {
-            scheduleDesc += ' Free plan limit: single day only (startDate === endDate); multi-day bulk creation or updates are not allowed.';
-        }
-        return [
-            {
-                name: 'admin_get_calendar_state',
-                title: 'Get Admin Calendar State',
-                description: 'Read-only admin tool that inspects the selected calendar settings, current schedule slots, regular holidays, form fields, and services.',
-                readOnlyHint: true,
-                annotations: {
-                    readOnlyHint: true,
-                    destructiveHint: false,
-                    idempotentHint: true,
-                    consequentialHint: false
-                },
-                inputSchema: {
-                    type: 'object',
-                    additionalProperties: false,
-                    properties: {
-                        calendarKey: { type: 'integer', minimum: 1 },
-                        startDate: { type: 'string', description: 'Optional YYYY-MM-DD start date.' },
-                        endDate: { type: 'string', description: 'Optional YYYY-MM-DD end date.' }
-                    }
-                },
-                execute: async function (args) {
-                    var calKey = resolveCalendarKeyArg(args);
-                    if (isUsersPage()) {
-            if (domRefs.calMeta != null) {
-                renderCalendarMeta(null);
-                domRefs.calMeta.appendChild(el('div', 'bp-ai-admin-cal-meta-line', t('loadingUsersState', 'Loading user settings...')));
-            }
-            var userRes = await callAdminApi('/users/state', 'GET', null, null);
-            if (userRes == null || userRes.code != null) {
-                showModalError((userRes && userRes.message) ? userRes.message : 'Failed to load user settings.');
-                if (domRefs.calMeta != null) {
-                    renderCalendarMeta(null);
-                }
-                return;
-            }
-            uiState.calendarState = userRes;
-            registerAdminWebMcp('users', isPaidPlan(userRes));
-            domRefs.manual.open = domRefs.direct.hidden;
-            if (isLocalEngineActive()) {
-                warmModel();
-            }
-            domRefs.generate.disabled = false;
-            renderCalendarMeta(userRes);
-            updateInstructionGuidance(userRes);
-            if (domRefs.promptTextarea != null) {
-                domRefs.promptTextarea.value = buildPromptTemplate(userRes);
-            }
-            return;
-        }
-
-        if (calKey <= 0) {
-                        return {
-                            code: 'INVALID_CALENDAR_KEY',
-                            message: 'Select a calendar or pass calendarKey >= 1.',
-                            data: { status: 400, field: 'calendarKey' }
-                        };
-                    }
-                    var query = {};
-                    if (args != null && typeof args.startDate === 'string' && args.startDate !== '') {
-                        query.startDate = args.startDate;
-                    }
-                    if (args != null && typeof args.endDate === 'string' && args.endDate !== '') {
-                        query.endDate = args.endDate;
-                    }
-                    return callAdminApi('/calendars/' + calKey + '/state', 'GET', query, null);
-                }
-            },
-            {
-                name: 'admin_bulk_upsert_schedules',
-                title: 'Bulk Upsert Calendar Schedules',
-                description: scheduleDesc,
-                readOnlyHint: false,
-                consequentialHint: true,
-                annotations: {
-                    readOnlyHint: false,
-                    destructiveHint: false,
-                    idempotentHint: false,
-                    consequentialHint: true
-                },
-                inputSchema: {
-                    type: 'object',
-                    additionalProperties: true,
-                    required: ['calendarKey', 'humanConfirmed'],
-                    properties: scheduleProperties
-                },
-                execute: async function (args) {
-                    var calKey = resolveCalendarKeyArg(args);
-                    if (isUsersPage()) {
-            if (domRefs.calMeta != null) {
-                renderCalendarMeta(null);
-                domRefs.calMeta.appendChild(el('div', 'bp-ai-admin-cal-meta-line', t('loadingUsersState', 'Loading user settings...')));
-            }
-            var userRes = await callAdminApi('/users/state', 'GET', null, null);
-            if (userRes == null || userRes.code != null) {
-                showModalError((userRes && userRes.message) ? userRes.message : 'Failed to load user settings.');
-                if (domRefs.calMeta != null) {
-                    renderCalendarMeta(null);
-                }
-                return;
-            }
-            uiState.calendarState = userRes;
-            registerAdminWebMcp('users', isPaidPlan(userRes));
-            domRefs.manual.open = domRefs.direct.hidden;
-            if (isLocalEngineActive()) {
-                warmModel();
-            }
-            domRefs.generate.disabled = false;
-            renderCalendarMeta(userRes);
-            updateInstructionGuidance(userRes);
-            if (domRefs.promptTextarea != null) {
-                domRefs.promptTextarea.value = buildPromptTemplate(userRes);
-            }
-            return;
-        }
-
-        if (calKey <= 0) {
-                        return {
-                            code: 'INVALID_CALENDAR_KEY',
-                            message: 'Select a calendar or pass calendarKey >= 1.',
-                            data: { status: 400, field: 'calendarKey' }
-                        };
-                    }
-                    var payload = (args != null && typeof args === 'object') ? Object.assign({}, args) : {};
-                    if (resolveCalendarTypeForKey(calKey) === 'day') {
-                        payload = stripScheduleCostForDay(payload);
-                    }
-                    payload.calendarKey = calKey;
-                    var res = await callAdminApi('/calendars/' + calKey + '/schedules/bulk-upsert', 'POST', null, payload);
-                    if (res != null && res.status === 'completed') {
-                        refreshCalendarScheduleUi();
-                    }
-                    return res;
-                }
-            }
-        ];
+        var tools = [read];
+        Object.keys(features).forEach(function (key) {
+            if (!!features[key].users !== users) return;
+            var data = contractFor(key, state, calType, isPaid);
+            if (data.tool) tools.push(featureTool(key, data, state));
+        });
+        return tools;
     }
 
-    function registerToolsOnContext(ctx, tools, replaceExisting, prevToolNames) {
+    function featureTool(key, data, state) {
+        var spec = features[key];
+        var tool = Object.assign({}, data.tool);
+        if (tool.description.includes('{{sample}}')) {
+            tool.description = renderTemplate(tool.description, {sample: JSON.stringify(featureSample(key, data, state, false))});
+        }
+        tool.execute = async function (args) {
+            if (spec.users) {
+                var response = await callAdminApi('/' + spec.path, 'POST', null, normalizeFeaturePayload(key, args));
+                if (response && response.status === 'completed') {
+                    var latest;
+                    if (key === 'userSettings') {
+                        var result = await callAdminApi('/users/state', 'GET', null, null);
+                        if (result && result.code == null) {
+                            latest = result;
+                            uiState.calendarState = result;
+                        }
+                    }
+                    refreshFeature(key, 0, latest);
+                }
+                return response;
+            }
+            if (key === 'schedules') {
+                var calKey = resolveCalendarKeyArg(args);
+                if (calKey <= 0) {
+                    return {
+                        code: 'INVALID_CALENDAR_KEY',
+                        message: 'Select a calendar or pass calendarKey >= 1.',
+                        data: { status: 400, field: 'calendarKey' }
+                    };
+                }
+                var payload = (args != null && typeof args === 'object') ? Object.assign({}, args) : {};
+                if (resolveCalendarTypeForKey(calKey) === 'day') {
+                    payload = stripScheduleCostForDay(payload);
+                }
+                payload.calendarKey = calKey;
+                var res = await callAdminApi('/calendars/' + calKey + '/' + spec.path, 'POST', null, payload);
+                if (res != null && res.status === 'completed') {
+                    refreshCalendarScheduleUi();
+                }
+                return res;
+            }
+            var id = resolveCalendarKeyArg(args);
+            if (!id) return {code:'INVALID_CALENDAR_KEY', message:'Select a calendar first.'};
+            var updated = await callAdminApi('/calendars/' + id + '/' + spec.path, 'POST', null, normalizeFeaturePayload(key, args));
+            if (updated && updated.status === 'completed') refreshFeature(key, id);
+            return updated;
+        };
+        return tool;
+    }
+
+    var contextAbortControllers = (typeof WeakMap === 'function') ? new WeakMap() : null;
+    var fallbackAbortController = null;
+
+    function getModelContext() {
+        if (documentObj != null && documentObj.modelContext != null) {
+            return documentObj.modelContext;
+        }
+        if (typeof navigator !== 'undefined' && navigator != null && navigator.modelContext != null) {
+            return navigator.modelContext;
+        }
+        return null;
+    }
+
+    function getContextAbortController(ctx) {
+        if (contextAbortControllers != null) {
+            return contextAbortControllers.get(ctx) || null;
+        }
+        return fallbackAbortController;
+    }
+
+    function setContextAbortController(ctx, controller) {
+        if (contextAbortControllers != null) {
+            if (controller != null) {
+                contextAbortControllers.set(ctx, controller);
+            } else {
+                contextAbortControllers.delete(ctx);
+            }
+            return;
+        }
+        fallbackAbortController = controller;
+    }
+
+    async function callAdminRegisterTool(ctx, toolDef, options) {
+        if (options != null) {
+            try {
+                await ctx.registerTool(toolDef, options);
+                return;
+            } catch (_optErr) {
+                await ctx.registerTool(toolDef);
+                return;
+            }
+        }
+        await ctx.registerTool(toolDef);
+    }
+
+    async function registerAdminToolWithFallback(ctx, tool, options) {
+        try {
+            await callAdminRegisterTool(ctx, tool, options);
+            return true;
+        } catch (_fullErr) {
+            // Fall back without outputSchema for Chrome < 159 compatibility.
+        }
+        var withoutOutputSchema = Object.assign({}, tool);
+        delete withoutOutputSchema.outputSchema;
+        try {
+            await callAdminRegisterTool(ctx, withoutOutputSchema, options);
+            return true;
+        } catch (_noOutputErr) {
+            // Fall back to minimal WebMCP tool definition.
+        }
+        var minimalTool = {
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+            execute: tool.execute
+        };
+        try {
+            await callAdminRegisterTool(ctx, minimalTool, options);
+            return true;
+        } catch (_minimalErr) {
+            return false;
+        }
+    }
+
+    async function registerToolsOnContext(ctx, tools, replaceExisting, prevToolNames) {
         if (ctx == null) {
             return false;
         }
         var registered = false;
         if (typeof ctx.registerTool === 'function') {
-            if (replaceExisting && typeof ctx.unregisterTool === 'function') {
-                var toUnregister = new Set(Array.isArray(prevToolNames) ? prevToolNames : []);
-                for (var u = 0; u < tools.length; u++) {
-                    toUnregister.add(tools[u].name);
-                }
-                toUnregister.forEach(function (toolName) {
+            if (replaceExisting) {
+                var prevController = getContextAbortController(ctx);
+                if (prevController != null) {
                     try {
-                        ctx.unregisterTool(toolName);
-                    } catch (_unregErr) {
-                        // Ignore missing tool errors
+                        prevController.abort();
+                    } catch (_abortErr) {
+                        // Ignore abort errors
                     }
-                });
-            }
-            for (var i = 0; i < tools.length; i++) {
-                try {
-                    ctx.registerTool(tools[i]);
-                    registered = true;
-                } catch (_regErr) {
-                    // Ignore duplicate or unsupported registration errors
+                    setContextAbortController(ctx, null);
                 }
+                if (typeof ctx.unregisterTool === 'function') {
+                    var toUnregister = new Set(Array.isArray(prevToolNames) ? prevToolNames : []);
+                    for (var u = 0; u < tools.length; u++) {
+                        toUnregister.add(tools[u].name);
+                    }
+                    toUnregister.forEach(function (toolName) {
+                        try {
+                            ctx.unregisterTool(toolName);
+                        } catch (_unregErr) {
+                            // Ignore missing tool errors
+                        }
+                    });
+                }
+            }
+            var controller = (typeof AbortController === 'function') ? new AbortController() : null;
+            var registerOptions = (controller != null) ? { signal: controller.signal } : null;
+            var results = await Promise.allSettled(tools.map(function (tool) {
+                return registerAdminToolWithFallback(ctx, tool, registerOptions);
+            }));
+            registered = results.some(function (res) {
+                return res.status === 'fulfilled' && res.value === true;
+            });
+            if (registered && controller != null) {
+                setContextAbortController(ctx, controller);
+            } else {
+                setContextAbortController(ctx, null);
             }
         } else if (typeof ctx.provideContext === 'function') {
             try {
-                ctx.provideContext({ tools: tools });
+                await ctx.provideContext({ tools: tools });
                 registered = true;
             } catch (_provErr) {
                 registered = false;
             }
         }
-        if (registered && typeof ctx.waitForToolsUntil === 'function') {
-            try {
-                ctx.waitForToolsUntil(Promise.resolve(true));
-            } catch (_waitErr) {
-                // Ignore host differences
-            }
-        }
+
         return registered;
     }
 
-    function buildUserWebMcpTools(resolvedPaid, managementUsersV2, notificationsForUser) {
-        var tools = [
-            {
-                name: 'admin_get_user_state',
-                title: 'Get Admin Users State',
-                description: 'Read-only admin tool that inspects Users management form fields, notification email templates, user account settings, plan status, and current date/timezone.',
-                readOnlyHint: true,
-                annotations: {
-                    readOnlyHint: true,
-                    destructiveHint: false,
-                    idempotentHint: true,
-                    consequentialHint: false
-                },
-                inputSchema: {
-                    type: 'object',
-                    additionalProperties: false,
-                    properties: {}
-                },
-                execute: async function () {
-                    return callAdminApi('/users/state', 'GET', null, null);
+
+    var registrationId = 0;
+    function registerAdminWebMcp(targetCalType, targetPaid) {
+        if (!isEnabled) return;
+        var ctx = getModelContext();
+        if (ctx == null) return;
+        var id = ++registrationId;
+        var pending;
+        if (catalog) {
+            pending = registerLoadedTools(targetCalType, targetPaid);
+        } else {
+            pending = loadAdminSchemas().then(function (loaded) {
+                if (loaded && id === registrationId) {
+                    return registerLoadedTools(targetCalType, targetPaid);
                 }
-            },
-            {
-                name: 'admin_bulk_update_user_form_fields',
-                title: t('userFormFields', 'Form Fields'),
-                description: t('confirmFirst') + ' Call admin_get_user_state first to inspect existing user fields and managementUsersV2 status. '
-                    + t('userFormFieldsPrompt') + ' ' + JSON.stringify(features.userFormFields.sample),
-                readOnlyHint: false,
-                consequentialHint: true,
-                annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, consequentialHint: true },
-                inputSchema: {
-                    type: 'object',
-                    required: ['humanConfirmed', 'fields'],
-                    properties: {
-                        humanConfirmed: { type: 'boolean', enum: [true], description: 'Must be true only after a person has reviewed the preview and confirmed.' },
-                        mode: {
-                            type: 'string',
-                            enum: managementUsersV2 ? ['append', 'update', 'replace_custom'] : ['update'],
-                            description: 'Operation mode: "append" (create new custom fields), "update" (update existing fields by id; omit unchanged fields to preserve existing values), or "replace_custom" (replace all custom fields while keeping protected system fields user_login, user_email, user_pass).'
-                        },
-                        fields: {
-                            type: 'array',
-                            minItems: 1,
-                            items: {
-                                type: 'object',
-                                required: ['id'],
-                                properties: {
-                                    id: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_-]*$', description: 'Unique field identifier (required on create and update).' },
-                                    name: { type: 'string', minLength: 1, description: 'Display label shown on registration/profile forms. Required on create; omit on update to preserve existing label. Protected system fields cannot be renamed.' },
-                                    type: { type: 'string', enum: ['TEXT', 'SELECT', 'CHECK', 'RADIO', 'TEXTAREA'], description: 'Input widget type ("TEXT", "SELECT", "CHECK", "RADIO", or "TEXTAREA"; "PASSWORD" is reserved for system field user_pass and cannot be added). Required on create; omit on update to preserve existing type.' },
-                                    options: { type: 'array', items: { type: 'string', minLength: 1 }, description: 'Choice labels (required non-empty array for SELECT, CHECK, RADIO; omit on update to preserve existing choices).' },
-                                    active: { type: 'boolean', description: 'Whether the field is enabled on user forms (default true on create; omit on update to preserve existing state). System fields cannot be disabled.' },
-                                    required: { type: 'boolean', description: 'Two-state boolean (true/false only) indicating whether input is mandatory (default false on create; omit on update to preserve existing state). System fields cannot be made optional.' },
-                                    url: { type: 'string', description: 'Optional link URL attached to the field (internally uri; omit on update to preserve existing URL).' },
-                                    placeholder: { type: 'string', description: 'Optional placeholder text inside the input (omit on update to preserve existing placeholder).' },
-                                    description: { type: 'string', description: 'Optional helper description displayed below the field (omit on update to preserve existing description).' }
-                                }
-                            }
-                        }
-                    }
-                },
-                execute: async function (args) {
-                    var payload = normalizeFeaturePayload('userFormFields', args);
-                    var result = await callAdminApi('/users/form-fields/bulk', 'POST', null, payload);
-                    if (result && result.status === 'completed') refreshFeature('userFormFields');
-                    return result;
-                }
+                return false;
+            });
+        }
+        if (typeof ctx.waitForToolsUntil === 'function') {
+            try {
+                ctx.waitForToolsUntil(pending);
+            } catch (_waitErr) {
+                // Optional host API.
             }
-        ];
-
-        if (notificationsForUser) {
-            tools.push({
-                name: 'admin_bulk_update_user_notifications',
-                title: t('userNotifications', 'Notifications'),
-                description: t('confirmFirst') + ' Call admin_get_user_state first to inspect current user notification templates. '
-                    + t('userNotificationsPrompt') + ' ' + JSON.stringify(features.userNotifications.sample),
-                readOnlyHint: false,
-                consequentialHint: true,
-                annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, consequentialHint: true },
-                inputSchema: {
-                    type: 'object',
-                    required: ['humanConfirmed', 'notifications'],
-                    properties: {
-                        humanConfirmed: { type: 'boolean', enum: [true], description: 'Must be true only after a person has reviewed the preview and confirmed.' },
-                        notifications: {
-                            type: 'array',
-                            minItems: 1,
-                            items: {
-                                type: 'object',
-                                required: ['mailId'],
-                                properties: {
-                                    mailId: { type: 'string', enum: ['user_email_registered', 'user_email_updated', 'user_email_deleted'], description: 'Target user notification template ID (required).' },
-                                    enable: { type: 'boolean', description: 'Enable or disable email notification to the user (omit to preserve existing state).' },
-                                    notifyAdministrator: { type: 'boolean', description: 'Enable or disable copy notification to administrator (omit to preserve existing state).' },
-                                    format: { type: 'string', enum: ['text', 'html'], description: 'Email format ("text" or "html"; omit to preserve existing format).' },
-                                    subject: { type: 'string', description: 'User email subject line (omit to preserve existing subject).' },
-                                    content: { type: 'string', description: 'User email body (replaces the entire existing body; omit if unchanged).' },
-                                    subjectForAdmin: { type: 'string', description: 'Administrator email subject line (omit to preserve existing subject).' },
-                                    contentForAdmin: { type: 'string', description: 'Administrator email body (replaces the entire existing admin body; omit if unchanged).' }
-                                }
-                            }
-                        }
-                    }
-                },
-                execute: async function (args) {
-                    var payload = normalizeFeaturePayload('userNotifications', args);
-                    var result = await callAdminApi('/users/notifications/bulk-update', 'POST', null, payload);
-                    if (result && result.status === 'completed') refreshFeature('userNotifications');
-                    return result;
-                }
-            });
         }
-
-        if (resolvedPaid) {
-            tools.push({
-                name: 'admin_update_user_settings',
-                title: t('userSettings', 'Settings'),
-                description: t('confirmFirst') + ' Call admin_get_user_state first to inspect current user settings. '
-                    + t('userSettingsPrompt') + ' ' + JSON.stringify(features.userSettings.sample),
-                readOnlyHint: false,
-                consequentialHint: true,
-                annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, consequentialHint: true },
-                inputSchema: {
-                    type: 'object',
-                    required: ['humanConfirmed'],
-                    properties: {
-                        humanConfirmed: { type: 'boolean', enum: [true], description: 'Must be true only after a person has reviewed the preview and confirmed.' },
-                        allowUserAccounts: { type: 'boolean', description: 'Enable or disable Booking Package user accounts (omit to preserve current value).' },
-                        rejectNonMembers: { type: 'boolean', description: 'Reject bookings from non-registered users (omit to preserve current value).' },
-                        allowCustomerRegistration: { type: 'boolean', description: 'Allow visitors/customers to register user accounts (omit to preserve current value).' },
-                        verifyEmailOnRegistrationAndUpdate: { type: 'boolean', description: 'Require email verification on user registration and profile updates (omit to preserve current value).' },
-                        acceptSubscribersAsUsers: { type: 'boolean', description: 'Accept WordPress Subscriber users as Booking Package users (omit to preserve current value).' },
-                        acceptContributorsAsUsers: { type: 'boolean', description: 'Accept WordPress Contributor users as Booking Package users (omit to preserve current value).' },
-                        showUserToolbar: { type: 'boolean', description: 'Show WordPress front-end toolbar for registered users and sync show_admin_bar_front meta (omit to preserve current value).' },
-                        enableLostPassword: { type: 'boolean', description: 'Enable the Lost Password feature for users (omit to preserve current value).' }
-                    }
-                },
-                execute: async function (args) {
-                    var payload = normalizeFeaturePayload('userSettings', args);
-                    var result = await callAdminApi('/users/settings/update', 'POST', null, payload);
-                    if (result && result.status === 'completed') {
-                        var latestUserState = await callAdminApi('/users/state', 'GET', null, null);
-                        if (latestUserState && latestUserState.code == null) {
-                            uiState.calendarState = latestUserState;
-                            refreshFeature('userSettings', 0, latestUserState);
-                        } else {
-                            refreshFeature('userSettings');
-                        }
-                    }
-                    return result;
-                }
-            });
-        }
-
-        return tools;
     }
 
-    function registerAdminWebMcp(targetCalType, targetPaid) {
-        if (!isEnabled) {
-            return;
-        }
-        var currentState = (typeof uiState !== 'undefined' && uiState != null) ? uiState.calendarState : null;
+    async function registerLoadedTools(targetCalType, targetPaid) {
+        var currentState = uiState && uiState.calendarState;
         var resolvedPaid = (typeof targetPaid === 'boolean') ? targetPaid : isPaidPlan(currentState);
         var resolvedType = isUsersPage() ? 'users' : resolveActiveCalendarType(targetCalType);
         var planKey = isUsersPage()
@@ -760,104 +642,35 @@
                 + ':ms' + (isMessagingAppEnabled(currentState) ? '1' : '0'));
         var alreadyRegistered = (windowObj.__bookingPackageAiAdminWebMcpRegistered === true);
         if (alreadyRegistered && windowObj.__bookingPackageAiAdminWebMcpType === resolvedType && windowObj.__bookingPackageAiAdminWebMcpPlan === planKey) {
-            return;
+            return true;
         }
-        var navCtx = (typeof navigator !== 'undefined' && navigator != null && navigator.modelContext != null)
-            ? navigator.modelContext
-            : null;
-        var docCtx = (documentObj != null && documentObj.modelContext != null)
-            ? documentObj.modelContext
-            : null;
-        if (navCtx == null && docCtx == null) {
-            return;
+        var ctx = getModelContext();
+        if (ctx == null) {
+            return false;
         }
         var canReplace = (
-            (navCtx != null && (typeof navCtx.unregisterTool === 'function' || typeof navCtx.provideContext === 'function'))
-            || (docCtx != null && (typeof docCtx.unregisterTool === 'function' || typeof docCtx.provideContext === 'function'))
+            typeof ctx.unregisterTool === 'function'
+            || typeof ctx.provideContext === 'function'
+            || getContextAbortController(ctx) != null
         );
         if (alreadyRegistered && !canReplace) {
-            return;
+            return false;
         }
-        var tools;
-        if (isUsersPage()) {
-            tools = buildUserWebMcpTools(resolvedPaid, isManagementUsersV2Enabled(currentState), isNotificationsForUserEnabled(currentState));
-        } else {
-            var featureKeysToRegister = ['holidays', 'formFields', 'guests', 'notifications'];
-            if (resolvedType === 'day') {
-                featureKeysToRegister.splice(2, 0, 'services');
-                featureKeysToRegister.splice(4, 0, 'coupons');
-            } else if (resolvedPaid) {
-                featureKeysToRegister.splice(3, 0, 'hotelOptions');
-            }
-            if (resolvedPaid) {
-                featureKeysToRegister.splice(featureKeysToRegister.length - 1, 0, 'taxes');
-            }
-            tools = buildWebMcpTools(resolvedType, resolvedPaid).concat(
-                featureKeysToRegister.map(function (k) {
-                    return featureTool(k, resolvedType, resolvedPaid);
-                })
-            );
-        }
+        var tools = buildWebMcpTools(resolvedType, resolvedPaid);
         var prevToolNames = Array.isArray(windowObj.__bookingPackageAiAdminWebMcpToolNames)
             ? windowObj.__bookingPackageAiAdminWebMcpToolNames
             : [];
-        var okNav = registerToolsOnContext(navCtx, tools, alreadyRegistered, prevToolNames);
-        var okDoc = (docCtx != null && docCtx !== navCtx) ? registerToolsOnContext(docCtx, tools, alreadyRegistered, prevToolNames) : false;
-        if (okNav || okDoc) {
+        var ok = await registerToolsOnContext(ctx, tools, alreadyRegistered, prevToolNames);
+        if (ok) {
             windowObj.__bookingPackageAiAdminWebMcpRegistered = true;
             windowObj.__bookingPackageAiAdminWebMcpType = resolvedType;
             windowObj.__bookingPackageAiAdminWebMcpPlan = planKey;
             windowObj.__bookingPackageAiAdminWebMcpToolNames = tools.map(function (toolObj) { return toolObj.name; });
         }
+        return ok;
     }
 
-    var features = {
-        schedules: { link: 'calendarLink', path: 'schedules/bulk-upsert' },
-        holidays: {
-            link: 'closedDaysLink', path: 'holidays/bulk', tool: 'admin_manage_regular_holidays',
-            sample: { action: 'add', dates: [addDaysToIso(getCalendarTodayInfo(null).today, 1)] }
-        },
-        formFields: {
-            link: 'formLink', path: 'form-fields/bulk', tool: 'admin_bulk_add_form_fields',
-            sample: { mode: 'append', fields: [{ id: 'preference', name: 'Preference', type: 'SELECT', required: false, active: true, target: 'all', options: ['A', 'B'] }] }
-        },
-        services: {
-            link: 'courseLink', path: 'services/bulk-upsert', tool: 'admin_bulk_upsert_services',
-            sample: { overwriteExisting: false, services: [{ name: 'Consultation', description: '', active: true, target: 'all', basePrice: 0, durationMinutes: 30, expirationDateEnabled: false }] }
-        },
-        guests: {
-            link: 'guestsLink', path: 'guests/bulk-upsert', tool: 'admin_bulk_upsert_guests',
-            sample: { overwriteExisting: false, guests: [{ name: 'Adults', description: '', active: true, required: true, guestType: 'adult', options: [{ count: 0, label: '0', extraCharge: 0 }, { count: 1, label: '1 adult', extraCharge: 0 }] }] }
-        },
-        coupons: {
-            link: 'couponsLink', path: 'coupons/bulk-upsert', tool: 'admin_bulk_upsert_coupons',
-            sample: { overwriteExisting: false, coupons: [{ code: 'SUMMER10', name: 'Summer 10% Off', description: '', active: true, target: 'customers', usageLimit: 'unlimited', discountType: 'percentage', discountValue: 10 }] }
-        },
-        hotelOptions: {
-            link: 'optionsForHotelLink', path: 'hotel-options/bulk-upsert', tool: 'admin_bulk_upsert_hotel_options',
-            sample: { overwriteExisting: false, hotelOptions: [{ name: 'Breakfast', description: '', active: true, required: false, pricingBasis: 'per_day', calculationBasis: 'per_guest', options: [{ label: 'Standard Breakfast', adultPrice: 1500, childPrice: 800, roomPrice: 0 }] }] }
-        },
-        taxes: {
-            link: 'taxLink', links: ['taxLink', 'taxesLink', 'extraChargesLink'], path: 'taxes/bulk-upsert', tool: 'admin_bulk_upsert_taxes',
-            sample: { overwriteExisting: false, taxes: [{ name: 'Consumption Tax', active: true, type: 'tax', taxMode: 'exclusive', calculationMethod: 'percentage', calculationBasis: 'per_room', pricingBasis: 'per_booking', value: 10 }] }
-        },
-        notifications: {
-            link: 'emailLink', path: 'notifications/bulk-update', tool: 'admin_bulk_update_notifications',
-            sample: { notifications: [{ mailId: 'booking_approved_notification', enable: true, format: 'text', notifyAdministrator: true, subject: 'Booking Approved', content: 'Hello,\nYour booking [id] is approved.' }] }
-        },
-        userFormFields: {
-            link: 'formFieldsLink', path: 'users/form-fields/bulk', tool: 'admin_bulk_update_user_form_fields',
-            sample: { mode: 'append', fields: [{ id: 'company', name: 'Company', type: 'TEXT', active: true, required: false, url: '', placeholder: '', description: '' }] }
-        },
-        userNotifications: {
-            link: 'emailLink', path: 'users/notifications/bulk-update', tool: 'admin_bulk_update_user_notifications',
-            sample: { notifications: [{ mailId: 'user_email_registered', enable: true, notifyAdministrator: true, format: 'text', subject: 'Registration Complete', content: 'Your registration is complete.' }] }
-        },
-        userSettings: {
-            link: 'settingLink', path: 'users/settings/update', tool: 'admin_update_user_settings',
-            sample: { allowUserAccounts: true, allowCustomerRegistration: true, verifyEmailOnRegistrationAndUpdate: true }
-        }
-    };
+
     var feature = isUsersPage() ? 'userFormFields' : 'schedules';
 
     function resolveRefreshLinkId(key) {
@@ -905,314 +718,6 @@
         }
     }
 
-    function featureTool(key, calType, isPaid) {
-        var resolvedType = resolveActiveCalendarType(calType);
-        var isHotel = (resolvedType === 'hotel');
-        var currentState = (typeof uiState !== 'undefined' && uiState != null) ? uiState.calendarState : null;
-        var paid = (typeof isPaid === 'boolean') ? isPaid : isPaidPlan(currentState);
-        var stateForTool = {
-            calendar: Object.assign({}, (currentState && currentState.calendar) ? currentState.calendar : {}, {
-                type: resolvedType,
-                isExtensionsValid: paid,
-                expirationDateForTax: isTaxExpirationEnabled(currentState),
-                guestForDayOfTheWeekRates: isGuestDayOfTheWeekRatesEnabled(currentState),
-                groupOfInputField: isGroupOfInputFieldEnabled(currentState),
-                stopService: isStopServiceEnabled(currentState),
-                messagingApp: isMessagingAppEnabled(currentState)
-            })
-        };
-        var spec = features[key];
-        var properties = { calendarKey: {type:'integer', minimum:1}, humanConfirmed: {type:'boolean', enum:[true]} };
-        var list = {type:'array', minItems:1, items:{type:'object', properties:{
-            name:{type:'string'}, active:{type:'boolean'}
-        }}};
-        var required = ['humanConfirmed'];
-        var sampleForTool = getFeatureSampleForState(key, stateForTool);
-        var promptKey = key + 'Prompt';
-        var schemaRoot = {type:'object', properties:properties, required:required};
-        if (key === 'holidays') {
-            properties.action = {enum:['add','remove'], type:'string'};
-            properties.dates = {type:'array', minItems:1, items:{type:'string'}};
-            properties.startDate = properties.endDate = {type:'string'};
-            properties.weekdays = {type:'array', minItems:1, items:{type:'integer',minimum:0,maximum:6}};
-            schemaRoot.oneOf = [
-                { required: ['dates'], not: { anyOf: [{ required: ['startDate'] }, { required: ['endDate'] }, { required: ['weekdays'] }] } },
-                { required: ['startDate', 'endDate', 'weekdays'], not: { required: ['dates'] } }
-            ];
-        } else if (key === 'formFields') {
-            required.push('fields');
-            list.items.required = ['name','id','type'];
-            var fieldProps = {
-                id:{type:'string', pattern:'^[A-Za-z][A-Za-z0-9_-]*$'},
-                name:{type:'string', minLength:1},
-                url:{type:'string'},
-                placeholder:{type:'string'},
-                description:{type:'string'},
-                type:{type:'string',enum:['TEXT','SELECT','CHECK','RADIO','TEXTAREA']},
-                required:{type:['boolean','string'], enum:[true, false, 'frontend_only']},
-                isName:{type:'boolean'},
-                isEmail:{type:'boolean'},
-                isSms:{type:'boolean'},
-                isLocation:{type:'boolean'},
-                isTerms:{type:'boolean'},
-                saveUserInput:{type:'boolean'},
-                target:{type:'string', enum:['all','customers','users']},
-                options:{type:'array',items:{type:'string', minLength:1}}
-            };
-            if (isGroupOfInputFieldEnabled(stateForTool)) {
-                fieldProps.groupId = {type:'string'};
-            }
-            Object.assign(list.items.properties, fieldProps);
-            list.items.allOf = [
-                {
-                    if: { properties: { type: { enum: ['SELECT', 'CHECK', 'RADIO'] } }, required: ['type'] },
-                    then: {
-                        required: ['options'],
-                        properties: { options: { type: 'array', minItems: 1, items: { type: 'string', minLength: 1 } } }
-                    }
-                }
-            ];
-            properties.fields = list;
-            properties.mode = {type:'string',enum:['append','replace_custom']};
-        } else if (key === 'services') {
-            required.push('services');
-            var svcProps = {
-                serviceKey:{type:'integer', minimum:1},
-                description:{type:'string'},
-                target:{type:'string', enum:['all','customers','users']},
-                basePrice:{type:'integer', minimum:0},
-                durationMinutes:{type:'integer', minimum:1}
-            };
-            if (paid) {
-                promptKey = 'servicesPromptPaid';
-                svcProps.expirationDateEnabled = {type:'boolean'};
-                svcProps.expirationDateFrom = {type:'string'};
-                svcProps.expirationDateTo = {type:'string'};
-                svcProps.price2 = {type:'integer', minimum:0};
-                svcProps.price3 = {type:'integer', minimum:0};
-                svcProps.price4 = {type:'integer', minimum:0};
-                svcProps.price5 = {type:'integer', minimum:0};
-                svcProps.price6 = {type:'integer', minimum:0};
-                svcProps.availableHoursByDay = {type:'object'};
-                svcProps.allowMultipleOptions = {type:'boolean'};
-                if (isStopServiceEnabled(stateForTool)) {
-                    svcProps.availabilityRule = {type:'string', enum:['always_available','stop_when_booked','stop_when_unbooked','booking_limit']};
-                    svcProps.allowSameStartTimeException = {type:'boolean'};
-                    svcProps.bookingLimitScope = {type:'string', enum:['per_day','per_time_slot','per_start_time']};
-                    svcProps.bookingLimitCount = {type:'integer', minimum:0};
-                }
-                var svcOptProps = {
-                    key:{type:'integer', minimum:1},
-                    name:{type:'string'},
-                    active:{type:'boolean'},
-                    description:{type:'string'},
-                    additionalMinutes:{type:'integer', minimum:0},
-                    basePrice:{type:'integer', minimum:0},
-                    price2:{type:'integer', minimum:0},
-                    price3:{type:'integer', minimum:0},
-                    price4:{type:'integer', minimum:0},
-                    price5:{type:'integer', minimum:0},
-                    price6:{type:'integer', minimum:0}
-                };
-                svcProps.options = {
-                    type:'array',
-                    items:{
-                        type:'object',
-                        required:['name'],
-                        properties:svcOptProps
-                    }
-                };
-            }
-            Object.assign(list.items.properties, svcProps);
-            list.items.oneOf = [
-                { required: ['name', 'durationMinutes'], not: { required: ['serviceKey'] } },
-                { required: ['serviceKey'], minProperties: 2 }
-            ];
-            properties.services = list;
-            properties.overwriteExisting = {type:'boolean'};
-        } else if (key === 'guests') {
-            required.push('guests');
-            var guestOptProps = {
-                count:{type:'integer', minimum:0},
-                label:{type:'string', minLength:1}
-            };
-            if (isHotel && isGuestDayOfTheWeekRatesEnabled(stateForTool)) {
-                var rateProps = {
-                    mon:{type:'integer', minimum:0}, tue:{type:'integer', minimum:0}, wed:{type:'integer', minimum:0},
-                    thu:{type:'integer', minimum:0}, fri:{type:'integer', minimum:0}, sat:{type:'integer', minimum:0},
-                    sun:{type:'integer', minimum:0}
-                };
-                if (paid) {
-                    rateProps.dayBeforeHoliday = {type:'integer', minimum:0};
-                    rateProps.holiday = {type:'integer', minimum:0};
-                }
-                guestOptProps.dailyRates = {type:'object', properties:rateProps};
-            } else {
-                guestOptProps.extraCharge = {type:'integer', minimum:0};
-            }
-            var guestProps = {
-                guestKey:{type:'integer', minimum:1}, required:{type:'boolean'},
-                description:{type:'string'},
-                options:{type:'array', minItems:1, items:{type:'object', required:['count','label'], properties:guestOptProps}}
-            };
-            if (isHotel) {
-                guestProps.guestType = {type:'string', enum:['adult','child']};
-            } else {
-                guestProps.countTowardCapacity = {type:'boolean'};
-                if (paid) {
-                    guestProps.priceLevel = {type:'string', enum:['base','price2','price3','price4','price5','price6']};
-                    guestProps.multiplyServicePrice = {type:'boolean'};
-                    guestProps.multiplyExtraCharge = {type:'boolean'};
-                }
-            }
-            Object.assign(list.items.properties, guestProps);
-            list.items.oneOf = [
-                { required: ['name', 'options'], not: { required: ['guestKey'] } },
-                { required: ['guestKey'], minProperties: 2 }
-            ];
-            properties.guests = list;
-            properties.overwriteExisting = {type:'boolean'};
-        } else if (key === 'coupons') {
-            required.push('coupons');
-            var couponProps = {
-                couponKey:{type:'integer', minimum:1}, code:{type:'string', pattern:'^[A-Za-z0-9_-]{1,64}$'},
-                discountType:{type:'string', enum:['fixed','percentage']}, discountValue:{type:'number', minimum:0},
-                target:{type:'string', enum:['customers','users']}, usageLimit:{type:'string', enum:['unlimited','once_per_user']},
-                description:{type:'string'}
-            };
-            if (paid) {
-                couponProps.expirationDateEnabled = {type:'boolean'};
-                couponProps.expirationDateFrom = {type:'string'};
-                couponProps.expirationDateTo = {type:'string'};
-            }
-            Object.assign(list.items.properties, couponProps);
-            list.items.oneOf = [
-                { required: ['name', 'discountValue'], not: { required: ['couponKey'] } },
-                { required: ['couponKey'], minProperties: 2 }
-            ];
-            properties.coupons = list;
-            properties.overwriteExisting = {type:'boolean'};
-        } else if (key === 'hotelOptions') {
-            required.push('hotelOptions');
-            Object.assign(list.items.properties, {
-                optionKey:{type:'integer', minimum:1}, required:{type:'boolean'},
-                pricingBasis:{type:'string', enum:['per_day','per_booking']},
-                calculationBasis:{type:'string', enum:['per_guest','per_room']},
-                description:{type:'string'},
-                options:{
-                    type:'array',
-                    minItems:1,
-                    items:{
-                        type:'object',
-                        required:['label'],
-                        properties:{
-                            label:{type:'string', minLength:1},
-                            adultPrice:{type:'integer', minimum:0},
-                            childPrice:{type:'integer', minimum:0},
-                            roomPrice:{type:'integer', minimum:0}
-                        }
-                    }
-                }
-            });
-            list.items.oneOf = [
-                { required: ['name', 'options'], not: { required: ['optionKey'] } },
-                { required: ['optionKey'], minProperties: 2 }
-            ];
-            properties.hotelOptions = list;
-            properties.overwriteExisting = {type:'boolean'};
-        } else if (key === 'taxes') {
-            required.push('taxes');
-            var taxProps = {
-                taxKey:{type:'integer', minimum:1}, type:{type:'string', enum:['tax','surcharge']},
-                taxMode:{type:'string', enum:['exclusive','inclusive']},
-                calculationMethod:{type:'string', enum:['fixed','percentage']},
-                value:{type:'number', minimum:0}
-            };
-            if (isHotel) {
-                taxProps.calculationBasis = {type:'string', enum:['per_room','per_guest']};
-                taxProps.pricingBasis = {type:'string', enum:['per_day','per_booking','per_booking_per_guest']};
-            } else {
-                promptKey = 'taxesPromptDay';
-            }
-            if (paid && isTaxExpirationEnabled(stateForTool)) {
-                taxProps.expirationDateEnabled = {type:'boolean'};
-                taxProps.expirationDateFrom = {type:'string'};
-                taxProps.expirationDateTo = {type:'string'};
-            }
-            Object.assign(list.items.properties, taxProps);
-            list.items.oneOf = [
-                { required: ['name', 'value'], not: { required: ['taxKey'] } },
-                { required: ['taxKey'], minProperties: 2 }
-            ];
-            properties.taxes = list;
-            properties.overwriteExisting = {type:'boolean'};
-        } else if (key === 'notifications') {
-            required.push('notifications');
-            var allowedMailIds = paid
-                ? ['new_booking_notification', 'booking_approved_notification', 'booking_pending_notification', 'booking_updated_notification', 'booking_reminder_notification', 'booking_cancellation_notification', 'booking_deleted_notification']
-                : ['new_booking_notification', 'booking_approved_notification', 'booking_pending_notification', 'booking_updated_notification', 'booking_cancellation_notification', 'booking_deleted_notification'];
-            var notifProps = {
-                mailId:{type:'string', enum:allowedMailIds},
-                enable:{type:'boolean'},
-                format:{type:'string', enum:['html','text']},
-                notifyAdministrator:{type:'boolean'},
-                attachICalendar:{type:'boolean'},
-                subject:{type:'string'},
-                content:{type:'string'},
-                subjectForAdmin:{type:'string'},
-                contentForAdmin:{type:'string'},
-                subjectForIcalendar:{type:'string'},
-                locationForIcalendar:{type:'string'},
-                contentForIcalendar:{type:'string'}
-            };
-            if (paid && isMessagingAppEnabled(stateForTool)) {
-                notifProps.enableSMS = {type:'boolean'};
-            } else if (!paid) {
-                promptKey = 'notificationsPromptFree';
-            }
-            properties.notifications = {
-                type:'array',
-                minItems:1,
-                items:{
-                    type:'object',
-                    required:['mailId'],
-                    properties:notifProps
-                }
-            };
-        }
-        var itemKeyId = FEATURE_ITEM_KEY_MAP[key];
-        if (itemKeyId) {
-            properties.overwriteExisting = {
-                type: 'boolean',
-                description: 'Must be true when any item includes ' + itemKeyId + ' (updating existing items); false or omitted when creating new items.'
-            };
-            var noUpdateKeyItems = { type: 'array', items: { not: { required: [itemKeyId] } } };
-            var noUpdateProps = {};
-            noUpdateProps[key] = noUpdateKeyItems;
-            schemaRoot.anyOf = [
-                { properties: noUpdateProps },
-                {
-                    required: ['overwriteExisting'],
-                    properties: {
-                        overwriteExisting: { type: 'boolean', enum: [true] }
-                    }
-                }
-            ];
-        }
-        return {
-            name: spec.tool, title: t(key),
-            description: t('confirmFirst') + ' Call admin_get_calendar_state first to check today\'s date, weekday, and current settings. ' + t(promptKey, t(key + 'Prompt')) + ' ' + JSON.stringify(sampleForTool),
-            inputSchema: schemaRoot,
-            execute: async function (args) {
-                var id = resolveCalendarKeyArg(args);
-                if (!id) return {code:'INVALID_CALENDAR_KEY', message:t('noCalendarSelected')};
-                var payload = normalizeFeaturePayload(key, args);
-                var result = await callAdminApi('/calendars/' + id + '/' + spec.path, 'POST', null, payload);
-                if (result && result.status === 'completed') refreshFeature(key, id);
-                return result;
-            }
-        };
-    }
 
     function getCloudProviderLabel(provider) {
         if (provider === 'gemini') return t('engineCloudGemini', 'Cloud AI: Google Gemini API');
@@ -1304,142 +809,31 @@
     var statusTimer = null;
     var stageStart = 0;
 
-    function getFeatureSampleForState(featureKey, state) {
-        var cal = (state && state.calendar) ? state.calendar : {};
-        var isHotel = (cal.type === 'hotel');
-        var paid = isPaidPlan(state);
-        if (featureKey === 'formFields') {
-            var fieldSample = {
-                id: 'preference',
-                name: 'Preference',
-                url: '',
-                placeholder: '',
-                description: '',
-                active: true,
-                required: false,
-                isName: false,
-                isEmail: false,
-                isSms: false,
-                isLocation: false,
-                isTerms: false,
-                saveUserInput: true,
-                target: 'all',
-                type: 'SELECT',
-                options: ['A', 'B']
-            };
-            if (isGroupOfInputFieldEnabled(state)) {
-                fieldSample.groupId = '';
+    // Only substitute in trusted templates, never in user-provided state or generated JSON.
+    function renderTemplate(template, values) {
+        var text = Array.isArray(template) ? template.join('\n') : template;
+        return text.replace(/\{\{(\w+)\}\}/g, function (_, key) { return String(values[key]); });
+    }
+
+    function featureSample(key, data, state, copy) {
+        var sample = Object.assign({}, (copy && data.copy.sample) || data.sample);
+        if (key !== 'holidays' && key !== 'schedules') return sample;
+        var cal = state && state.calendar;
+        var today = getCalendarTodayInfo(cal).today;
+        if (key === 'holidays') {
+            sample.dates = [addDaysToIso(today, 1)];
+        } else if (copy) {
+            sample.startDate = today;
+            sample.endDate = addDaysToIso(today, isPaidPlan(state) ? 6 : 0);
+            if (!isPaidPlan(state)) {
+                var parts = parseStrictDateParts(today);
+                sample.weekdays = [parts ? parts.weekday : (new Date()).getDay()];
             }
-            return { mode: 'append', fields: [fieldSample] };
+            if (cal.type === 'hotel') sample.nightlyRate = cal.cost || 10000;
+        } else {
+            Object.assign(sample, resolveNextScheduleSampleRange(today, isPaidPlan(state), state.regularHolidays));
         }
-        if (featureKey === 'services') {
-            var svcSample = {
-                name: 'Consultation',
-                description: '',
-                active: true,
-                target: 'all',
-                basePrice: paid ? 5000 : 0,
-                durationMinutes: 30
-            };
-            if (paid) {
-                svcSample.expirationDateEnabled = false;
-                svcSample.price2 = 0;
-                svcSample.availableHoursByDay = {};
-                svcSample.allowMultipleOptions = false;
-                if (isStopServiceEnabled(state)) {
-                    svcSample.availabilityRule = 'always_available';
-                    svcSample.allowSameStartTimeException = false;
-                    svcSample.bookingLimitScope = 'per_time_slot';
-                    svcSample.bookingLimitCount = 0;
-                }
-                svcSample.options = [{ name: 'Extension 15m', additionalMinutes: 15, basePrice: 1500, price2: 0 }];
-            }
-            return { overwriteExisting: false, services: [svcSample] };
-        }
-        if (featureKey === 'guests') {
-            var guestOptSample;
-            if (isHotel && isGuestDayOfTheWeekRatesEnabled(state)) {
-                var rates = { mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0, sun: 0 };
-                if (paid) {
-                    rates.dayBeforeHoliday = 0;
-                    rates.holiday = 0;
-                }
-                guestOptSample = [{ count: 1, label: '1 adult', dailyRates: rates }];
-            } else {
-                guestOptSample = [{ count: 0, label: '0', extraCharge: 0 }, { count: 1, label: '1 adult', extraCharge: 0 }];
-            }
-            var guestObj = {
-                name: 'Adults',
-                description: '',
-                active: true,
-                required: true
-            };
-            if (isHotel) {
-                guestObj.guestType = 'adult';
-            } else {
-                guestObj.countTowardCapacity = true;
-                if (paid) {
-                    guestObj.priceLevel = 'base';
-                    guestObj.multiplyServicePrice = false;
-                    guestObj.multiplyExtraCharge = false;
-                }
-            }
-            guestObj.options = guestOptSample;
-            return { overwriteExisting: false, guests: [guestObj] };
-        }
-        if (featureKey === 'coupons') {
-            var cpObj = {
-                code: 'SUMMER10',
-                name: 'Summer 10% Off',
-                description: '',
-                active: true,
-                target: 'customers',
-                usageLimit: 'unlimited',
-                discountType: 'percentage',
-                discountValue: 10
-            };
-            if (paid) {
-                cpObj.expirationDateEnabled = false;
-            }
-            return { overwriteExisting: false, coupons: [cpObj] };
-        }
-        if (featureKey === 'taxes') {
-            var txObj = {
-                name: 'Consumption Tax',
-                active: true,
-                type: 'tax',
-                taxMode: 'exclusive',
-                calculationMethod: 'percentage',
-                value: 10
-            };
-            if (isHotel) {
-                txObj.calculationBasis = 'per_room';
-                txObj.pricingBasis = 'per_booking';
-            }
-            if (paid && isTaxExpirationEnabled(state)) {
-                txObj.expirationDateEnabled = false;
-            }
-            return { overwriteExisting: false, taxes: [txObj] };
-        }
-        if (featureKey === 'notifications') {
-            var notifObj = {
-                mailId: 'booking_approved_notification',
-                enable: true,
-                format: 'text',
-                notifyAdministrator: true,
-                subject: 'Booking Approved',
-                content: 'Hello,\nYour booking [id] is approved.'
-            };
-            if (paid && isMessagingAppEnabled(state)) {
-                notifObj.enableSMS = false;
-            }
-            return { notifications: [notifObj] };
-        }
-        if (featureKey === 'holidays') {
-            var holToday = getCalendarTodayInfo(state && state.calendar ? state.calendar : null).today;
-            return { action: 'add', dates: [addDaysToIso(holToday, 1)] };
-        }
-        return features[featureKey] ? features[featureKey].sample : {};
+        return sample;
     }
 
     function addDaysToIso(isoDate, deltaDays) {
@@ -1511,98 +905,17 @@
         return { today: iso, weekday: weekdays[now.getDay()] };
     }
 
-    var USER_SETTING_KEYS = [
-        'allowUserAccounts',
-        'rejectNonMembers',
-        'allowCustomerRegistration',
-        'verifyEmailOnRegistrationAndUpdate',
-        'acceptSubscribersAsUsers',
-        'acceptContributorsAsUsers',
-        'showUserToolbar',
-        'enableLostPassword'
-    ];
-    var USER_SETTING_ALIAS_MAP = {
-        allowUserAccounts: 'allowUserAccounts',
-        function_for_member: 'allowUserAccounts',
-        rejectNonMembers: 'rejectNonMembers',
-        reject_non_membder: 'rejectNonMembers',
-        reject_non_member: 'rejectNonMembers',
-        allowCustomerRegistration: 'allowCustomerRegistration',
-        visitors_registration_for_member: 'allowCustomerRegistration',
-        verifyEmailOnRegistrationAndUpdate: 'verifyEmailOnRegistrationAndUpdate',
-        check_email_for_member: 'verifyEmailOnRegistrationAndUpdate',
-        acceptSubscribersAsUsers: 'acceptSubscribersAsUsers',
-        accept_subscribers_as_users: 'acceptSubscribersAsUsers',
-        acceptContributorsAsUsers: 'acceptContributorsAsUsers',
-        accept_contributors_as_users: 'acceptContributorsAsUsers',
-        showUserToolbar: 'showUserToolbar',
-        user_toolbar: 'showUserToolbar',
-        enableLostPassword: 'enableLostPassword',
-        lost_password: 'enableLostPassword'
-    };
-
-    function buildUserFeatureGuide(featureKey, state) {
-        var paid = isPaidPlan(state);
-        var v2On = isManagementUsersV2Enabled(state);
-        var notifOn = isNotificationsForUserEnabled(state);
-        if (featureKey === 'userFormFields') {
-            return {
-                context: {
-                    managementUsersV2: v2On,
-                    formFields: Array.isArray(state && state.formFields) ? state.formFields : []
-                },
-                rule: 'Modes: "append" (default — add new custom fields; id, name, type required), "update" (update existing fields by id — omit unchanged name, type, options, active, required, url, placeholder, description to preserve existing values; do NOT fill omitted fields with sample values), or "replace_custom" (replace all custom fields while keeping protected system fields user_login, user_email, user_pass).'
-                    + ' Item keys & purposes: id (unique identifier matching ^[A-Za-z][A-Za-z0-9_-]*$, required on create & update), name (display label on forms; required on create, omit on update to preserve existing), type ("TEXT", "SELECT", "CHECK", "RADIO", or "TEXTAREA"; "PASSWORD" is reserved exclusively for system field user_pass and cannot be added; required on create, omit on update to preserve existing), options (array of non-empty choice strings; required non-empty for SELECT/CHECK/RADIO; omit on update to preserve existing), active (boolean true/false, default true on create — visibility on forms; omit on update to preserve existing), required (strict 2-state boolean true/false ONLY, default false on create — whether mandatory; omit on update to preserve existing), url (optional link URL, internally uri, default "" on create; omit on update to preserve existing), placeholder (optional input hint, default "" on create; omit on update to preserve existing), description (optional helper text, default "" on create; omit on update to preserve existing).'
-                    + ' Protected fields: user_login, user_email, and user_pass cannot be deleted, disabled, made optional, renamed, or have type changed.'
-                    + (!v2On ? ' Note: managementUsersV2 is disabled; only user_login, user_email, and user_pass are permitted and custom fields cannot be added.' : ''),
-                warning: !v2On ? t('userFormFieldsDisabledWarn') : ''
-            };
+    function userContext(state) {
+        if (feature === 'userFormFields') {
+            return { managementUsersV2: isManagementUsersV2Enabled(state), formFields: Array.isArray(state.formFields) ? state.formFields : [] };
         }
-        if (featureKey === 'userNotifications') {
-            return {
-                context: {
-                    notificationsForUser: notifOn,
-                    notifications: Array.isArray(state && state.notifications) ? state.notifications : []
-                },
-                rule: 'Update-only by mailId. Supply notifications[] array where each item has mailId (required: "user_email_registered" for registration, "user_email_updated" for profile updates, or "user_email_deleted" for account deletion).'
-                    + ' Optional update fields (omit any field you do not want to change so existing values are preserved — do NOT fill with sample values): enable (boolean — send email to user), notifyAdministrator (boolean — send copy to admin), format ("text" or "html"), subject (user email subject), content (user email body — REPLACES entire existing body), subjectForAdmin (admin email subject), contentForAdmin (admin email body — REPLACES entire existing admin body).'
-                    + ' Internal fields title and enableSMS are not supported.',
-                warning: !notifOn ? 'User notifications are disabled in this configuration.' : ''
-            };
+        if (feature === 'userNotifications') {
+            return { notificationsForUser: isNotificationsForUserEnabled(state), notifications: Array.isArray(state.notifications) ? state.notifications : [] };
         }
-        return {
-            context: {
-                isExtensionsValid: paid,
-                settings: (state && state.settings && typeof state.settings === 'object') ? state.settings : {}
-            },
-            rule: 'Paid plan required (isExtensionsValid: true). Update-only flat object of boolean flags. Omit any setting you do not want to change so existing values are preserved (do NOT fill omitted keys with sample values).'
-                + ' Keys & purposes (all boolean true/false):'
-                + ' allowUserAccounts (enable Booking Package user accounts),'
-                + ' rejectNonMembers (reject bookings from non-registered users),'
-                + ' allowCustomerRegistration (allow customer self-registration),'
-                + ' verifyEmailOnRegistrationAndUpdate (require email verification on registration & profile updates),'
-                + ' acceptSubscribersAsUsers (accept WordPress Subscriber users as Booking Package users),'
-                + ' acceptContributorsAsUsers (accept WordPress Contributor users as Booking Package users),'
-                + ' showUserToolbar (show WordPress front-end admin toolbar for registered users; syncs show_admin_bar_front user meta),'
-                + ' enableLostPassword (enable Lost Password feature).',
-            warning: !paid ? t('userSettingsPaidWarn') : ''
-        };
+        return { isExtensionsValid: isPaidPlan(state), settings: state.settings && typeof state.settings === 'object' ? state.settings : {} };
     }
 
-    function chatContext(state) {
-        if (isUserFeatureKey(feature)) {
-            var userGuide = buildUserFeatureGuide(feature, state);
-            var uToday = getCalendarTodayInfo(state);
-            var userCtx = Object.assign({ today: uToday.today, weekday: uToday.weekday }, userGuide.context);
-            return [
-                t('draftOnly'),
-                'Target feature: ' + feature,
-                'Current Date: ' + uToday.today + ' (' + uToday.weekday + ', timezone: ' + ((state && state.timezone) || 'UTC') + ')',
-                'Current state context (reference only, DO NOT return this JSON):\n' + JSON.stringify(userCtx),
-                'Rules:\n' + userGuide.rule,
-                'Output JSON schema example:\n' + JSON.stringify(getFeatureSampleForState(feature, state))
-            ].join('\n');
-        }
+    function calendarContext(state) {
         var cal = state.calendar;
         var todayInfo = getCalendarTodayInfo(cal);
         var paid = isPaidPlan(state);
@@ -1613,8 +926,7 @@
         var taxExpEnabled = isTaxExpirationEnabled(state);
         var messagingOn = isMessagingAppEnabled(state);
         var context;
-        var sample = getFeatureSampleForState(feature, state);
-        var rule = '';
+
         if (feature === 'schedules' || feature === 'holidays') {
             context = {
                 calendarKey: cal.calendarKey,
@@ -1624,51 +936,12 @@
                 regularHolidays: state.regularHolidays
             };
             if (feature === 'schedules') {
-                var schedSampleRange = resolveNextScheduleSampleRange(todayInfo.today, paid, state.regularHolidays);
                 context.type = cal.type;
                 context.currency = cal.currency;
                 context.isExtensionsValid = paid;
-                sample = {
-                    startDate: schedSampleRange.startDate,
-                    endDate: schedSampleRange.endDate,
-                    weekdays: schedSampleRange.weekdays,
-                    paused: false,
-                    skipRegularHolidays: true
-                };
-                if (isHotel) {
-                    sample.rooms = 1;
-                    sample.nightlyRate = 0;
-                } else {
-                    Object.assign(sample, {
-                        startTime: '09:00',
-                        endTime: '17:00',
-                        intervalMinutes: 60,
-                        breakTimes: [{ start: '12:00', end: '13:00' }],
-                        title: '',
-                        capacity: 1,
-                        bookingDeadlineMinutes: 0
-                    });
-                }
-                rule = 'Weekdays: 0 Sunday to 6 Saturday. If startDate equals endDate (single day), you may omit weekdays or set it to that date\'s weekday.'
-                    + ' Supported schedule actions: create/update slots, pause/resume with paused (true/false), set availability to 0, delete unbooked existing slots with delete=true, and schedule publication with publishAt ("YYYY-MM-DD HH:MM", Unix timestamp, or null/"" to clear and publish immediately).'
-                    + ' When modifying existing slots (paused, delete, capacity/rooms: 0, publishAt), you may omit startTime, endTime, and intervalMinutes to target all existing slots on the matching dates (or pass startTime/endTime without intervalMinutes to target existing slots in [startTime, endTime) when endTime > startTime, or exact startTime when startTime === endTime). Booked slots are automatically protected.';
                 if (!isHotel) {
-                    rule += ' Use breakTimes for excluded time windows (e.g. lunch breaks).';
-                    rule += ' For specific non-consecutive dates (e.g. Jan 20 and Jan 23 only), return a JSON array of single-day rule objects (each with startDate === endDate) or use excludeDates.';
-                    rule += ' capacity (integer >= 0) sets the maximum bookings/capacity per slot (0 closes availability): specify capacity only when creating new slots or changing capacity; omit capacity when updating existing slots solely for paused, publishAt, title, or bookingDeadlineMinutes (omitting capacity preserves existing capacity — do NOT fill it with the sample value 1).';
-                    rule += ' Day calendars do not support nightlyRate; omit it.';
-                    rule += ' Optional fields: title (slot label; omit on existing-slot updates if unchanged to preserve existing title), bookingDeadlineMinutes (integer >= 0 minutes before slot start when booking closes; 0 for no cutoff; omit on existing-slot updates if unchanged to preserve existing deadline), overwriteExisting (boolean, default true), conflictPolicy ("skip_booked" or "error").';
-                } else {
-                    rule += ' Hotel calendars use rooms (integer >= 0, number of rooms available per night; 0 closes availability) and nightlyRate (integer >= 0, room nightly rate), and do NOT use startTime, endTime, intervalMinutes, breakTimes, slots, or bookingDeadlineMinutes.';
-                    rule += ' Specify rooms only when creating new dates or changing the room count; omit rooms when updating existing dates solely for nightlyRate, paused, or publishAt (omitting rooms preserves the existing room count — do NOT fill it with the sample value 1).';
-                    rule += ' Specify nightlyRate only when creating new dates or changing the nightly rate; omit nightlyRate when updating existing dates solely for rooms, paused, or publishAt (omitting nightlyRate preserves the existing nightly rate).';
-                    rule += ' Optional fields: overwriteExisting (boolean, default true), conflictPolicy ("skip_booked" or "error").';
+                    context.weeklyTemplates = Array.isArray(state.weeklyTemplates) ? state.weeklyTemplates : [];
                 }
-                if (!paid) {
-                    rule += ' Free plan: single day only (startDate must equal endDate; only one date allowed).';
-                }
-            } else {
-                rule = 'action: add or remove. Specify dates[] (YYYY-MM-DD) OR startDate + endDate (max 366 days) + weekdays (0=Sun..6=Sat).';
             }
         } else if (feature === 'formFields') {
             context = {
@@ -1695,8 +968,7 @@
                     return item;
                 })
             };
-            rule = 'mode: append or replace_custom (never use "replace"). Use mode="append" to add new fields while keeping existing ones (existing IDs are rejected in append mode), or mode="replace_custom" to replace all custom fields while preserving system/protected fields. Each field in fields[] needs a unique non-system id (alphanumeric/underscore/hyphen starting with a letter), name, type (TEXT, SELECT, CHECK, RADIO or TEXTAREA), required (true, false, or "frontend_only"), active (boolean), url, placeholder, description, isName, isEmail, isSms, isLocation, isTerms, saveUserInput, target ("all", "customers", or "users"), and non-empty options[] for SELECT, CHECK, or RADIO.'
-                + (groupFieldOn ? ' Optional: groupId (string).' : '');
+
         } else if (feature === 'services') {
             context = {
                 isExtensionsValid: paid,
@@ -1747,14 +1019,7 @@
                     return item;
                 })
             };
-            rule = (isHotel ? 'Services are only supported on Day calendars (not supported on Hotel calendars). ' : '')
-                + 'For updates, set overwriteExisting=true at root and put integer serviceKey inside each item of services[]. Key fields: name, description, active (boolean), target ("all", "customers", or "users"), basePrice (integer >= 0), durationMinutes (integer >= 1)'
-                + (paid ? ', expirationDateEnabled (boolean), expirationDateFrom, expirationDateTo ("YYYY-MM-DD"), price2..price6 (optional integers >= 0), availableHoursByDay (weekday map {"sun":[0..23],...,"holiday":[...]} — on update, only specified weekdays are overwritten while untouched weekdays are preserved; pass {} to clear), allowMultipleOptions (boolean)' : '')
-                + (paid && stopServiceOn ? ', availabilityRule ("always_available"|"stop_when_booked"|"stop_when_unbooked"|"booking_limit"), allowSameStartTimeException (boolean), bookingLimitScope ("per_day"|"per_time_slot"|"per_start_time"), bookingLimitCount (integer >= 0)' : '')
-                + '.';
-            if (paid) {
-                rule += ' Nest requested options under the parent service as options: [{key, name, active, description, additionalMinutes, basePrice, price2..price6}] rather than creating separate services. Updating options replaces the options array; keep existing options (including key/active/description) from context when appending new ones.';
-            }
+
         } else if (feature === 'guests') {
             var guestWdKeys = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
             var guestHolKeys = ['dayBeforeHoliday', 'holiday'];
@@ -1800,19 +1065,7 @@
                     return item;
                 })
             };
-            rule = 'For creating new guests, set overwriteExisting=false at root and return ONLY the newly added guest item(s) without guestKey; do NOT include existing guests from context. For updates, set overwriteExisting=true at root and put guestKey inside each item of guests[]. '
-                + (isHotel ? 'guestType: "adult" or "child". ' : 'Do NOT include guestType on Day calendars. countTowardCapacity: boolean. ')
-                + 'Key fields: name, description, active, required'
-                + (!isHotel ? ', countTowardCapacity' : '')
-                + (!isHotel && paid ? ', priceLevel ("base", "price2".."price6"), multiplyServicePrice (boolean), multiplyExtraCharge (boolean)' : '')
-                + '. Options need unique integer count (>= 0), label'
-                + (isHotel && guestDowEnabled
-                    ? (', dailyRates: {mon..sun' + (paid ? ', dayBeforeHoliday, holiday' : '') + '} (integers >= 0).')
-                    : ', extraCharge (integer >= 0).')
-                + ' Updating options replaces the entire options array; when adding options to an existing guest, keep its existing options from context and append the new ones.';
-            if (!paid && !isHotel) {
-                rule += ' Day guest option extraCharge must be 0.';
-            }
+
         } else if (feature === 'coupons') {
             context = {
                 currency: cal.currency,
@@ -1837,11 +1090,7 @@
                     return cItem;
                 })
             };
-            rule = (isHotel ? 'Coupons are only supported on Day calendars (not supported on Hotel calendars). ' : '')
-                + 'For updates, set overwriteExisting=true at root and put couponKey inside each item of coupons[]. Key fields: code, name, description, active, target ("customers" or "users"), usageLimit ("unlimited" or "once_per_user"), discountType ("fixed" or "percentage"), discountValue (0..100 for percentage).';
-            if (paid) {
-                rule += ' Optional: expirationDateEnabled (boolean), expirationDateFrom, expirationDateTo (YYYY-MM-DD).';
-            }
+
         } else if (feature === 'hotelOptions') {
             context = {
                 isExtensionsValid: paid,
@@ -1868,9 +1117,7 @@
                     return item;
                 })
             };
-            rule = (!isHotel ? 'Hotel options are only supported on Hotel calendars (not supported on Day calendars). ' : '')
-                + 'For updates, set overwriteExisting=true at root and put optionKey inside each item of hotelOptions[]. Key fields: name, description, active, required, pricingBasis ("per_day" or "per_booking"), calculationBasis ("per_guest" or "per_room"), options: [{label, adultPrice, childPrice, roomPrice}]. Updating options replaces the entire options array; when adding choices to an existing hotel option, keep its existing options from context and append the new ones.';
-            if (!paid) rule += ' Paid plan required to create or update hotel options.';
+
         } else if (feature === 'taxes') {
             context = {
                 currency: cal.currency,
@@ -1900,14 +1147,7 @@
                     return txItem;
                 })
             };
-            rule = 'For updates, set overwriteExisting=true at root and put taxKey inside each item of taxes[]. Key fields: name, active, type ("tax" or "surcharge"), taxMode ("exclusive" or "inclusive"; surcharge forces "inclusive"), calculationMethod ("fixed" or "percentage"), value (0..100 for percentage)'
-                + (paid && taxExpEnabled ? ', expirationDateEnabled (boolean), expirationDateFrom, expirationDateTo.' : '.');
-            if (isHotel) {
-                rule += ' Hotel only: calculationBasis ("per_room" or "per_guest"), pricingBasis ("per_day", "per_booking", or "per_booking_per_guest"). Note: legacy generation 2 surcharges only support calculationMethod="fixed" and taxMode="inclusive", and generation 2 taxes only support pricingBasis="per_day".';
-            } else {
-                rule += ' Day calendars do not use calculationBasis or pricingBasis; omit them.';
-            }
-            if (!paid) rule += ' Paid plan required to create or update extra charges or taxes.';
+
         } else if (feature === 'notifications') {
             context = {
                 isExtensionsValid: paid,
@@ -1928,26 +1168,28 @@
                     return nItem;
                 })
             };
-            rule = 'Supply notifications array with valid mailId ('
-                + (paid
-                    ? 'new_booking_notification, booking_approved_notification, booking_pending_notification, booking_updated_notification, booking_reminder_notification, booking_cancellation_notification, booking_deleted_notification'
-                    : 'new_booking_notification, booking_approved_notification, booking_pending_notification, booking_updated_notification, booking_cancellation_notification, booking_deleted_notification')
-                + '), enable'
-                + (paid && messagingOn ? ', enableSMS' : '')
-                + ', format ("html" or "text"), notifyAdministrator, attachICalendar (forced to false for booking_cancellation_notification and booking_deleted_notification), subject, content, subjectForAdmin, contentForAdmin, subjectForIcalendar, locationForIcalendar, contentForIcalendar. WARNING: Setting content or contentForAdmin REPLACES the entire existing message body (it does NOT append). Omit content if you do not have the full desired body.';
+
         }
         if (context && typeof context === 'object' && !Array.isArray(context)) {
             if (!Object.prototype.hasOwnProperty.call(context, 'today')) context.today = todayInfo.today;
             if (!Object.prototype.hasOwnProperty.call(context, 'weekday')) context.weekday = todayInfo.weekday;
         }
-        return [
-            t('draftOnly'),
-            'Target feature: ' + feature,
-            'Current Date (Calendar Timezone): ' + todayInfo.today + ' (' + todayInfo.weekday + ', timezone: ' + (cal.timezone || 'UTC') + ')',
-            'Current state context (reference only, DO NOT return this JSON):\n' + JSON.stringify(context),
-            'Rules:\n' + rule,
-            'Output JSON schema example:\n' + JSON.stringify(sample)
-        ].join('\n');
+        return context;
+    }
+
+    function chatContext(state) {
+        var users = isUserFeatureKey(feature);
+        var cal = users ? state : state.calendar;
+        var date = getCalendarTodayInfo(cal);
+        var data = contractFor(feature, state);
+        var context = users ? Object.assign({today: date.today, weekday: date.weekday}, userContext(state))
+            : calendarContext(state);
+        return renderTemplate(catalog.templates.chat, {
+            feature: feature, calendarZone: users ? '' : catalog.templates.calendarZone,
+            today: date.today, weekday: date.weekday, timezone: cal.timezone || 'UTC',
+            context: JSON.stringify(context), rule: data.rule,
+            sample: JSON.stringify(featureSample(feature, data, state, false))
+        });
     }
 
     function generationStatus(key, error, percent) {
@@ -2024,6 +1266,436 @@
                 hintKey = isHotel ? 'taxesHintHotel' : 'taxesHintDay';
             }
             domRefs.instructionsHint.textContent = t(hintKey, '');
+        }
+    }
+
+    function getFieldRefMailLabel(mailId) {
+        var map = {
+            new_booking_notification: t('fieldRefMailNew', 'New Booking'),
+            booking_approved_notification: t('fieldRefMailApproved', 'Approved'),
+            booking_pending_notification: t('fieldRefMailPending', 'Pending'),
+            booking_updated_notification: t('fieldRefMailUpdated', 'Updated'),
+            booking_reminder_notification: t('fieldRefMailReminder', 'Reminder'),
+            booking_cancellation_notification: t('fieldRefMailCancelled', 'Cancellation'),
+            booking_deleted_notification: t('fieldRefMailDeleted', 'Deleted'),
+            user_email_registered: t('fieldRefMailUserRegistered', 'Registration'),
+            user_email_updated: t('fieldRefMailUserUpdated', 'Profile Updated'),
+            user_email_deleted: t('fieldRefMailUserDeleted', 'Account Deleted')
+        };
+        return map[mailId] || String(mailId || '');
+    }
+
+    function buildFieldRefSpec(featureKey, state) {
+        var calType = resolveActiveCalendarType(state && state.calendar ? state.calendar.type : null);
+        var isHotel = (calType === 'hotel');
+        var paid = isPaidPlan(state);
+        var groupFieldOn = isGroupOfInputFieldEnabled(state);
+        var stopServiceOn = isStopServiceEnabled(state);
+        var guestDowEnabled = isGuestDayOfTheWeekRatesEnabled(state);
+        var taxExpEnabled = isTaxExpirationEnabled(state);
+        var messagingOn = isMessagingAppEnabled(state);
+        var v2On = isManagementUsersV2Enabled(state);
+        var notifOn = isNotificationsForUserEnabled(state);
+        var rows = [];
+        var notes = [];
+
+        if (featureKey === 'schedules') {
+            rows.push([
+                t('fieldRefDatesLabel', 'Target Dates'),
+                paid
+                    ? t('fieldRefSchedulesDatesPaid', 'Date range (YYYY-MM-DD), weekdays (Sun-Sat), skip regular holidays')
+                    : t('fieldRefSchedulesDatesFree', 'Single date only (Free plan), skip regular holidays')
+            ]);
+            if (isHotel) {
+                rows.push([
+                    t('fieldRefRoomsRateLabel', 'Rooms & Rate'),
+                    t('fieldRefRoomsRateVal', 'Available rooms (0 = closed), nightly rate')
+                ]);
+                rows.push([
+                    t('fieldRefActionsPublishLabel', 'Actions & Publish'),
+                    t('fieldRefActionsPublishVal', 'Create / update / pause / resume / delete unbooked slots, scheduled publish date & time')
+                ]);
+                notes.push(t('fieldRefSchedulesNote', 'Booked slots cannot be deleted.'));
+            } else {
+                rows.push([
+                    t('fieldRefTimeIntervalLabel', 'Time & Interval'),
+                    t('fieldRefTimeIntervalVal', 'Start time, end time, interval (min), break times')
+                ]);
+                rows.push([
+                    t('fieldRefSlotSettingsLabel', 'Slot Settings'),
+                    t('fieldRefSlotSettingsVal', 'Title, capacity (0 = closed), booking deadline (min)')
+                ]);
+                rows.push([
+                    t('fieldRefActionsPublishLabel', 'Actions & Publish'),
+                    t('fieldRefActionsPublishVal', 'Create / update / pause / resume / delete unbooked slots, scheduled publish date & time')
+                ]);
+                rows.push([
+                    t('fieldRefWeeklyTemplatesLabel', 'Weekly Templates'),
+                    t('fieldRefWeeklyTemplatesVal', 'Weekdays (Sun-Sat), times or time window with break times, title, capacity, booking deadline (min), pause, delete')
+                ]);
+                notes.push(t('fieldRefSchedulesNote', 'Booked slots cannot be deleted.'));
+                notes.push(t('fieldRefWeeklyTemplatesNote', 'Updating weekly schedule templates does not automatically modify existing date-specific schedules.'));
+            }
+        } else if (featureKey === 'holidays') {
+            rows.push([
+                t('fieldRefHolidayActionLabel', 'Action'),
+                t('fieldRefHolidayActionVal', 'Add or remove regular holidays')
+            ]);
+            rows.push([
+                t('fieldRefDatesLabel', 'Target Dates'),
+                t('fieldRefHolidayDatesVal', 'Specific dates or date range (up to 366 days) with weekdays (Sun-Sat)')
+            ]);
+        } else if (featureKey === 'formFields') {
+            rows.push([
+                t('fieldRefModeLabel', 'Update Mode'),
+                t('fieldRefFormModeVal', 'Add new custom fields / Replace all custom fields')
+            ]);
+            rows.push([
+                t('fieldRefFieldSettingsLabel', 'Field Settings'),
+                t('fieldRefFieldSettingsVal', 'Label, field type (Text / Select / Checkbox / Radio / Textarea), options list')
+            ]);
+            rows.push([
+                t('fieldRefVisibilityLabel', 'Visibility & Rules'),
+                t('fieldRefFormVisibilityVal', 'Active (On / Off), required (Yes / No / Front-end only), display target (All / Customers / Users), save user input')
+            ]);
+            rows.push([
+                t('fieldRefExtraAttrLabel', 'Extra Attributes'),
+                t('fieldRefExtraAttrVal', 'Placeholder, description, link URL, special roles (Name / Email / SMS / Location / Terms)')
+            ]);
+            if (groupFieldOn) {
+                rows.push([
+                    t('fieldRefFieldGroupLabel', 'Field Group'),
+                    t('fieldRefFieldGroupVal', 'Optional group assignment')
+                ]);
+            }
+            notes.push(t('fieldRefFormNote', 'System fields are preserved and cannot be deleted.'));
+        } else if (featureKey === 'services') {
+            rows.push([
+                t('fieldRefBasicLabel', 'Basic Settings'),
+                t('fieldRefServicesBasicVal', 'Name, description, active (On / Off), display target (All / Customers / Users), base price, duration (min)')
+            ]);
+            if (paid) {
+                rows.push([
+                    t('fieldRefPaidOptionsLabel', 'Paid Plan Options'),
+                    t('fieldRefServicesPaidVal', 'Expiration period, price tiers (Price 2-6), available hours by weekday, allow multiple options, nested service options (name, extra minutes, price)')
+                ]);
+                if (stopServiceOn) {
+                    rows.push([
+                        t('fieldRefAvailabilityRuleLabel', 'Availability Rules'),
+                        t('fieldRefAvailabilityRuleVal', 'Always available / Stop when booked / Stop when unbooked / Booking limit (per day, time slot, or start time)')
+                    ]);
+                }
+            }
+            if (isHotel) {
+                notes.push(t('servicesDayOnlyError', 'Services are only supported on Day calendars.'));
+            } else if (!paid) {
+                notes.push(t('serviceWarning', 'Service options, expiration dates, and multiple service selection require a paid plan.'));
+            }
+        } else if (featureKey === 'guests') {
+            rows.push([
+                t('fieldRefBasicLabel', 'Basic Settings'),
+                t('fieldRefGuestsBasicVal', 'Name, description, active (On / Off), required (Yes / No)')
+            ]);
+            if (isHotel) {
+                rows.push([
+                    t('fieldRefGuestTypeLabel', 'Guest Type'),
+                    t('fieldRefGuestTypeVal', 'Adult / Child')
+                ]);
+                rows.push([
+                    t('fieldRefOptionPricingLabel', 'Choices & Pricing'),
+                    guestDowEnabled
+                        ? (paid
+                            ? t('fieldRefGuestsHotelDowPaidVal', 'Count, label, daily rates (Mon-Sun, day before holiday, holiday)')
+                            : t('fieldRefGuestsHotelDowFreeVal', 'Count, label, daily rates (Mon-Sun)'))
+                        : t('fieldRefGuestsHotelFlatVal', 'Count, label, extra charge')
+                ]);
+                if (!paid && guestDowEnabled) {
+                    notes.push(t('guestsHotelHolidayFreeWarn', 'Free Plan Notice: Holiday guest rate surcharges require a paid plan.'));
+                }
+            } else {
+                rows.push([
+                    t('fieldRefOptionPricingLabel', 'Choices & Pricing'),
+                    paid
+                        ? t('fieldRefGuestsDayCapPaidVal', 'Count toward capacity (Yes / No), choices (count, label, extra charge)')
+                        : t('fieldRefGuestsDayCapFreeVal', 'Count toward capacity (Yes / No), choices (count, label; extra charge is 0 on Free plan)')
+                ]);
+                if (paid) {
+                    rows.push([
+                        t('fieldRefPriceAdjustLabel', 'Price Adjustments'),
+                        t('fieldRefPriceAdjustVal', 'Price tier (Base / Price 2-6), multiply service price, multiply extra charge')
+                    ]);
+                } else {
+                    notes.push(t('guestsDayFreeWarn', 'Free Plan Notice: Paid extra guest charges, price levels (price2-price6), and quantity-based price adjustments require a paid plan.'));
+                }
+            }
+        } else if (featureKey === 'coupons') {
+            rows.push([
+                t('fieldRefBasicLabel', 'Basic Settings'),
+                t('fieldRefCouponsBasicVal', 'Coupon code, name, description, active (On / Off)')
+            ]);
+            rows.push([
+                t('fieldRefTargetLimitLabel', 'Target & Limit'),
+                t('fieldRefTargetLimitVal', 'Target (Customers / Users), usage limit (Unlimited / Once per user)')
+            ]);
+            rows.push([
+                t('fieldRefDiscountLabel', 'Discount'),
+                t('fieldRefDiscountVal', 'Discount type (Fixed amount / Percentage), discount value (0-100% for percentage)')
+            ]);
+            if (paid) {
+                rows.push([
+                    t('fieldRefExpirationLabel', 'Expiration Period'),
+                    t('fieldRefExpirationVal', 'Enable expiration (On / Off), start date, end date')
+                ]);
+            }
+            if (isHotel) {
+                notes.push(t('couponsDayOnlyError', 'Coupons are only supported on Day calendars.'));
+            } else if (!paid) {
+                notes.push(t('couponsFreeWarn', 'Free Plan Notice: Coupon expiration date settings require a paid plan subscription.'));
+            }
+        } else if (featureKey === 'hotelOptions') {
+            rows.push([
+                t('fieldRefBasicLabel', 'Basic Settings'),
+                t('fieldRefGuestsBasicVal', 'Name, description, active (On / Off), required (Yes / No)')
+            ]);
+            rows.push([
+                t('fieldRefHotelOptPricingLabel', 'Pricing Rules'),
+                t('fieldRefHotelOptPricingVal', 'Pricing basis (Per day / Per booking), calculation basis (Per guest / Per room)')
+            ]);
+            rows.push([
+                t('fieldRefHotelOptChoicesLabel', 'Option Choices'),
+                t('fieldRefHotelOptChoicesVal', 'Label, adult price, child price, room price')
+            ]);
+            if (!isHotel) {
+                notes.push(t('hotelOptionsHotelOnlyError', 'Hotel options are only supported on Hotel calendars.'));
+            } else if (!paid) {
+                notes.push(t('hotelOptionsPaidWarn', 'Paid Plan Required: Adding or updating Hotel options requires a paid plan subscription.'));
+            }
+        } else if (featureKey === 'taxes') {
+            rows.push([
+                t('fieldRefBasicLabel', 'Basic Settings'),
+                t('fieldRefTaxesBasicVal', 'Name, active (On / Off), category (Tax / Surcharge)')
+            ]);
+            rows.push([
+                t('fieldRefCalculationLabel', 'Calculation'),
+                t('fieldRefTaxesCalcVal', 'Tax mode (Exclusive / Inclusive; Surcharge is always Inclusive), calculation method (Fixed amount / Percentage), value')
+            ]);
+            if (isHotel) {
+                rows.push([
+                    t('fieldRefHotelScopeLabel', 'Hotel Scope'),
+                    t('fieldRefHotelScopeVal', 'Calculation basis (Per room / Per guest), pricing basis (Per day / Per booking / Per booking per guest)')
+                ]);
+            }
+            if (paid && taxExpEnabled) {
+                rows.push([
+                    t('fieldRefExpirationLabel', 'Expiration Period'),
+                    t('fieldRefExpirationVal', 'Enable expiration (On / Off), start date, end date')
+                ]);
+            }
+            if (!paid) {
+                notes.push(t('taxesPaidWarn', 'Paid Plan Required: Adding or updating Extra Charges and Taxes requires a paid plan subscription.'));
+            }
+        } else if (featureKey === 'notifications') {
+            rows.push([
+                t('fieldRefTargetEmailsLabel', 'Target Emails'),
+                paid
+                    ? t('fieldRefNotifEmailsPaidVal', 'New booking, approved, pending, updated, reminder, cancellation, deleted')
+                    : t('fieldRefNotifEmailsFreeVal', 'New booking, approved, pending, updated, cancellation, deleted')
+            ]);
+            rows.push([
+                t('fieldRefDeliveryLabel', 'Delivery Settings'),
+                t('fieldRefNotifDeliveryVal', 'Enable email (On / Off), format (HTML / Plain text), notify administrator, attach iCalendar (not available for cancellation/deleted)')
+            ]);
+            if (paid && messagingOn) {
+                rows.push([
+                    t('fieldRefSmsLabel', 'SMS Notification'),
+                    t('fieldRefSmsVal', 'Enable SMS (On / Off)')
+                ]);
+            }
+            rows.push([
+                t('fieldRefMessageContentLabel', 'Message Content'),
+                t('fieldRefNotifContentVal', 'User subject & body, admin subject & body, iCalendar subject, location & body')
+            ]);
+            notes.push(t('fieldRefNotifNote', 'Updating an email body replaces the entire existing message. Omit body to keep current text.'));
+            if (!paid) {
+                notes.push(messagingOn ? t('notificationsFreeWarn') : t('notificationsFreeWarnNoSms', t('notificationsFreeWarn')));
+            }
+        } else if (featureKey === 'userFormFields') {
+            rows.push([
+                t('fieldRefModeLabel', 'Update Mode'),
+                t('fieldRefUserFormModeVal', 'Add new custom fields / Update existing fields / Replace all custom fields')
+            ]);
+            rows.push([
+                t('fieldRefFieldSettingsLabel', 'Field Settings'),
+                t('fieldRefFieldSettingsVal', 'Label, field type (Text / Select / Checkbox / Radio / Textarea), options list')
+            ]);
+            rows.push([
+                t('fieldRefVisibilityLabel', 'Visibility & Rules'),
+                t('fieldRefUserFormVisibilityVal', 'Active (On / Off), required (Yes / No), placeholder, description, link URL')
+            ]);
+            notes.push(t('fieldRefUserFormNote', 'System fields (username, email, password) cannot be deleted or disabled.'));
+            if (!v2On) {
+                notes.push(t('userFormFieldsDisabledWarn', 'Custom user form fields are disabled in this configuration (only system fields user_login, user_email, and user_pass are permitted).'));
+            }
+        } else if (featureKey === 'userNotifications') {
+            rows.push([
+                t('fieldRefTargetEmailsLabel', 'Target Emails'),
+                t('fieldRefUserNotifEmailsVal', 'User registration, profile updated, account deleted')
+            ]);
+            rows.push([
+                t('fieldRefDeliveryLabel', 'Delivery Settings'),
+                t('fieldRefUserNotifDeliveryVal', 'Enable email (On / Off), notify administrator, format (HTML / Plain text)')
+            ]);
+            rows.push([
+                t('fieldRefMessageContentLabel', 'Message Content'),
+                t('fieldRefUserNotifContentVal', 'User subject & body, admin subject & body')
+            ]);
+            notes.push(t('fieldRefNotifNote', 'Updating an email body replaces the entire existing message. Omit body to keep current text.'));
+            if (!notifOn) {
+                notes.push(t('fieldRefUserNotifDisabledNote', 'User notifications are disabled in this configuration.'));
+            }
+        }
+
+        return { rows: rows, notes: notes };
+    }
+
+    function buildFieldRefSummary(featureKey, state) {
+        if (!state || typeof state !== 'object') {
+            return null;
+        }
+        var maxChips = 6;
+        var chips = [];
+        var extraCount = 0;
+        var paid = isPaidPlan(state);
+
+        if (featureKey === 'schedules') {
+            var slotCount = Array.isArray(state.schedules) ? state.schedules.length : 0;
+            var holCount = Array.isArray(state.regularHolidays) ? state.regularHolidays.length : 0;
+            var tplCount = Array.isArray(state.weeklyTemplates) ? state.weeklyTemplates.length : 0;
+            var schedIsHotel = !!(state.calendar && state.calendar.type === 'hotel');
+            var schedText = schedIsHotel
+                ? t('fieldRefSchedulesSummary', 'Existing slots (30d): {slots} / Regular holidays: {holidays}')
+                    .replace('{slots}', String(slotCount))
+                    .replace('{holidays}', String(holCount))
+                : t('fieldRefSchedulesDaySummary', 'Existing slots (30d): {slots} / Weekly templates: {templates} / Regular holidays: {holidays}')
+                    .replace('{slots}', String(slotCount))
+                    .replace('{templates}', String(tplCount))
+                    .replace('{holidays}', String(holCount));
+            chips.push({ text: schedText, status: '' });
+            return { chips: chips, extraCount: 0 };
+        }
+
+        if (featureKey === 'notifications' || featureKey === 'userNotifications') {
+            var notifList = Array.isArray(state.notifications) ? state.notifications : [];
+            for (var ni = 0; ni < notifList.length; ni++) {
+                var nItem = notifList[ni];
+                if (!nItem || !nItem.mailId) continue;
+                if (featureKey === 'notifications' && !paid && nItem.mailId === 'booking_reminder_notification') continue;
+                var enabled = toBool(nItem.enable);
+                chips.push({
+                    text: getFieldRefMailLabel(nItem.mailId) + ': ' + (enabled ? t('fieldRefOn', 'ON') : t('fieldRefOff', 'OFF')),
+                    status: enabled ? 'is-on' : 'is-off'
+                });
+            }
+            return { chips: chips, extraCount: 0 };
+        }
+
+        var rawItems = null;
+        if (featureKey === 'holidays') rawItems = state.regularHolidays;
+        else if (featureKey === 'formFields' || featureKey === 'userFormFields') rawItems = state.formFields;
+        else if (featureKey === 'services') rawItems = state.services;
+        else if (featureKey === 'guests') rawItems = state.guests;
+        else if (featureKey === 'coupons') rawItems = state.coupons;
+        else if (featureKey === 'hotelOptions') rawItems = state.hotelOptions;
+        else if (featureKey === 'taxes') rawItems = state.taxes;
+
+        if (!Array.isArray(rawItems)) {
+            return { chips: [], extraCount: 0 };
+        }
+
+        for (var i = 0; i < rawItems.length; i++) {
+            var item = rawItems[i];
+            var labelText = '';
+            if (typeof item === 'string') {
+                labelText = item;
+            } else if (item && typeof item === 'object') {
+                if (featureKey === 'coupons') {
+                    labelText = item.code ? (item.name ? item.code + ' (' + item.name + ')' : item.code) : (item.name || '');
+                } else {
+                    labelText = item.name || item.date || item.id || '';
+                }
+            }
+            if (!labelText) continue;
+            if (chips.length < maxChips) {
+                chips.push({ text: String(labelText), status: '' });
+            } else {
+                extraCount += 1;
+            }
+        }
+        return { chips: chips, extraCount: extraCount };
+    }
+
+    function renderFieldReference(state) {
+        if (!domRefs.fieldRef || !domRefs.fieldRefBody) {
+            return;
+        }
+        if (feature === 'userSettings') {
+            domRefs.fieldRef.hidden = true;
+            domRefs.fieldRef.open = false;
+            domRefs.fieldRefBody.replaceChildren();
+            return;
+        }
+        var spec = buildFieldRefSpec(feature, state);
+        if (!spec.rows.length) {
+            domRefs.fieldRef.hidden = true;
+            domRefs.fieldRef.open = false;
+            domRefs.fieldRefBody.replaceChildren();
+            return;
+        }
+        domRefs.fieldRef.hidden = false;
+        domRefs.fieldRefBody.replaceChildren();
+
+        var list = el('dl', 'bp-ai-field-ref-list');
+        for (var i = 0; i < spec.rows.length; i++) {
+            var item = el('div', 'bp-ai-field-ref-item');
+            item.appendChild(el('dt', 'bp-ai-field-ref-label', spec.rows[i][0]));
+            item.appendChild(el('dd', 'bp-ai-field-ref-value', spec.rows[i][1]));
+            list.appendChild(item);
+        }
+        domRefs.fieldRefBody.appendChild(list);
+
+        var summary = buildFieldRefSummary(feature, state);
+        if (summary != null) {
+            var sumBox = el('div', 'bp-ai-field-ref-summary-box');
+            sumBox.appendChild(el('div', 'bp-ai-field-ref-summary-title', t('fieldRefCurrentLabel', 'Current settings')));
+            var chipsWrap = el('div', 'bp-ai-field-ref-chips');
+            if (summary.chips.length === 0) {
+                chipsWrap.appendChild(el('span', 'bp-ai-field-ref-chip is-muted', t('fieldRefEmpty', 'None configured yet')));
+            } else {
+                for (var ci = 0; ci < summary.chips.length; ci++) {
+                    var cls = 'bp-ai-field-ref-chip' + (summary.chips[ci].status ? ' ' + summary.chips[ci].status : '');
+                    chipsWrap.appendChild(el('span', cls, summary.chips[ci].text));
+                }
+                if (summary.extraCount > 0) {
+                    chipsWrap.appendChild(el(
+                        'span',
+                        'bp-ai-field-ref-chip is-muted',
+                        t('fieldRefMore', '+{count} more').replace('{count}', String(summary.extraCount))
+                    ));
+                }
+            }
+            sumBox.appendChild(chipsWrap);
+            domRefs.fieldRefBody.appendChild(sumBox);
+        }
+
+        if (spec.notes.length > 0) {
+            for (var ni = 0; ni < spec.notes.length; ni++) {
+                if (!spec.notes[ni]) continue;
+                domRefs.fieldRefBody.appendChild(el(
+                    'p',
+                    'bp-ai-field-ref-note',
+                    t('fieldRefNoteLabel', 'Note') + ': ' + spec.notes[ni]
+                ));
+            }
         }
     }
 
@@ -2160,24 +1832,45 @@
         var values = {count:rows.length};
         var suffix = rows.length === 1 ? 'One' : 'Many';
         if (feature === 'schedules') {
-            values.dates = summaryRange(rows.map(function (row) { return row.date; }));
-            var caps = rows.map(function (row) { return row.capacity; }).filter(function (c) { return typeof c === 'number' && !isNaN(c); });
-            if (caps.length > 0) {
-                var low = Math.min.apply(null, caps);
-                var high = Math.max.apply(null, caps);
-                values.capacity = low === high ? low : low + '–' + high;
-            } else {
-                values.capacity = '-';
+            var tplRows = rows.filter(function (row) { return !!row.isWeeklyTemplate; });
+            var dateRows = rows.filter(function (row) { return !row.isWeeklyTemplate; });
+            var parts = [];
+            if (dateRows.length > 0) {
+                values.count = dateRows.length;
+                var dSuffix = dateRows.length === 1 ? 'One' : 'Many';
+                values.dates = summaryRange(dateRows.map(function (row) { return row.date; }));
+                var caps = dateRows.map(function (row) { return row.capacity; }).filter(function (c) { return typeof c === 'number' && !isNaN(c); });
+                if (caps.length > 0) {
+                    var low = Math.min.apply(null, caps);
+                    var high = Math.max.apply(null, caps);
+                    values.capacity = low === high ? low : low + '–' + high;
+                } else {
+                    values.capacity = '-';
+                }
+                var text = summaryText('slotDraft' + dSuffix, values);
+                if (uiState.calendarState && uiState.calendarState.calendar && uiState.calendarState.calendar.type === 'hotel') return text;
+                if (!Array.isArray(data.slots) && data.startTime && data.endTime && data.startTime !== data.endTime) {
+                    text += ' ' + summaryText('slotWindow', {start:data.startTime, end:data.endTime});
+                } else {
+                    var times = summaryRange(dateRows.map(function (row) { return row.time; }));
+                    text += ' ' + summaryText(times.includes('–') ? 'slotStarts' : 'slotStart', {times:times});
+                }
+                parts.push(text);
             }
-            var text = summaryText('slotDraft' + suffix, values);
-            if (uiState.calendarState && uiState.calendarState.calendar && uiState.calendarState.calendar.type === 'hotel') return text;
-            if (!Array.isArray(data.slots) && data.startTime && data.endTime && data.startTime !== data.endTime) {
-                text += ' ' + summaryText('slotWindow', {start:data.startTime, end:data.endTime});
-            } else {
-                var times = summaryRange(rows.map(function (row) { return row.time; }));
-                text += ' ' + summaryText(times.includes('–') ? 'slotStarts' : 'slotStart', {times:times});
+            if (tplRows.length > 0) {
+                var wSuffix = tplRows.length === 1 ? 'One' : 'Many';
+                var wdSet = [];
+                for (var wi = 0; wi < tplRows.length; wi++) {
+                    if (wdSet.indexOf(tplRows[wi].weekdayLabel) === -1) wdSet.push(tplRows[wi].weekdayLabel);
+                }
+                var tTimes = summaryRange(tplRows.map(function (row) { return row.time; }));
+                parts.push(summaryText('weeklyTemplateDraft' + wSuffix, {
+                    count: tplRows.length,
+                    weekdays: wdSet.join(', '),
+                    times: tTimes
+                }));
             }
-            return text;
+            return parts.join(' ');
         }
         if (feature === 'holidays') {
             values.dates = summaryList(rows.map(function (row) { return row[0]; }));
@@ -2236,7 +1929,7 @@
             return summaryText(uffKey + suffix, values);
         }
         if (feature === 'userSettings') {
-            var uKeys = Object.keys(data).filter(function (k) { return USER_SETTING_KEYS.includes(k); });
+            var uKeys = Object.keys(data).filter(function (k) { return catalog.userSettingKeys.includes(k); });
             return t('userSettings', 'Settings') + ': ' + summaryList(uKeys);
         }
         values.items = summaryList(data.notifications.map(function (n) { return n.mailId; }));
@@ -2422,7 +2115,13 @@
         composer.append(input, button);
         var instructionsHint = el('p', 'bp-ai-admin-instructions-hint', '');
         instructionsHint.id = 'bp_ai_admin_instructions_hint';
-        section.append(history, label, instructionsHint, composer, status);
+        var fieldRef = el('details', 'bp-ai-field-ref');
+        fieldRef.id = 'bp_ai_admin_field_ref';
+        fieldRef.open = false;
+        fieldRef.appendChild(el('summary', 'bp-ai-field-ref-summary', t('fieldRefToggle', 'Show configurable fields & values')));
+        var fieldRefBody = el('div', 'bp-ai-field-ref-body');
+        fieldRef.appendChild(fieldRefBody);
+        section.append(history, label, instructionsHint, fieldRef, composer, status);
         var manual = el('details', 'bp-ai-manual');
         manual.id = 'bp_ai_admin_manual';
         manual.appendChild(el('summary', null, t('manualMode')));
@@ -2430,6 +2129,8 @@
         domRefs.direct = section;
         domRefs.instructions = input;
         domRefs.instructionsHint = instructionsHint;
+        domRefs.fieldRef = fieldRef;
+        domRefs.fieldRefBody = fieldRefBody;
         domRefs.generate = button;
         domRefs.aiStatus = status;
         domRefs.manual = manual;
@@ -2443,6 +2144,10 @@
         showModalResult('', false);
         domRefs.jsonTextarea.value = '';
         domRefs.overwriteCheck.parentNode.classList.toggle('hidden_panel', key !== 'schedules');
+        if (domRefs.fieldRef != null) {
+            domRefs.fieldRef.open = false;
+        }
+        renderFieldReference(uiState.calendarState);
         domRefs.promptTextarea.value = buildPromptTemplate(uiState.calendarState);
         renderCalendarMeta(uiState.calendarState);
         if (!domRefs.modal.classList.contains('hidden_panel')) {
@@ -2639,13 +2344,6 @@
         return null;
     }
 
-    var FEATURE_ITEM_KEY_MAP = {
-        services: 'serviceKey',
-        guests: 'guestKey',
-        coupons: 'couponKey',
-        hotelOptions: 'optionKey',
-        taxes: 'taxKey'
-    };
 
     function normalizeFeaturePayload(featureKey, data) {
         if (featureKey === 'userNotifications' && data && !Array.isArray(data) && typeof data === 'object' && Array.isArray(data.notifications)) {
@@ -2690,12 +2388,12 @@
                 if (rawK === 'humanConfirmed' || rawK === 'calendarKey' || rawK === 'settings') {
                     return;
                 }
-                var canon = USER_SETTING_ALIAS_MAP[rawK] || rawK;
+                var canon = catalog.userSettingAliases[rawK] || rawK;
                 normSettings[canon] = srcSettings[rawK];
             });
             return normSettings;
         }
-        var idKey = FEATURE_ITEM_KEY_MAP[featureKey];
+        var idKey = features[featureKey] && features[featureKey].itemKey;
         if (!idKey || !data || Array.isArray(data) || typeof data !== 'object') {
             return data;
         }
@@ -4278,7 +3976,7 @@
             var providedKeys = [];
             Object.keys(data).forEach(function (k) {
                 if (k === 'humanConfirmed' || k === 'calendarKey') return;
-                if (!USER_SETTING_KEYS.includes(k)) {
+                if (!catalog.userSettingKeys.includes(k)) {
                     throw new Error('Unsupported user setting key: "' + k + '".');
                 }
                 if (typeof data[k] !== 'boolean') {
@@ -4317,8 +4015,6 @@
         uiState.lastPreview = { payload: data, rows: rows };
         domRefs.previewSection.classList.remove('hidden_panel');
     }
-
-    registerAdminWebMcp();
 
     // -------------------------------------------------------------------------
     // JSON Sanitizer & Client-side Slot Preview Expander
@@ -5099,7 +4795,7 @@
         for (var i = 0; i < items.length; i++) {
             var item = items[i];
             if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-            if (!Object.prototype.hasOwnProperty.call(item, 'overwriteExisting') || item.overwriteExisting === undefined || item.overwriteExisting === null) {
+            if (!Object.prototype.hasOwnProperty.call(item, 'overwriteExisting') || item.overwriteExisting === undefined || item.overwriteExisting === null || item.overwriteExisting === '') {
                 continue;
             }
             var val = toBool(item.overwriteExisting);
@@ -5109,6 +4805,251 @@
             resolved = val;
         }
         return resolved;
+    }
+
+    function getWeekdayShortLabel(wd) {
+        var keys = [
+            ['weekdaySun', 'Sun'],
+            ['weekdayMon', 'Mon'],
+            ['weekdayTue', 'Tue'],
+            ['weekdayWed', 'Wed'],
+            ['weekdayThu', 'Thu'],
+            ['weekdayFri', 'Fri'],
+            ['weekdaySat', 'Sat']
+        ];
+        var idx = parseInt(wd, 10);
+        if (idx >= 0 && idx <= 6) {
+            return t(keys[idx][0], keys[idx][1]);
+        }
+        return String(wd);
+    }
+
+    function expandWeeklyTemplatesClient(rawTemplates, calType, existingTplList) {
+        if (calType !== 'day') {
+            throw new Error('Weekly schedule templates are only supported on Day calendars.');
+        }
+        if (!Array.isArray(rawTemplates) || rawTemplates.length === 0) {
+            throw new Error('weeklyTemplates must be a non-empty array.');
+        }
+        var hasOwn = Object.prototype.hasOwnProperty;
+        var list = [];
+        var indexByKey = {};
+        var existingByWeekday = {};
+        var existingSeenByWeekday = {};
+        if (Array.isArray(existingTplList)) {
+            for (var exIdx = 0; exIdx < existingTplList.length; exIdx++) {
+                var exTpl = existingTplList[exIdx];
+                if (!exTpl || exTpl.weekday == null) continue;
+                var exWk = parseInt(exTpl.weekday, 10);
+                var exHr = exTpl.hour != null ? parseInt(exTpl.hour, 10) : parseInt(String(exTpl.time || '0:0').split(':')[0], 10);
+                var exMn = exTpl.min != null ? parseInt(exTpl.min, 10) : parseInt(String(exTpl.time || '0:0').split(':')[1], 10);
+                if (isNaN(exWk) || isNaN(exHr) || isNaN(exMn)) continue;
+                var exKey = exWk + '|' + exHr + '|' + exMn;
+                if (existingSeenByWeekday[exKey]) continue;
+                existingSeenByWeekday[exKey] = true;
+                if (!existingByWeekday[exWk]) existingByWeekday[exWk] = [];
+                existingByWeekday[exWk].push({
+                    hour: exHr,
+                    min: exMn,
+                    time: String(exHr).padStart(2, '0') + ':' + String(exMn).padStart(2, '0')
+                });
+            }
+        }
+
+        for (var i = 0; i < rawTemplates.length; i++) {
+            var tpl = rawTemplates[i];
+            if (tpl == null || typeof tpl !== 'object' || Array.isArray(tpl)) {
+                throw new Error('Each weeklyTemplates entry must be an object.');
+            }
+
+            var weekdays;
+            if (hasOwn.call(tpl, 'weekdays') && tpl.weekdays != null && tpl.weekdays !== '') {
+                weekdays = normalizeWeekdaysClient(tpl.weekdays);
+            } else if (hasOwn.call(tpl, 'weekday') && tpl.weekday != null && tpl.weekday !== '') {
+                weekdays = normalizeWeekdaysClient([tpl.weekday]);
+            } else {
+                throw new Error('Each weeklyTemplates entry must specify weekday (0-6) or weekdays ([0-6]).');
+            }
+
+            var hasTitle = hasOwn.call(tpl, 'title') && tpl.title != null;
+            var title = hasTitle ? String(tpl.title).trim() : '';
+            var hasCapacity = hasOwn.call(tpl, 'capacity') && tpl.capacity != null && tpl.capacity !== '';
+            var capacity = hasCapacity ? parseStrictNonNegIntClient(tpl.capacity, 'capacity') : 1;
+            var rawDead = pickProp(tpl, ['deadlineTime', 'bookingDeadlineMinutes']);
+            var hasDeadlineTime = rawDead !== undefined && rawDead != null && rawDead !== '';
+            var deadlineTime = hasDeadlineTime ? parseStrictNonNegIntClient(rawDead, 'deadlineTime') : 0;
+            var rawStop = pickProp(tpl, ['paused', 'stop']);
+            var hasStop = rawStop !== undefined && rawStop != null && rawStop !== '';
+            var stop = hasStop ? toBool(rawStop) : false;
+            var hasDelete = hasOwn.call(tpl, 'delete') && tpl.delete != null && tpl.delete !== '';
+            var isDelete = hasDelete ? toBool(tpl.delete) : false;
+
+            var timePairs = [];
+            var seenTime = {};
+            var addTimePair = function (hr, mn) {
+                var tStr = String(hr).padStart(2, '0') + ':' + String(mn).padStart(2, '0');
+                if (!seenTime[tStr]) {
+                    seenTime[tStr] = true;
+                    timePairs.push({ hour: hr, min: mn, time: tStr });
+                }
+            };
+            var targetSlots = [];
+
+            if (hasOwn.call(tpl, 'times') && tpl.times != null) {
+                if (!Array.isArray(tpl.times) || tpl.times.length === 0) {
+                    throw new Error('weeklyTemplates[].times must be a non-empty array of HH:MM strings.');
+                }
+                for (var ti = 0; ti < tpl.times.length; ti++) {
+                    var tMins = parseTimeMinutesClient(tpl.times[ti]);
+                    if (tMins == null) {
+                        throw new Error('Invalid time in weeklyTemplates[].times: ' + String(tpl.times[ti]));
+                    }
+                    addTimePair(Math.floor(tMins / 60), tMins % 60);
+                }
+            } else if (hasOwn.call(tpl, 'time') && tpl.time != null && tpl.time !== '') {
+                var oneMins = parseTimeMinutesClient(tpl.time);
+                if (oneMins == null) {
+                    throw new Error('Invalid time in weeklyTemplates[].time: ' + String(tpl.time));
+                }
+                addTimePair(Math.floor(oneMins / 60), oneMins % 60);
+            } else if (typeof tpl.startTime === 'string' && tpl.startTime.trim() !== '') {
+                var stMin = parseTimeMinutesClient(tpl.startTime);
+                var endStr = (typeof tpl.endTime === 'string' && tpl.endTime.trim() !== '') ? tpl.endTime.trim() : tpl.startTime.trim();
+                var enMin = parseTimeMinutesClient(endStr);
+                if (stMin == null || enMin == null) {
+                    throw new Error('Invalid startTime/endTime in weeklyTemplates[].');
+                }
+                if (enMin < stMin) {
+                    throw new Error('weeklyTemplates[].endTime must be on or after startTime.');
+                }
+                var rawInt = pickProp(tpl, ['intervalMinutes', 'slotIntervalMinutes']);
+                var interval = (rawInt !== undefined && rawInt != null && rawInt !== '')
+                    ? parseStrictNonNegIntClient(rawInt, 'intervalMinutes')
+                    : 60;
+                if (interval < 1 || interval > 1440) {
+                    throw new Error('intervalMinutes must be between 1 and 1440.');
+                }
+                var breaks = [];
+                if (Array.isArray(tpl.breakTimes)) {
+                    for (var bi = 0; bi < tpl.breakTimes.length; bi++) {
+                        var br = tpl.breakTimes[bi];
+                        if (!br || typeof br !== 'object') continue;
+                        var bs = parseTimeMinutesClient(br.start != null ? br.start : br.startTime);
+                        var be = parseTimeMinutesClient(br.end != null ? br.end : br.endTime);
+                        if (bs == null || be == null || be <= bs) {
+                            throw new Error('Invalid breakTimes entry in weeklyTemplates[].');
+                        }
+                        breaks.push({ start: bs, end: be });
+                    }
+                }
+                var candidates = [];
+                if (stMin === enMin) {
+                    candidates.push(stMin);
+                } else {
+                    for (var cMin = stMin; (cMin + interval) <= enMin; cMin += interval) {
+                        candidates.push(cMin);
+                    }
+                    if (candidates.length === 0) candidates.push(stMin);
+                }
+                for (var ci = 0; ci < candidates.length; ci++) {
+                    var cand = candidates[ci];
+                    var slotEnd = cand + interval;
+                    var inBreak = false;
+                    for (var bChk = 0; bChk < breaks.length; bChk++) {
+                        if (cand < breaks[bChk].end && slotEnd > breaks[bChk].start) {
+                            inBreak = true;
+                            break;
+                        }
+                    }
+                    if (!inBreak) {
+                        addTimePair(Math.floor(cand / 60), cand % 60);
+                    }
+                }
+            } else if (hasOwn.call(tpl, 'hour') && tpl.hour != null && tpl.hour !== '') {
+                var hr = parseStrictNonNegIntClient(tpl.hour, 'hour');
+                var rawMn = hasOwn.call(tpl, 'min') ? tpl.min : (hasOwn.call(tpl, 'minute') ? tpl.minute : 0);
+                var mn = (rawMn != null && rawMn !== '') ? parseStrictNonNegIntClient(rawMn, 'min') : 0;
+                if (hr > 23 || mn > 59) {
+                    throw new Error('hour (0-23) and min (0-59) must be valid integers.');
+                }
+                addTimePair(hr, mn);
+            } else {
+                var hasModProp = hasTitle || hasCapacity || hasDeadlineTime || hasStop || hasDelete;
+                if (!hasModProp) {
+                    throw new Error('Each weeklyTemplates entry must specify time, times, or startTime.');
+                }
+                for (var exWi = 0; exWi < weekdays.length; exWi++) {
+                    var exWkTarget = weekdays[exWi];
+                    var exListForWk = existingByWeekday[exWkTarget];
+                    if (Array.isArray(exListForWk) && exListForWk.length > 0) {
+                        for (var exPi = 0; exPi < exListForWk.length; exPi++) {
+                            targetSlots.push({
+                                weekday: exWkTarget,
+                                hour: exListForWk[exPi].hour,
+                                min: exListForWk[exPi].min,
+                                time: exListForWk[exPi].time
+                            });
+                        }
+                    }
+                }
+                if (targetSlots.length === 0) {
+                    throw new Error('No existing weekly templates matched the specified weekday(s).');
+                }
+            }
+
+            if (targetSlots.length === 0) {
+                if (timePairs.length === 0) {
+                    throw new Error('No weekly template times matched the specified range and breakTimes.');
+                }
+                for (var wi = 0; wi < weekdays.length; wi++) {
+                    var wk = weekdays[wi];
+                    for (var pi = 0; pi < timePairs.length; pi++) {
+                        targetSlots.push({
+                            weekday: wk,
+                            hour: timePairs[pi].hour,
+                            min: timePairs[pi].min,
+                            time: timePairs[pi].time
+                        });
+                    }
+                }
+            }
+
+            for (var tsIdx = 0; tsIdx < targetSlots.length; tsIdx++) {
+                var ts = targetSlots[tsIdx];
+                var key = ts.weekday + '|' + ts.hour + '|' + ts.min;
+                if (Object.prototype.hasOwnProperty.call(indexByKey, key)) {
+                    var existIdx = indexByKey[key];
+                    var cur = list[existIdx];
+                    if (hasDelete) { cur.delete = isDelete; cur.hasDelete = true; }
+                    if (hasTitle) { cur.title = title; cur.hasTitle = true; }
+                    if (hasCapacity) { cur.capacity = capacity; cur.hasCapacity = true; }
+                    if (hasDeadlineTime) { cur.deadlineTime = deadlineTime; cur.hasDeadlineTime = true; }
+                    if (hasStop) { cur.stop = stop; cur.hasStop = true; }
+                } else {
+                    indexByKey[key] = list.length;
+                    list.push({
+                        weekday: ts.weekday,
+                        hour: ts.hour,
+                        min: ts.min,
+                        time: ts.time,
+                        title: title,
+                        hasTitle: hasTitle,
+                        capacity: capacity,
+                        hasCapacity: hasCapacity,
+                        deadlineTime: deadlineTime,
+                        hasDeadlineTime: hasDeadlineTime,
+                        stop: stop,
+                        hasStop: hasStop,
+                        delete: isDelete,
+                        hasDelete: hasDelete
+                    });
+                    if (list.length > 500) {
+                        throw new Error('Total weekly template slots cannot exceed 500.');
+                    }
+                }
+            }
+        }
+        return list;
     }
 
     function buildPreviewRows(parsedData, calState, overwriteExisting) {
@@ -5127,6 +5068,15 @@
             var exTime = (typeof ex.time === 'string' && ex.time.trim() !== '') ? ex.time.trim() : '00:00';
             existingMap[ex.date + ' ' + exTime] = ex;
         }
+        var existingTplMap = {};
+        var existingTplList = (calState != null && Array.isArray(calState.weeklyTemplates)) ? calState.weeklyTemplates : [];
+        for (var tIdx = 0; tIdx < existingTplList.length; tIdx++) {
+            var exTpl = existingTplList[tIdx];
+            if (!exTpl || exTpl.weekday == null) continue;
+            var tHr = exTpl.hour != null ? parseInt(exTpl.hour, 10) : parseInt(String(exTpl.time || '0:0').split(':')[0], 10);
+            var tMn = exTpl.min != null ? parseInt(exTpl.min, 10) : parseInt(String(exTpl.time || '0:0').split(':')[1], 10);
+            existingTplMap[parseInt(exTpl.weekday, 10) + '|' + tHr + '|' + tMn] = exTpl;
+        }
         var holidayMap = {};
         if (calState != null && Array.isArray(calState.regularHolidays)) {
             for (var hIdx = 0; hIdx < calState.regularHolidays.length; hIdx++) {
@@ -5134,49 +5084,101 @@
             }
         }
 
+        if (typeof overwriteExisting !== 'boolean') {
+            var resolvedOverwrite = resolveExplicitOverwriteExisting(parsedData);
+            overwriteExisting = (resolvedOverwrite !== null) ? resolvedOverwrite : true;
+        }
         var conflictPolicy = resolveScheduleConflictPolicy(parsedData);
         var isRuleArray = false;
         var payload = null;
         var slotStore = { list: [], indexByKey: {} };
+        var hasOwn = Object.prototype.hasOwnProperty;
+        var hasWeeklyTemplatesInput = false;
+        var hasDateScheduleInput = false;
+        var expandedTemplates = [];
+        var rawWeeklyTemplates = [];
 
         if (Array.isArray(parsedData)) {
             if (parsedData.length === 0) {
                 throw new Error('slots array cannot be empty.');
             }
+            var hasRuleEntry = false;
+            var hasWeeklyEntry = false;
+            var dateRuleEntries = [];
+            var rawSlotEntries = [];
             for (var chkIdx = 0; chkIdx < parsedData.length; chkIdx++) {
                 var entry = parsedData[chkIdx];
-                if (
-                    entry != null
-                    && typeof entry === 'object'
-                    && !Array.isArray(entry)
-                    && (
-                        Object.prototype.hasOwnProperty.call(entry, 'startDate')
-                        || Object.prototype.hasOwnProperty.call(entry, 'slots')
-                    )
-                ) {
-                    isRuleArray = true;
-                    break;
+                if (entry == null || typeof entry !== 'object' || Array.isArray(entry)) {
+                    throw new Error('Each schedule rule entry must be an object.');
+                }
+                var entryHasWeekly = hasOwn.call(entry, 'weeklyTemplates') && entry.weeklyTemplates != null;
+                var entryHasDateRule = (
+                    (hasOwn.call(entry, 'slots') && entry.slots != null)
+                    || (hasOwn.call(entry, 'startDate') && entry.startDate != null && String(entry.startDate).trim() !== '')
+                    || (hasOwn.call(entry, 'endDate') && entry.endDate != null && String(entry.endDate).trim() !== '')
+                );
+                if (entryHasWeekly) {
+                    hasWeeklyEntry = true;
+                    if (!Array.isArray(entry.weeklyTemplates) || entry.weeklyTemplates.length === 0) {
+                        throw new Error('weeklyTemplates must be a non-empty array.');
+                    }
+                    for (var wtArrIdx = 0; wtArrIdx < entry.weeklyTemplates.length; wtArrIdx++) {
+                        rawWeeklyTemplates.push(entry.weeklyTemplates[wtArrIdx]);
+                    }
+                }
+                if (entryHasDateRule) {
+                    hasRuleEntry = true;
+                    dateRuleEntries.push(entry);
+                } else if (!entryHasWeekly) {
+                    rawSlotEntries.push(entry);
                 }
             }
-            if (isRuleArray) {
-                for (var ruleIdx = 0; ruleIdx < parsedData.length; ruleIdx++) {
-                    var ruleItem = parsedData[ruleIdx];
-                    if (ruleItem == null || typeof ruleItem !== 'object' || Array.isArray(ruleItem)) {
-                        throw new Error('Each schedule rule entry must be an object.');
+            if (hasWeeklyEntry) {
+                hasWeeklyTemplatesInput = true;
+                expandedTemplates = expandWeeklyTemplatesClient(rawWeeklyTemplates, calType, existingTplList);
+            }
+            if (hasRuleEntry || rawSlotEntries.length > 0 || !hasWeeklyEntry) {
+                hasDateScheduleInput = true;
+                isRuleArray = hasRuleEntry || hasWeeklyEntry;
+                if (hasRuleEntry) {
+                    for (var ruleIdx = 0; ruleIdx < dateRuleEntries.length; ruleIdx++) {
+                        expandScheduleRuleToRawSlots(dateRuleEntries[ruleIdx], calType, holidayMap, existingList, slotStore);
                     }
-                    expandScheduleRuleToRawSlots(ruleItem, calType, holidayMap, existingList, slotStore);
+                    if (rawSlotEntries.length > 0) {
+                        expandScheduleRuleToRawSlots({ slots: rawSlotEntries }, calType, holidayMap, existingList, slotStore);
+                    }
+                } else if (hasWeeklyEntry) {
+                    expandScheduleRuleToRawSlots({ slots: rawSlotEntries }, calType, holidayMap, existingList, slotStore);
+                } else {
+                    payload = { slots: rawSlotEntries };
+                    expandScheduleRuleToRawSlots(payload, calType, holidayMap, existingList, slotStore);
                 }
             } else {
-                payload = { slots: parsedData };
-                expandScheduleRuleToRawSlots(payload, calType, holidayMap, existingList, slotStore);
+                isRuleArray = true;
             }
         } else {
-            payload = Object.assign({}, parsedData);
-            expandScheduleRuleToRawSlots(payload, calType, holidayMap, existingList, slotStore);
+            hasWeeklyTemplatesInput = hasOwn.call(parsedData, 'weeklyTemplates') && parsedData.weeklyTemplates != null;
+            hasDateScheduleInput = (
+                Array.isArray(parsedData.slots)
+                || (typeof parsedData.startDate === 'string' && parsedData.startDate.trim() !== '')
+                || (typeof parsedData.endDate === 'string' && parsedData.endDate.trim() !== '')
+            );
+            if (hasWeeklyTemplatesInput) {
+                expandedTemplates = expandWeeklyTemplatesClient(parsedData.weeklyTemplates, calType, existingTplList);
+                if (Array.isArray(parsedData.weeklyTemplates)) {
+                    rawWeeklyTemplates = parsedData.weeklyTemplates.slice();
+                }
+            }
+            if (hasDateScheduleInput || !hasWeeklyTemplatesInput) {
+                payload = Object.assign({}, parsedData);
+                expandScheduleRuleToRawSlots(payload, calType, holidayMap, existingList, slotStore);
+            } else {
+                payload = Object.assign({}, parsedData);
+            }
         }
 
         var rawSlots = slotStore.list;
-        if (rawSlots.length === 0) {
+        if (rawSlots.length === 0 && expandedTemplates.length === 0) {
             throw new Error('No slots matched the specified schedule rules.');
         }
 
@@ -5184,6 +5186,53 @@
         var rows = [];
         var counts = { total: 0, create: 0, update: 0, delete: 0, protectedBooked: 0, skip: 0 };
         var distinctDates = {};
+
+        for (var wtIdx = 0; wtIdx < expandedTemplates.length; wtIdx++) {
+            var tplItem = expandedTemplates[wtIdx];
+            var tplMapKey = tplItem.weekday + '|' + tplItem.hour + '|' + tplItem.min;
+            var existingTpl = Object.prototype.hasOwnProperty.call(existingTplMap, tplMapKey) ? existingTplMap[tplMapKey] : null;
+            var tplActionStatus = 'create';
+            if (existingTpl != null) {
+                if (tplItem.delete === true) {
+                    tplActionStatus = 'delete';
+                    counts.delete++;
+                } else if (overwriteExisting) {
+                    tplActionStatus = 'update';
+                    counts.update++;
+                } else {
+                    tplActionStatus = 'skip';
+                    counts.skip++;
+                }
+            } else {
+                if (tplItem.delete === true) {
+                    tplActionStatus = 'skip';
+                    counts.skip++;
+                } else {
+                    counts.create++;
+                }
+            }
+            counts.total++;
+            var tplWdLabel = getWeekdayShortLabel(tplItem.weekday);
+            var tplDispTitle = tplItem.hasTitle ? tplItem.title : (existingTpl ? (existingTpl.title || '') : '');
+            var tplDispCap = tplItem.hasCapacity ? tplItem.capacity : (existingTpl && existingTpl.capacity != null ? existingTpl.capacity : 1);
+            var tplDispDeadline = tplItem.hasDeadlineTime ? tplItem.deadlineTime : (existingTpl && existingTpl.deadlineTime != null ? existingTpl.deadlineTime : 0);
+            var tplDispStop = tplItem.hasStop ? tplItem.stop : (existingTpl ? Boolean(existingTpl.paused || existingTpl.stop === true || existingTpl.stop === 'true') : false);
+            rows.push({
+                isWeeklyTemplate: true,
+                weekday: tplItem.weekday,
+                weekdayLabel: tplWdLabel,
+                date: tplWdLabel,
+                time: tplItem.time,
+                title: tplDispTitle,
+                capacity: tplDispCap,
+                cost: null,
+                deadlineTime: tplDispDeadline,
+                stop: tplDispStop,
+                publishingDateDisplay: '-',
+                actionStatus: tplActionStatus,
+                bookedCount: 0
+            });
+        }
 
         for (var rIdx = 0; rIdx < rawSlots.length; rIdx++) {
             var slot = rawSlots[rIdx];
@@ -5251,6 +5300,7 @@
                 ? slot.publishingDateLabel
                 : (existingPub ? existingPub : '-');
             rows.push({
+                isWeeklyTemplate: false,
                 date: slot.date,
                 time: slot.time,
                 title: displayTitle,
@@ -5271,10 +5321,15 @@
 
         if (isRuleArray) {
             payload = {
-                slots: normalizedSlots,
                 overwriteExisting: overwriteExisting,
                 conflictPolicy: conflictPolicy
             };
+            if (normalizedSlots.length > 0) {
+                payload.slots = normalizedSlots;
+            }
+            if (hasWeeklyTemplatesInput) {
+                payload.weeklyTemplates = rawWeeklyTemplates;
+            }
         } else {
             if (!isHotel) {
                 payload = stripScheduleCostForDay(payload);
@@ -5288,6 +5343,8 @@
             counts: counts,
             calType: calType,
             distinctDateCount: distinctDateCount,
+            hasDateSlots: rawSlots.length > 0,
+            hasWeeklyTemplates: expandedTemplates.length > 0,
             conflictPolicy: conflictPolicy
         };
     }
@@ -5326,6 +5383,7 @@
         errorBox: null,
         previewSection: null,
         previewSummary: null,
+        weeklyNote: null,
         previewTbody: null,
         confirmCheck: null,
         applyBtn: null,
@@ -5498,6 +5556,11 @@
             showDisabledPopover(targetBtn);
             return;
         }
+        if (!await loadAdminSchemas()) {
+            windowObj.alert(t('schemaLoadError', 'Unable to load AI schemas. Reload the dashboard and try again.'));
+            return;
+        }
+        registerAdminWebMcp();
         if (domRefs.onboardingTip != null && !domRefs.onboardingTip.classList.contains('hidden_panel')) {
             hideOnboardingTooltip(true);
         } else if (!onboardingDismissed) {
@@ -5519,12 +5582,12 @@
         var arrow = el('div', 'bp-ai-admin-tooltip-arrow', null);
         tip.appendChild(arrow);
 
-        var title = el('div', 'bp-ai-admin-tooltip-title', isUsersPage() ? t('usersOnboardingTitle', 'AI Users Assistant') : t('onboardingTitle', 'AI Schedule Assistant'));
+        var title = el('div', 'bp-ai-admin-tooltip-title', isUsersPage() ? t('usersOnboardingTitle', 'AI Users Assistant') : t('onboardingTitle', 'AI Calendar Assistant'));
         title.id = 'bp_ai_admin_onboarding_title';
         tip.appendChild(title);
 
         tip.appendChild(el('p', 'bp-ai-admin-tooltip-body', isUsersPage()
-            ? t('usersOnboardingBody', 'Set up user registration form fields, user notification emails, and user account settings using Cloud AI or browser AI.')
+            ? t('usersOnboardingBody', 'Set up user registration form fields and user notification emails using Cloud AI (Gemini, OpenAI, Claude) or browser AI.')
             : t('onboardingBody', 'Set up schedules, holidays, form fields, services, guests, coupons, options, taxes and notifications using browser AI or WebMCP.')));
 
         var actions = el('div', 'bp-ai-admin-tooltip-actions', null);
@@ -5559,7 +5622,7 @@
         title.id = 'bp_ai_admin_disabled_title';
         pop.appendChild(title);
 
-        pop.appendChild(el('p', 'bp-ai-admin-tooltip-body', t('disabledMessage', 'Enable Dashboard AI Assistant in General Settings > AI Agent to use AI-assisted bulk schedule creation.')));
+        pop.appendChild(el('p', 'bp-ai-admin-tooltip-body', t('disabledMessage', 'Enable Dashboard AI Assistant in General Settings > AI Agent to use AI-assisted configuration.')));
 
         var actions = el('div', 'bp-ai-admin-tooltip-actions', null);
         var link = el('a', 'button button-primary', t('openSettingsLink', 'Open General Settings > AI Agent'));
@@ -5655,6 +5718,13 @@
     }
 
     function syncOverwriteRowPlacement(directAvailable) {
+        if (domRefs.fieldRef != null) {
+            if (directAvailable && domRefs.instructionsHint != null) {
+                domRefs.instructionsHint.after(domRefs.fieldRef);
+            } else if (domRefs.manual != null) {
+                domRefs.manual.before(domRefs.fieldRef);
+            }
+        }
         if (domRefs.overwriteCheck == null || domRefs.overwriteCheck.parentNode == null) {
             return;
         }
@@ -5711,55 +5781,8 @@
         return '';
     }
 
-    function buildPromptTemplate(state) {
-        if (state == null) {
-            return '';
-        }
-        var responseLocale = resolveResponseLocale();
-        var languageInstruction = responseLocale
-            ? 'Response Language: Write all explanations, confirmations, summaries, and follow-up questions in the user\'s language (environment locale: ' + responseLocale + '; match the language used in "Your Request" if provided). Keep all JSON property names, fixed enum values, and IDs strictly in English as defined in the schema.'
-            : 'Response Language: Write all explanations, confirmations, summaries, and follow-up questions in the same language as "Your Request". Keep all JSON property names, fixed enum values, and IDs strictly in English as defined in the schema.';
-
-        if (isUserFeatureKey(feature)) {
-            var uToday = getCalendarTodayInfo(state);
-            var uPaid = isPaidPlan(state);
-            var uGuide = buildUserFeatureGuide(feature, state);
-            var uSample = getFeatureSampleForState(feature, state);
-            var uLines = [
-                'You are a configuration assistant for WordPress plugin Booking Package.',
-                'Target Area: ' + t('userTargetLabel', 'Users Management') + ' (plan: ' + (uPaid ? 'Paid' : 'Free') + ', timezone: ' + (state.timezone || 'UTC') + ')',
-                'Current Date: ' + uToday.today + ' (' + uToday.weekday + ', timezone: ' + (state.timezone || 'UTC') + ')',
-                'Target Tab: ' + t(feature, feature),
-                '',
-                'What you can configure on this tab:',
-                t(feature + 'Prompt'),
-                '- ' + uGuide.rule
-            ];
-            if (uGuide.warning) {
-                uLines.push('Plan / feature constraint: ' + uGuide.warning);
-            }
-            uLines.push(
-                '',
-                t('existingItems', 'Existing items') + ' (reference only — DO NOT return this JSON unchanged):',
-                JSON.stringify(uGuide.context),
-                '',
-                'Output JSON schema example (format reference ONLY — DO NOT echo these example values; generate JSON strictly from "Your Request" below):',
-                JSON.stringify(uSample, null, 2),
-                '',
-                '---',
-                'Your Request (replace the bracketed line below with your actual instructions before sending):',
-                '[Describe what you want to create, update, or change on the ' + t(feature, feature) + ' tab]',
-                '---',
-                'Instructions for AI: Return ONLY valid JSON (optionally wrapped in ```json ... ```) fulfilling "Your Request" above. Do NOT copy the example JSON verbatim. If "Your Request" still contains the placeholder text, ask the user what they want to configure.',
-                languageInstruction
-            );
-            return uLines.join('\n');
-        }
-        if (state.calendar == null) {
-            return '';
-        }
+    function copyContext(state) {
         var cal = state.calendar;
-        var todayInfo = getCalendarTodayInfo(cal);
         var paid = isPaidPlan(state);
         var isHotel = (cal.type === 'hotel');
 
@@ -5936,254 +5959,48 @@
                 taxes: taxesContext,
                 notifications: notificationsContext
             };
-            var context = contextMap[feature] || [];
-            var warning = '';
-            if (!paid) {
-                if (feature === 'hotelOptions') warning = t('hotelOptionsPaidWarn');
-                else if (feature === 'taxes') warning = t('taxesPaidWarn');
-            }
-            var tabCapabilities = [];
-            if (feature === 'holidays') {
-                tabCapabilities = [
-                    '- Calendar compatibility: Supported on both Day and Hotel calendars (read-only if the calendar shares schedules from another calendar).',
-                    '- Supported actions: add or remove regular holidays via action ("add" [default] or "remove").',
-                    '- Target dates (choose one): dates[] (non-empty array of "YYYY-MM-DD" strings) OR startDate + endDate ("YYYY-MM-DD", startDate <= endDate, max 366 days) + weekdays (non-empty array of integers 0=Sun..6=Sat).'
-                ];
-            } else if (feature === 'formFields') {
-                tabCapabilities = [
-                    '- Calendar compatibility: Supported on both Day and Hotel calendars.',
-                    '- Supported actions: mode: "append" (default — keep existing fields and add new ones) OR mode: "replace_custom" (replace custom fields while keeping protected/system fields such as name, email, terms, address, SMS, firstname, lastname). Never use "replace".',
-                    '- fields[] item fields: id (required unique non-system identifier matching ^[A-Za-z][A-Za-z0-9_-]*$, not "constructor" or "prototype"), name (required non-empty string), url (string, default ""), placeholder (string, default ""), description (string, default ""), type ("TEXT", "SELECT", "CHECK", "RADIO", or "TEXTAREA"), required (true, false, or "frontend_only", default false), active (boolean, default true), isName (boolean, default false), isEmail (boolean, default false), isSms (boolean, default false), isLocation (boolean, default false), isTerms (boolean, default false), saveUserInput (boolean, default true), target ("all", "customers", or "users", default "all"), options[] (array of non-empty strings — required and non-empty for SELECT/CHECK/RADIO; optional for TEXT/TEXTAREA)' + (groupFieldOn ? ', groupId (optional string).' : '.')
-                ];
-            } else if (feature === 'services') {
-                tabCapabilities = [
-                    isHotel
-                        ? '- Calendar compatibility: NOT supported on Hotel calendars (Services are supported on Day calendars ONLY; requests on Hotel calendars are rejected).'
-                        : '- Calendar compatibility: Supported on Day calendars only.',
-                    '- Supported actions: create new services (overwriteExisting: false — omit serviceKey) or update existing services (overwriteExisting: true with integer serviceKey inside each item of services[]).',
-                    paid
-                        ? '- services[] item fields: serviceKey (required on update), name (non-empty string, required on create), description (string, default ""), active (boolean, default true), target ("all" [default], "customers", or "users"), basePrice (integer >= 0, default 0), price2..price6 (optional integers >= 0, default 0 on create), durationMinutes (integer >= 1, required on create), expirationDateEnabled (boolean, default false), expirationDateFrom ("YYYY-MM-DD"), expirationDateTo ("YYYY-MM-DD"), availableHoursByDay (weekday hour map {"sun":[0..23],...,"holiday":[...]} — on update, only specified weekdays are overwritten while untouched weekdays are preserved; pass {} to clear), allowMultipleOptions (boolean, default false).'
-                        : '- services[] item fields: serviceKey (required on update), name (non-empty string, required on create), description (string, default ""), active (boolean, default true), target ("all" [default], "customers", or "users"), basePrice (integer >= 0, default 0), durationMinutes (integer >= 1, required on create).'
-                ];
-                if (paid && stopServiceOn) {
-                    tabCapabilities.push('- Service availability fields: availabilityRule ("always_available" [default], "stop_when_booked", "stop_when_unbooked", or "booking_limit"), allowSameStartTimeException (boolean, default false), bookingLimitScope ("per_day", "per_time_slot" [default], or "per_start_time"), bookingLimitCount (integer >= 0).');
-                }
-                if (paid) {
-                    tabCapabilities.push('- options[]: [{ key (optional existing positive integer), name (required), active (boolean), description (string), additionalMinutes (integer >= 0), basePrice (integer >= 0), price2..price6 (optional integers >= 0) }] under each parent service (updating options replaces the options array; keep existing options from context when appending, or pass [] to clear).');
-                }
-            } else if (feature === 'guests') {
-                tabCapabilities = [
-                    '- Calendar compatibility: Supported on both Day and Hotel calendars with type-specific fields.',
-                    '- Supported actions: create new guests (overwriteExisting: false — return ONLY new guest item(s) without guestKey; do NOT include existing items) or update existing guests (overwriteExisting: true with integer guestKey inside each item of guests[]).',
-                    '- Common guests[] item fields: guestKey (required on update), name (non-empty string, required on create), description (string, default ""), active (boolean, default true), required (boolean, default false).'
-                ];
-                if (isHotel) {
-                    tabCapabilities.push('- Hotel calendar field: guestType ("adult" [default] or "child") is supported to classify adult vs. child guest selectors.');
-                } else {
-                    tabCapabilities.push('- Day calendar fields & restrictions: countTowardCapacity (boolean, default true — whether selected guests count toward capacity) is supported. guestType ("adult"/"child") is NOT supported on Day calendars — omit guestType and use countTowardCapacity instead.');
-                    if (paid) {
-                        tabCapabilities.push('- Day calendar pricing fields: priceLevel ("base" [default], "price2".."price6"), multiplyServicePrice (boolean, default false), multiplyExtraCharge (boolean, default false).');
-                    }
-                }
-                if (isHotel && guestDowEnabled) {
-                    tabCapabilities.push(
-                        paid
-                            ? '- options[] (required non-empty array on create; replaces entire options array on update — keep existing options from context when appending): [{ count (unique integer >= 0), label (non-empty string), dailyRates: { mon, tue, wed, thu, fri, sat, sun, dayBeforeHoliday, holiday } (integers >= 0) }].'
-                            : '- options[] (required non-empty array on create; replaces entire options array on update — keep existing options from context when appending): [{ count (unique integer >= 0), label (non-empty string), dailyRates: { mon, tue, wed, thu, fri, sat, sun } (integers >= 0) }].'
-                    );
-                } else if (paid || isHotel) {
-                    tabCapabilities.push('- options[] (required non-empty array on create; replaces entire options array on update — keep existing options from context when appending): [{ count (unique integer >= 0), label (non-empty string), extraCharge (integer >= 0) }].');
-                } else {
-                    tabCapabilities.push('- options[] (required non-empty array on create; replaces entire options array on update — keep existing options from context when appending): [{ count (unique integer >= 0), label (non-empty string), extraCharge: 0 }]. Option extraCharge must be 0.');
-                }
-            } else if (feature === 'coupons') {
-                tabCapabilities = [
-                    isHotel
-                        ? '- Calendar compatibility: NOT supported on Hotel calendars (Coupons are supported on Day calendars ONLY; requests on Hotel calendars are rejected).'
-                        : '- Calendar compatibility: Supported on Day calendars.',
-                    '- Supported actions: create new coupons (overwriteExisting: false — omit couponKey) or update existing coupons (overwriteExisting: true with integer couponKey inside each item of coupons[]).',
-                    paid
-                        ? '- coupons[] item fields: couponKey (required on update), code (unique string matching ^[A-Za-z0-9_-]{1,64}$; auto-generated if omitted on create), name (non-empty string, required on create), description (string, default ""), active (boolean, default true), target ("customers" [default] or "users"), usageLimit ("unlimited" [default] or "once_per_user"), discountType ("fixed" [default] or "percentage"), discountValue (number >= 0; <= 100 when discountType is "percentage"), expirationDateEnabled (boolean, default false), expirationDateFrom ("YYYY-MM-DD"), expirationDateTo ("YYYY-MM-DD", from <= to, required when expirationDateEnabled is true).'
-                        : '- coupons[] item fields: couponKey (required on update), code (unique string matching ^[A-Za-z0-9_-]{1,64}$; auto-generated if omitted on create), name (non-empty string, required on create), description (string, default ""), active (boolean, default true), target ("customers" [default] or "users"), usageLimit ("unlimited" [default] or "once_per_user"), discountType ("fixed" [default] or "percentage"), discountValue (number >= 0; <= 100 when discountType is "percentage").'
-                ];
-            } else if (feature === 'hotelOptions') {
-                tabCapabilities = [
-                    isHotel
-                        ? '- Calendar compatibility: Supported on Hotel calendars.'
-                        : '- Calendar compatibility: Supported on Hotel calendars only (Day calendars are rejected).',
-                    '- Supported actions: create new hotel options (overwriteExisting: false — omit optionKey) or update existing ones (overwriteExisting: true with integer optionKey inside each item of hotelOptions[]).',
-                    '- hotelOptions[] item fields: optionKey (required on update), name (non-empty string, required on create), description (string, default ""), active (boolean, default true), required (boolean, default false), pricingBasis ("per_day" [default] or "per_booking"), calculationBasis ("per_guest" [default] or "per_room"), options[] (required non-empty array on create; replaces entire array on update — keep existing choices when appending): [{ label (non-empty string), adultPrice (integer >= 0), childPrice (integer >= 0), roomPrice (integer >= 0) }].'
-                ];
-            } else if (feature === 'taxes') {
-                tabCapabilities = [
-                    '- Calendar compatibility: Supported on both Day and Hotel calendars.',
-                    '- Supported actions: create new extra charges or taxes (overwriteExisting: false — omit taxKey) or update existing ones (overwriteExisting: true with integer taxKey inside each item of taxes[]).',
-                    paid && taxExpEnabled
-                        ? '- Common taxes[] item fields: taxKey (required on update), name (non-empty string, required on create), active (boolean, default true), type ("tax" [default] or "surcharge"), taxMode ("exclusive" [default for "tax"] or "inclusive"; note: type="surcharge" forces taxMode="inclusive"), calculationMethod ("fixed" [default] or "percentage"), value (number >= 0; <= 100 when calculationMethod is "percentage"), expirationDateEnabled (boolean, default false), expirationDateFrom ("YYYY-MM-DD"), expirationDateTo ("YYYY-MM-DD", from <= to).'
-                        : '- Common taxes[] item fields: taxKey (required on update), name (non-empty string, required on create), active (boolean, default true), type ("tax" [default] or "surcharge"), taxMode ("exclusive" [default for "tax"] or "inclusive"; note: type="surcharge" forces taxMode="inclusive"), calculationMethod ("fixed" [default] or "percentage"), value (number >= 0; <= 100 when calculationMethod is "percentage").',
-                    isHotel
-                        ? '- Hotel calendar fields: calculationBasis ("per_room" [default] or "per_guest") and pricingBasis ("per_day", "per_booking" [default], or "per_booking_per_guest") ARE supported on Hotel calendars.'
-                        : '- Day calendar restriction: calculationBasis ("per_room"/"per_guest") and pricingBasis ("per_day"/"per_booking"/"per_booking_per_guest") are NOT supported on Day calendars — omit them.'
-                ];
-            } else if (feature === 'notifications') {
-                tabCapabilities = [
-                    '- Calendar compatibility: Supported on both Day and Hotel calendars (update-only by mailId; Day and Hotel share the same fields).',
-                    paid
-                        ? '- Supported mailId values: "new_booking_notification", "booking_approved_notification", "booking_pending_notification", "booking_updated_notification", "booking_reminder_notification", "booking_cancellation_notification", "booking_deleted_notification".'
-                        : '- Supported mailId values: "new_booking_notification", "booking_approved_notification", "booking_pending_notification", "booking_updated_notification", "booking_cancellation_notification", "booking_deleted_notification".',
-                    paid && messagingOn
-                        ? '- notifications[] item fields: mailId (required), enable (boolean — email enabled), enableSMS (boolean), format ("text" [default] or "html"), notifyAdministrator (boolean), attachICalendar (boolean — automatically forced to false for booking_cancellation_notification and booking_deleted_notification), subject (string), content (string — REPLACES entire existing body; omit if unchanged), subjectForAdmin (string), contentForAdmin (string — REPLACES entire existing admin body), subjectForIcalendar (string), locationForIcalendar (string), contentForIcalendar (string).'
-                        : '- notifications[] item fields: mailId (required), enable (boolean — email enabled), format ("text" [default] or "html"), notifyAdministrator (boolean), attachICalendar (boolean — automatically forced to false for booking_cancellation_notification and booking_deleted_notification), subject (string), content (string — REPLACES entire existing body; omit if unchanged), subjectForAdmin (string), contentForAdmin (string — REPLACES entire existing admin body), subjectForIcalendar (string), locationForIcalendar (string), contentForIcalendar (string).'
-                ];
-            }
-            var promptGuide = '';
-            if (feature === 'taxes' && !isHotel) {
-                promptGuide = t('taxesPromptDay', t('taxesPrompt'));
-            } else if (feature === 'services' && paid) {
-                promptGuide = t('servicesPromptPaid', t('servicesPrompt'));
-            } else if (feature === 'notifications' && !paid) {
-                promptGuide = t('notificationsPromptFree', t('notificationsPrompt'));
-            } else {
-                promptGuide = t(feature + 'Prompt');
-            }
-            var featureSample = getFeatureSampleForState(feature, state);
-            var lines = [
-                'You are a configuration assistant for WordPress plugin Booking Package.',
-                t('calendarLabel', 'Target Calendar') + ': #' + cal.calendarKey + ' "' + (cal.name || '') + '" (type: ' + cal.type + ', timezone: ' + (cal.timezone || 'UTC') + ', currency: ' + cal.currency + ')',
-                'Current Date: ' + todayInfo.today + ' (' + todayInfo.weekday + ', timezone: ' + (cal.timezone || 'UTC') + ')',
-                'Target Tab: ' + t(feature, feature),
-                '',
-                'What you can configure on this tab:',
-                promptGuide
-            ].concat(tabCapabilities);
-            if (warning) {
-                lines.push('Plan constraint: ' + warning);
-            }
-            lines.push(
-                '',
-                t('existingItems', 'Existing items') + ' (reference only — DO NOT return this JSON unchanged):',
-                JSON.stringify(context),
-                '',
-                'Output JSON schema example (format reference ONLY — DO NOT echo these example values; generate JSON strictly from "Your Request" below):',
-                JSON.stringify(featureSample, null, 2),
-                '',
-                '---',
-                'Your Request (replace the bracketed line below with your actual instructions before sending):',
-                '[Describe what you want to create, update, or change on the ' + t(feature, feature) + ' tab]',
-                '---',
-                'Instructions for AI: Return ONLY valid JSON (optionally wrapped in ```json ... ```) fulfilling "Your Request" above. Do NOT copy the example JSON verbatim. If "Your Request" still contains the placeholder text, ask the user what they want to configure.',
-                languageInstruction
-            );
-            return lines.join('\n');
+            return contextMap[feature] || [];
         }
+        return [];
+    }
 
-        var holidays = Array.isArray(state.regularHolidays) && state.regularHolidays.length > 0
-            ? state.regularHolidays.slice(0, 10).join(', ')
-            : t('noHolidays', 'None in next 30 days');
-        var existingSlotCount = Array.isArray(state.schedules) ? state.schedules.length : 0;
-        var todayParts = parseStrictDateParts(todayInfo.today);
-        var startExample = todayInfo.today;
-        var endExample = startExample;
-        var todayWeekdayNum = todayParts ? todayParts.weekday : (new Date()).getDay();
-        if (paid && todayParts) {
-            var endUtc = new Date(todayParts.utcMs + (6 * 86400000));
-            endExample = endUtc.getUTCFullYear()
-                + '-' + String(endUtc.getUTCMonth() + 1).padStart(2, '0')
-                + '-' + String(endUtc.getUTCDate()).padStart(2, '0');
+    function buildPromptTemplate(state) {
+        if (!catalog || !state || (!isUserFeatureKey(feature) && !state.calendar)) return '';
+        var users = isUserFeatureKey(feature);
+        var cal = users ? state : state.calendar;
+        var today = getCalendarTodayInfo(cal);
+        var paid = isPaidPlan(state);
+        var data = contractFor(feature, state);
+        var templates = catalog.templates;
+        var locale = resolveResponseLocale();
+        var values = {
+            feature: feature, label: features[feature].label,
+            plan: paid ? templates.paid : templates.free, calendarKey: cal.calendarKey, name: cal.name || '',
+            type: cal.type, timezone: cal.timezone || 'UTC', currency: cal.currency,
+            today: today.today, weekday: today.weekday, example: templates.example,
+            language: locale ? renderTemplate(templates.locale, {locale: locale}) : templates.language
+        };
+        values.target = renderTemplate(users ? templates.users : templates.calendar, values);
+        values.date = renderTemplate(templates.date, values);
+        values.sample = JSON.stringify(featureSample(feature, data, state, true), null, 2);
+        var copy = data.copy;
+        var capabilities = (copy.capabilities || []).slice();
+        if (feature === 'schedules') {
+            if (cal.schedulesSharing === 1) capabilities.push(templates.sharing);
+            values.holidays = Array.isArray(state.regularHolidays) && state.regularHolidays.length
+                ? state.regularHolidays.slice(0, 10).join(', ') : templates.noHolidays;
+            values.count = Array.isArray(state.schedules) ? state.schedules.length : 0;
+            values.weekly = cal.type === 'hotel' ? '' : '\n' + templates.weekly
+                + JSON.stringify(Array.isArray(state.weeklyTemplates) ? state.weeklyTemplates : []);
+            values.rules = copy.rules.join('\n');
+        } else {
+            values.context = JSON.stringify(users ? userContext(state) : copyContext(state));
+            capabilities.unshift(copy.guide);
+            if (users) capabilities.push('- ' + data.rule);
+            if (copy.warning) capabilities.push((users ? templates.userWarning : templates.planWarning) + copy.warning);
         }
-
-        var sampleObj = isHotel
-            ? {
-                startDate: startExample,
-                endDate: endExample,
-                weekdays: paid ? [0, 1, 2, 3, 4, 5, 6] : [todayWeekdayNum],
-                excludeDates: [],
-                skipRegularHolidays: true,
-                rooms: 5,
-                nightlyRate: cal.cost || 10000,
-                paused: false,
-                publishAt: null
-            }
-            : {
-                startDate: startExample,
-                endDate: endExample,
-                weekdays: paid ? [1, 2, 3, 4, 5] : [todayWeekdayNum],
-                excludeDates: [],
-                skipRegularHolidays: true,
-                startTime: '09:00',
-                endTime: '17:00',
-                intervalMinutes: 60,
-                breakTimes: [{ start: '12:00', end: '13:00' }],
-                title: 'Regular Slot',
-                capacity: 2,
-                bookingDeadlineMinutes: 60,
-                paused: false,
-                publishAt: null
-            };
-
-        var capabilities = isHotel
-            ? [
-                '- Create or update daily room availability across a date range (startDate/endDate/weekdays/excludeDates/skipRegularHolidays) or a JSON array of rule objects (useful for non-consecutive dates).',
-                '- rooms (integer >= 0; number of rooms available per night; 0 closes availability): specify only when creating new dates or changing the room count. Omit rooms when updating existing dates solely for nightlyRate, paused, or publishAt so the existing room count is preserved (do NOT fill with sample values).',
-                '- nightlyRate (integer >= 0; room nightly rate): specify only when creating new dates or changing the nightly rate. Omit nightlyRate when updating existing dates solely for rooms, paused, or publishAt so the existing nightly rate is preserved (do NOT fill with sample values).',
-                '- Pause or resume dates with paused: true / false.',
-                '- Delete unbooked existing dates with delete: true (dates with active bookings are automatically protected).',
-                '- Schedule future publication with publishAt ("YYYY-MM-DD", "YYYY-MM-DD HH:MM", ISO-8601, YYYYMMDDHHMM, or Unix timestamp), or clear it to publish immediately with publishAt: null, "", false, or 0.',
-                '- Control existing unbooked date handling with overwriteExisting (boolean, default true) and booked-slot conflicts with conflictPolicy ("skip_booked" [default] or "error").',
-                '- Hotel calendar: time-slot fields (startTime, endTime, intervalMinutes, breakTimes, slots, bookingDeadlineMinutes) are NOT used on Hotel calendars — omit them.'
-            ]
-            : [
-                '- Create or update schedule slots across a date range (startDate/endDate/weekdays/excludeDates/skipRegularHolidays), explicit slots[] array ([{ date, ... }]), or a JSON array of rule objects (useful for non-consecutive dates/windows).',
-                '- capacity (integer >= 0; maximum bookings/capacity per slot; 0 closes availability): specify only when creating new slots or changing capacity. Omit capacity when updating existing slots solely for paused, publishAt, title, or bookingDeadlineMinutes so existing capacity is preserved (do NOT fill with sample values).',
-                '- title (string; optional slot label) and bookingDeadlineMinutes (integer minutes >= 0 before slot start when booking closes; 0 for no cutoff): omit on existing-slot updates when unchanged so existing values are preserved.',
-                '- Pause or resume slots with paused: true / false.',
-                '- Delete unbooked existing slots with delete: true (slots with active bookings are automatically protected).',
-                '- Schedule future publication with publishAt ("YYYY-MM-DD", "YYYY-MM-DD HH:MM", ISO-8601, YYYYMMDDHHMM, or Unix timestamp), or clear it to publish immediately with publishAt: null, "", false, or 0.',
-                '- Control existing unbooked slot handling with overwriteExisting (boolean, default true) and booked-slot conflicts with conflictPolicy ("skip_booked" [default] or "error").',
-                '- Day calendar: generate time slots with startTime, endTime (24-hour "HH:MM"), intervalMinutes (integer 1..1440, default 60), and breakTimes ([{ "start": "HH:MM", "end": "HH:MM" }]), or specify time ("HH:MM") / hour (0..23) + min (0..59) inside slots[].',
-                '- Day calendar modifications: omit startTime, endTime, and intervalMinutes when modifying existing slots (paused / delete / capacity: 0 / publishAt) across whole dates, or pass startTime/endTime without intervalMinutes to target existing slots in a time window.',
-                '- Day calendar restriction: nightlyRate is NOT supported on Day calendars — omit it.'
-            ];
-        if (cal.schedulesSharing === 1) {
-            capabilities.push('- Shared schedule restriction: this calendar shares schedules from another calendar and is read-only; edit the source calendar instead.');
-        }
-
-        var rules = [
-            '- weekdays: integers 0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat (7 is accepted and normalized to 0; day names like "mon" are also accepted). Defaults to all weekdays [0..6]; for a single day (startDate === endDate), weekdays may be omitted.',
-            '- excludeDates: array of "YYYY-MM-DD" dates to skip; skipRegularHolidays: boolean (default false) to automatically skip calendar regular holidays.',
-            paid
-                ? '- Limits: date range max 90 days and max 500 slots per bulk operation.'
-                : '- Date limit: single day only (startDate must equal endDate; only one distinct date is permitted per operation; max 500 slots).',
-            '- Do NOT modify booked slots; the server automatically protects existing reservations.'
-        ];
-        if (!isHotel) {
-            rules.unshift('- breakTimes: array of { "start": "HH:MM", "end": "HH:MM" } windows to exclude.');
-            rules.unshift('- startTime/endTime: 24-hour HH:MM format. For creating new slots, slots are generated while slotStart + intervalMinutes <= endTime (or a single slot when startTime === endTime).');
-        }
-
-        return [
-            'You are a scheduling assistant for WordPress plugin Booking Package.',
-            'Target Calendar: #' + cal.calendarKey + ' "' + (cal.name || '') + '" (type: ' + cal.type + ', timezone: ' + cal.timezone + ', currency: ' + cal.currency + ').',
-            'Current Date: ' + todayInfo.today + ' (' + todayInfo.weekday + ', timezone: ' + (cal.timezone || 'UTC') + ').',
-            'Existing Holidays: ' + holidays + '.',
-            'Existing Schedule Slots Loaded (30d): ' + existingSlotCount + '.',
-            '',
-            'What you can configure on the Schedules tab:'
-        ].concat(capabilities).concat([
-            '',
-            'Output JSON schema example (format reference ONLY — DO NOT echo these example values; generate JSON strictly from "Your Request" below):',
-            JSON.stringify(sampleObj, null, 2),
-            '',
-            'Rules:'
-        ]).concat(rules).concat([
-            '',
-            '---',
-            'Your Request (replace the bracketed line below with your actual schedule instructions before sending):',
-            '[Describe the schedule slots you want to create, update, pause (paused), set availability to 0, delete, or schedule with publishAt]',
-            '---',
-            'Instructions for AI: Return ONLY valid JSON (a single JSON object or an array of rule objects, optionally wrapped in ```json ... ```) fulfilling "Your Request" above. Do NOT copy the example JSON verbatim. If "Your Request" still contains the placeholder text, ask the user what schedule changes they want.',
-            languageInstruction
-        ]).join('\n');
+        values.capabilities = capabilities.join('\n');
+        return renderTemplate(feature === 'schedules' ? templates.schedule : templates.copy, values);
     }
 
     function showModalError(msg) {
@@ -6228,6 +6045,9 @@
         }
         if (domRefs.previewTbody != null) {
             domRefs.previewTbody.textContent = '';
+        }
+        if (domRefs.weeklyNote != null) {
+            domRefs.weeklyNote.classList.add('hidden_panel');
         }
         if (domRefs.confirmCheck != null) {
             domRefs.confirmCheck.checked = false;
@@ -6356,6 +6176,7 @@
             domRefs.generate.disabled = false;
             renderCalendarMeta(userRes);
             updateInstructionGuidance(userRes);
+            renderFieldReference(userRes);
             if (domRefs.promptTextarea != null) {
                 domRefs.promptTextarea.value = buildPromptTemplate(userRes);
             }
@@ -6391,17 +6212,41 @@
         domRefs.generate.disabled = isSharedReadonly;
         renderCalendarMeta(res);
         updateInstructionGuidance(res);
+        renderFieldReference(res);
         if (domRefs.promptTextarea != null) {
             domRefs.promptTextarea.value = buildPromptTemplate(res);
         }
     }
 
-    function getSchedulePreviewHeaders(calType) {
+    function getSchedulePreviewHeaders(calType, hasDateSlots, hasWeeklyTemplates) {
         if (calType === 'hotel') {
             return [
                 t('colDate', 'Date'),
                 t('colRooms', 'Rooms'),
                 t('colNightlyRate', 'Nightly Rate'),
+                t('colPaused', 'Paused'),
+                t('colPublishAt', 'Publish At'),
+                t('colStatus', 'Action')
+            ];
+        }
+        if (hasWeeklyTemplates && !hasDateSlots) {
+            return [
+                t('colWeekday', 'Weekday'),
+                t('colTime', 'Time'),
+                t('colTitle', 'Title'),
+                t('colCapacity', 'Capacity'),
+                t('colDeadline', 'Deadline (min)'),
+                t('colPaused', 'Paused'),
+                t('colStatus', 'Action')
+            ];
+        }
+        if (hasWeeklyTemplates && hasDateSlots) {
+            return [
+                t('colDateWeekday', 'Date / Weekday'),
+                t('colTime', 'Time'),
+                t('colTitle', 'Title'),
+                t('colCapacity', 'Capacity'),
+                t('colDeadline', 'Deadline (min)'),
                 t('colPaused', 'Paused'),
                 t('colPublishAt', 'Publish At'),
                 t('colStatus', 'Action')
@@ -6424,6 +6269,12 @@
             return;
         }
         var isHotel = (preview.calType === 'hotel');
+        var hasWeekly = !!preview.hasWeeklyTemplates;
+        var hasDates = !!preview.hasDateSlots;
+        if (domRefs.head != null) {
+            var schedHeaders = getSchedulePreviewHeaders(preview.calType, hasDates, hasWeekly);
+            domRefs.head.replaceChildren(...schedHeaders.map(function (title) { return el('th', null, title); }));
+        }
         domRefs.previewSummary.textContent = '';
         var summaryItems = [
             { label: t('totalLabel', 'Total'), val: preview.counts.total, cls: 'is-total' },
@@ -6441,6 +6292,9 @@
             var pill = el('span', 'bp-ai-admin-summary-pill ' + summaryItems[i].cls, summaryItems[i].label + ': ' + summaryItems[i].val);
             domRefs.previewSummary.appendChild(pill);
         }
+        if (domRefs.weeklyNote != null) {
+            domRefs.weeklyNote.classList.toggle('hidden_panel', !hasWeekly);
+        }
 
         domRefs.previewTbody.textContent = '';
         for (var r = 0; r < preview.rows.length; r++) {
@@ -6450,14 +6304,18 @@
             if (isHotel) {
                 tr.appendChild(el('td', null, row.capacity !== '' && row.capacity != null ? String(row.capacity) : '-'));
                 tr.appendChild(el('td', null, row.cost != null ? String(row.cost) : '0'));
+                tr.appendChild(el('td', null, row.stop ? t('stopYes', 'Yes') : '-'));
+                tr.appendChild(el('td', null, row.publishingDateDisplay || '-'));
             } else {
                 tr.appendChild(el('td', null, row.time));
                 tr.appendChild(el('td', null, row.title || '-'));
                 tr.appendChild(el('td', null, row.capacity !== '' && row.capacity != null ? String(row.capacity) : '-'));
                 tr.appendChild(el('td', null, String(row.deadlineTime != null ? row.deadlineTime : 0)));
+                tr.appendChild(el('td', null, row.stop ? t('stopYes', 'Yes') : '-'));
+                if (!hasWeekly || hasDates) {
+                    tr.appendChild(el('td', null, row.publishingDateDisplay || '-'));
+                }
             }
-            tr.appendChild(el('td', null, row.stop ? t('stopYes', 'Yes') : '-'));
-            tr.appendChild(el('td', null, row.publishingDateDisplay || '-'));
 
             var statusTd = documentObj.createElement('td');
             var badgeText = t('statusNew', 'Create');
@@ -6625,9 +6483,6 @@
                 previewFeature(normalizeFeaturePayload(feature, parsed));
                 return;
             }
-            var calType = (activeCal && activeCal.type) ? activeCal.type : 'day';
-            var schedHeaders = getSchedulePreviewHeaders(calType);
-            domRefs.head.replaceChildren(...schedHeaders.map(function (title) { return el('th', null, title); }));
 
             var explicitOverwrite = resolveExplicitOverwriteExisting(parsed);
             var overwrite;
@@ -6709,7 +6564,7 @@
             return;
         }
 
-        var summaryMsg = t('applySuccess', 'Bulk schedule update completed.')
+        var summaryMsg = t('applySuccess', 'Bulk update completed.')
             + ' Created: ' + (res.createdCount || 0)
             + ', Updated: ' + (res.updatedCount || 0)
             + ((res.deletedCount || 0) > 0 ? ', Deleted: ' + (res.deletedCount || 0) : '')
@@ -6726,6 +6581,7 @@
         if ((isUsersPage() || payload.calendarKey === uiState.activeCalendarKey) && refreshed != null && refreshed.code == null) {
             uiState.calendarState = refreshed;
             renderCalendarMeta(refreshed);
+            renderFieldReference(refreshed);
             domRefs.promptTextarea.value = buildPromptTemplate(refreshed);
             refreshFeature(appliedFeature, payload.calendarKey, refreshed);
         } else if (res && res.status === 'completed') {
@@ -6789,6 +6645,9 @@
         var directAvailable = (uiState.activeEngine != null);
         domRefs.direct.hidden = !directAvailable;
         selectFeature(targetFeature || detectActiveFeature());
+        if (domRefs.fieldRef != null) {
+            domRefs.fieldRef.open = false;
+        }
         renderEnvBanner();
         syncOverwriteRowPlacement(directAvailable);
         domRefs.manual.open = !directAvailable;
@@ -6815,7 +6674,7 @@
         var titleWrap = el('div', 'bp-ai-admin-modal-title-wrap', null);
         var icon = el('span', 'material-icons bp-ai-admin-modal-icon', 'auto_awesome');
         icon.setAttribute('aria-hidden', 'true');
-        var titleEl = el('h2', 'bp-ai-admin-modal-title', t('modalTitle', 'AI Bulk Schedule Assistant'));
+        var titleEl = el('h2', 'bp-ai-admin-modal-title', t('modalTitle', 'AI Bulk Assistant'));
         titleEl.id = 'bp_ai_admin_modal_title';
         titleWrap.appendChild(icon);
         titleWrap.appendChild(titleEl);
@@ -6848,7 +6707,7 @@
         // Modal Help Popover (re-display guide via "?" icon)
         var helpPopover = el('div', 'bp-ai-admin-modal-help-popover hidden_panel', null);
         helpPopover.id = 'bp_ai_admin_modal_help_popover';
-        helpPopover.appendChild(el('strong', null, t('modalHelpTitle', 'How Dashboard AI Bulk Schedule Works')));
+        helpPopover.appendChild(el('strong', null, t('modalHelpTitle', 'How the AI Assistant Works')));
         helpPopover.appendChild(el('p', null, isUsersPage()
             ? t('userModalHelpBody', 'Review the active Users tab shown above. Use Cloud AI or browser AI when available, or copy the prompt and paste the JSON response. Review the preview, check the confirmation box and select Confirm & Apply to save.')
             : t('modalHelpBody', '1. Review the selected calendar and copy the pre-filled prompt. 2. Paste it into your AI assistant (or use a WebMCP-enabled browser). 3. Paste the returned JSON below to preview every slot and confirm before saving.')));
@@ -6978,6 +6837,10 @@
         previewSummary.id = 'bp_ai_admin_preview_summary';
         previewSection.appendChild(previewSummary);
 
+        var weeklyNote = el('div', 'bp-ai-admin-inline-warn hidden_panel', t('fieldRefWeeklyTemplatesNote', 'Updating weekly schedule templates does not automatically modify existing date-specific schedules.'));
+        weeklyNote.id = 'bp_ai_admin_weekly_note';
+        previewSection.appendChild(weeklyNote);
+
         var tableWrap = el('div', 'bp-ai-admin-table-wrap', null);
         var table = el('table', 'wp-list-table widefat fixed striped bp-ai-admin-preview-table', null);
         table.id = 'bp_ai_admin_preview_table';
@@ -7029,6 +6892,7 @@
         body.appendChild(previewSection);
         domRefs.previewSection = previewSection;
         domRefs.previewSummary = previewSummary;
+        domRefs.weeklyNote = weeklyNote;
         domRefs.previewTbody = tbody;
         domRefs.confirmCheck = confirmCheck;
         domRefs.applyBtn = applyBtn;
@@ -7107,6 +6971,9 @@
             }
             var panel = event.detail.panel;
             var featureKey = event.detail.feature;
+            if (featureKey === 'userSettings') {
+                return;
+            }
             var id = 'bp_ai_admin_' + featureKey + '_btn';
             var btn = panel.querySelector('#' + id);
             if (!btn) {
@@ -7147,6 +7014,7 @@
         });
     }
 
+    registerAdminWebMcp();
     if (documentObj.readyState === 'loading') {
         documentObj.addEventListener('DOMContentLoaded', initUi);
     } else {

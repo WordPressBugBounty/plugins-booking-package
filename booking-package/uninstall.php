@@ -95,6 +95,7 @@
 			delete_option('booking_package_ai_agent_public_booking');
 			delete_option('booking_package_ai_agent_member_self_service');
 			delete_option('booking_package_ai_agent_admin_booking_write');
+			delete_option('booking_package_ai_agent_admin_settings_write');
 			delete_option('booking_package_ai_agent_admin_schedule_write');
 			delete_option('booking_package_ai_agent_log_retention_days');
 			delete_option('booking_package_ai_agent_anonymize_ip');
